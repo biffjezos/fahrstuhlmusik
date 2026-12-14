@@ -39,6 +39,71 @@ async fn model_get(State(s): State<AppState>, headers: HeaderMap) -> Response {
     if !authorized(&headers, &s.token) { return StatusCode::UNAUTHORIZED.into_response(); }
     Json(s.model.read().await.clone()).into_response()
 }
+async fn model_post(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Json(uploaded): Json<Model>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+
+    if uploaded.bins < 2
+        || uploaded.bins > 2049
+        || uploaded.mean.len() != uploaded.bins
+        || uploaded.transitions.len() > 8192
+        || uploaded.mean.iter().any(|v| !v.is_finite())
+        || uploaded.transitions.iter().any(|row|
+            row.len() != uploaded.bins ||
+            row.iter().any(|v| !v.is_finite())
+        )
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            "Invalid model file",
+        ).into_response();
+    }
+
+    let data = match serde_json::to_vec(&uploaded) {
+        Ok(data) => data,
+        Err(e) => return (
+            StatusCode::BAD_REQUEST,
+            e.to_string(),
+        ).into_response(),
+    };
+
+    if let Some(parent) = s.path.parent() {
+        if let Err(e) = fs::create_dir_all(parent) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                e.to_string(),
+            ).into_response();
+        }
+    }
+
+    let temp = s.path.with_extension("json.tmp");
+
+    if let Err(e) = fs::write(&temp, data)
+        .and_then(|_| fs::rename(&temp, &s.path))
+    {
+        let _ = fs::remove_file(&temp);
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            e.to_string(),
+        ).into_response();
+    }
+
+    let version = uploaded.version;
+    let frames = uploaded.frames_learned;
+
+    *s.model.write().await = uploaded;
+
+    Json(serde_json::json!({
+        "ok": true,
+        "version": version,
+        "frames_learned": frames
+    })).into_response()
+}
 async fn train(State(s): State<AppState>, headers: HeaderMap, Json(req): Json<TrainRequest>) -> Response {
     if !authorized(&headers, &s.token) { return StatusCode::UNAUTHORIZED.into_response(); }
     if req.frames.len() < 2 || req.frames.len() > 20000 { return (StatusCode::BAD_REQUEST, "Expected 2..20000 frames").into_response(); }
@@ -145,7 +210,7 @@ async fn main() {
     }
     let state = AppState { model:Arc::new(RwLock::new(model)), token:std::env::var("API_TOKEN").ok(), path, cuda_device };
     let cors = CorsLayer::new().allow_origin(Any).allow_methods(Any).allow_headers(Any);
-    let app = Router::new().route("/health",get(health)).route("/model",get(model_get))
+    let app = Router::new().route("/health",get(health)).route("/model",get(model_get).post(model_post))
         .route("/train",post(train)).route("/generate",post(generate))
         .layer(RequestBodyLimitLayer::new(64*1024*1024)).layer(cors).with_state(state);
     let port = std::env::var("PORT").unwrap_or_else(|_|"8080".into());

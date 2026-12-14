@@ -206,5 +206,65 @@ $("generate").onclick = async () => {
   }
 };
 
+$("saveModel").onclick = async () => {
+  if (!backend) {
+    return status("modelStatus", "Connect the backend first.", true);
+  }
+
+  try {
+    const response = await fetch(`${backend}/model`, {
+      headers: headers(false)
+    });
+
+    if (!response.ok) throw new Error(await response.text());
+
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+
+    link.href = url;
+    link.download = "trip-hop-model.json";
+    link.click();
+
+    URL.revokeObjectURL(url);
+    status("modelStatus", "Model saved successfully.");
+  } catch (e) {
+    status("modelStatus", e.message, true);
+  }
+};
+
+$("loadModel").onclick = async () => {
+  if (!backend) {
+    return status("modelStatus", "Connect the backend first.", true);
+  }
+
+  const file = $("modelFile").files[0];
+
+  if (!file) {
+    return status("modelStatus", "Choose a model file first.", true);
+  }
+
+  try {
+    const model = JSON.parse(await file.text());
+
+    const response = await fetch(`${backend}/model`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify(model)
+    });
+
+    if (!response.ok) throw new Error(await response.text());
+
+    const result = await response.json();
+
+    status(
+      "modelStatus",
+      `Model loaded · version ${result.version} · ${result.frames_learned} frames.`
+    );
+  } catch (e) {
+    status("modelStatus", `Upload failed: ${e.message}`, true);
+  }
+};
+
 if (backend) $("downloadModel").href = `${backend}/model`;
 updateTrainingControls();
