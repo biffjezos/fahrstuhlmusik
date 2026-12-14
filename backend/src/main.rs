@@ -205,8 +205,11 @@ async fn main() {
     let path = PathBuf::from(data_dir).join("model.json");
     let model = fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     #[allow(unused_mut)] let mut cuda_device: Option<String> = None;
-    #[cfg(feature="cuda")] {
-        if let Ok(dev) = unsafe { cudarc::driver::CudaDevice::new(0) } { cuda_device = Some(format!("CUDA device 0 initialized")); }
+    #[cfg(feature = "cuda")]
+    {
+        if cudarc::driver::CudaContext::new(0).is_ok() {
+            cuda_device = Some("CUDA device 0 initialized".to_string());
+        }
     }
     let state = AppState { model:Arc::new(RwLock::new(model)), token:std::env::var("API_TOKEN").ok(), path, cuda_device };
     let cors = CorsLayer::new().allow_origin(Any).allow_methods(Any).allow_headers(Any);
