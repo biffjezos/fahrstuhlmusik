@@ -130,6 +130,16 @@ $("preprocess").onclick = async () => {
       $("progress").style.width = `${Math.round((i+1)/files.length*100)}%`;
     }
 
+    if (totalFrames.length === 0) {
+      throw new Error("No spectral frames were generated. The audio may be too short.");
+    }
+
+    // Store the actual preprocessing result for the training step.
+    prepared = {
+      frames: totalFrames,
+      metadata
+    };
+
     status(
       "preprocessStatus",
       `Preprocessing complete · ${prepared.frames.length} spectral frames from ${metadata.length} file(s). No backend connection was used.`
