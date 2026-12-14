@@ -1,34 +1,48 @@
-
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Start the Fahrstuhlmusik API.
- /app/trip-hop-backend &
-backend_pid=$!
+: "${PORT:=8080}"
+: "${DATA_DIR:=/app/data}"
 
-# Start a free Cloudflare Quick Tunnel.
-cloudflared tunnel --no-autoupdate \
-  --url "http://127.0.0.1:${PORT:-8080}" 2>&1 |
-  while IFS= read -r line; do
-    printf '%s\n' "$line"
-
-    if [[ "$line" =~ (https://[[:alnum:].-]+\.trycloudflare\.com) ]]; then
-      printf 'Public backend URL: %s\n' "${BASH_REMATCH[1]}"
-    fi
-  done &
-tunnel_pid=$!
-
-echo "Fahrstuhlmusik backend and Cloudflare Tunnel started."
-
-# Keep the container alive while both processes run.
-if wait -n "$backend_pid" "$tunnel_pid"; then
-  status=0
-else
-  status=$?
+# A named tunnel requires a token created by Cloudflare Zero Trust.
+if [[ -z "${CLOUDFLARE_TUNNEL_TOKEN:-}" ]]; then
+  echo "ERROR: CLOUDFLARE_TUNNEL_TOKEN is not set. Configure a named Cloudflare Tunnel token in Vast.ai." >&2
+  exit 1
 fi
 
-kill "$backend_pid" "$tunnel_pid" 2>/dev/null || true
-wait "$backend_pid" 2>/dev/null || true
-wait "$tunnel_pid" 2>/dev/null || true
+if [[ -z "${CLOUDFLARE_TUNNEL_URL:-}" ]]; then
+  echo "ERROR: CLOUDFLARE_TUNNEL_URL is not set (for example, https://api.example.com)." >&2
+  exit 1
+fi
 
+if [[ ! "${CLOUDFLARE_TUNNEL_URL}" =~ ^https:// ]]; then
+  echo "ERROR: CLOUDFLARE_TUNNEL_URL must start with https://." >&2
+  exit 1
+fi
+
+mkdir -p "$DATA_DIR"
+
+echo "Starting Fahrstuhlmusik backend on port $PORT..."
+/app/trip-hop-backend &
+backend_pid=$!
+
+echo "Starting named Cloudflare Tunnel..."
+echo "Public backend URL: $CLOUDFLARE_TUNNEL_URL"
+cloudflared tunnel --no-autoupdate run --token "$CLOUDFLARE_TUNNEL_TOKEN" &
+tunnel_pid=$!
+
+cleanup() {
+  kill "$backend_pid" "$tunnel_pid" 2>/dev/null || true
+  wait "$backend_pid" 2>/dev/null || true
+  wait "$tunnel_pid" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+# Keep the container alive while both required processes are running.
+set +e
+wait -n "$backend_pid" "$tunnel_pid"
+status=$?
+set -e
+
+echo "Backend or Cloudflare Tunnel exited (status $status)." >&2
 exit "$status"
