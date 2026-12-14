@@ -18,22 +18,27 @@
   </header>
   <section class="card mb-3">
     <div class="card-body">
-      <h2 class="h5">Backend connection</h2>
+      <h2 class="h5">Backend connection <span class="badge text-bg-secondary">Only needed for upload and generation</span></h2>
       <div class="row g-2">
         <div class="col-md-7"><label class="form-label" for="backendUrl">Backend URL</label><input id="backendUrl" class="form-control" placeholder="https://your-vast-instance.example"></div>
         <div class="col-md-5"><label class="form-label" for="backendToken">Application token</label><input id="backendToken" type="password" class="form-control" placeholder="Backend API token"></div>
       </div>
       <div class="d-flex gap-2 mt-3"><button id="saveConnection" class="btn btn-primary">Save connection</button><button id="checkConnection" class="btn btn-outline-secondary">Check backend</button></div>
-      <div id="connectionStatus" class="small mt-2 text-secondary">Not connected.</div>
+      <div id="connectionStatus" class="small mt-2 text-secondary">Not connected. You can still preprocess music files locally.</div>
     </div>
   </section>
   <section class="card mb-3">
     <div class="card-body">
       <h2 class="h5">Training material</h2>
-      <p class="small text-secondary">Supported by the browser's audio decoder: MP3, MP4, M4A, MP4V. Only audio is used.</p>
+      <p class="small text-secondary">Supported by the browser's audio decoder: MP3, MP4, M4A, MP4V. Only audio is used. Preprocessing runs locally in this browser; files are not uploaded during this step.</p>
       <input id="musicFiles" class="form-control" type="file" accept=".mp3,.mp4,.m4a,.mp4a,.mp4v,audio/*,video/mp4" multiple>
-      <div class="mt-3 d-flex gap-2 align-items-center flex-wrap"><button id="train" class="btn btn-primary">Preprocess and train</button><span id="trainStatus" class="small text-secondary">No files selected.</span></div>
-      <div class="progress mt-3" role="progressbar" aria-label="Training progress"><div id="progress" class="progress-bar" style="width:0%"></div></div>
+      <div class="mt-3 d-flex gap-2 align-items-center flex-wrap">
+        <button id="preprocess" class="btn btn-primary">Preprocess files locally</button>
+        <button id="train" class="btn btn-success" disabled>Preprocess files first</button>
+      </div>
+      <div id="preprocessStatus" class="small mt-2 text-secondary">No files selected.</div>
+      <div id="trainStatus" class="small mt-2 text-secondary">Preprocess files first. Backend details are only needed for upload/training.</div>
+      <div class="progress mt-3" role="progressbar" aria-label="Preprocessing progress"><div id="progress" class="progress-bar" style="width:0%"></div></div>
     </div>
   </section>
   <section class="card mb-3">
@@ -45,8 +50,8 @@
         <div class="col-sm-4"><button id="generate" class="btn btn-success w-100">Generate audio</button></div>
       </div>
       <audio id="player" class="w-100 mt-3" controls></audio>
-      <div id="generateStatus" class="small text-secondary mt-2">Train the model before generating.</div>
-      <a id="downloadModel" class="small" href="/model" target="_blank" rel="noopener">Download model snapshot</a>
+      <div id="generateStatus" class="small text-secondary mt-2">Connect the backend to generate audio.</div>
+      <a id="downloadModel" class="small" href="#" target="_blank" rel="noopener">Download model snapshot</a>
     </div>
   </section>
   <footer class="small text-secondary">Use only audio you have the rights to process. This baseline does not reproduce a source track intentionally.</footer>
