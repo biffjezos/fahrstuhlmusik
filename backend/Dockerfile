@@ -2,7 +2,8 @@
 # Build from the repository root:  docker build -f Dockerfile -t trip-hop-backend .
 # (FSD's workflow builds and publishes the image; if you publish yours the same way, no one has to run docker by hand)
 
-FROM nvidia/cuda:13.0.0-devel-ubuntu22.04 AS builder
+# FROM nvidia/cuda:13.0.0-devel-ubuntu22.04 AS builder
+FROM rust:1-bookworm AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl build-essential pkg-config libssl-dev ca-certificates file \
