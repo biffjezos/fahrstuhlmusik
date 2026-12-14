@@ -1,13 +1,5 @@
-[package]
-name = "fahrstuhlmusik"
-version = "0.1.0"
-edition = "2021"
-description = "Fahrstuhlmusik - browser-based trip-hop, dub, and downtempo music learning and generation"
-publish = false
-
 [workspace]
 members = [
-    ".",
     "backend",
     "frontend/wasm/audio-preprocessor",
 ]
