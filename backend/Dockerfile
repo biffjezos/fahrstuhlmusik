@@ -2,7 +2,7 @@
 FROM nvidia/cuda:13.0.0-devel-ubuntu22.04 AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl build-essential pkg-config libssl-dev ca-certificates \
+    curl build-essential pkg-config libssl-dev ca-certificates file \
     && rm -rf /var/lib/apt/lists/*
 
 RUN curl https://sh.rustup.rs -sSf | sh -s -- -y
@@ -14,23 +14,27 @@ WORKDIR /src
 COPY Cargo.toml .
 COPY src ./src
 
-# CUDA is mandatory.
 RUN cargo build --release --features cuda
 
 ARG TARGETARCH
 
-RUN case "$TARGETARCH" in \
+RUN echo "Building for architecture: ${TARGETARCH}" && \
+    case "$TARGETARCH" in \
       amd64|arm64) ;; \
       *) echo "Unsupported architecture: $TARGETARCH"; exit 1 ;; \
     esac && \
     curl -fsSL \
       "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${TARGETARCH}" \
       -o /usr/local/bin/cloudflared && \
-    chmod +x /usr/local/bin/cloudflared
+    chmod +x /usr/local/bin/cloudflared && \
+    file /usr/local/bin/cloudflared && \
+    /usr/local/bin/cloudflared --version
 
-# Keep the development image in the runtime stage:
-# NVRTC is needed to compile the CUDA kernels at startup.
 FROM nvidia/cuda:13.0.0-devel-ubuntu22.04
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
@@ -39,7 +43,8 @@ COPY --from=builder /usr/local/bin/cloudflared /usr/local/bin/cloudflared
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
-    && mkdir -p /app/data
+    && mkdir -p /app/data \
+    && /usr/local/bin/cloudflared --version
 
 ENV PORT=8080
 ENV DATA_DIR=/app/data
