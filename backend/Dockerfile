@@ -14,14 +14,10 @@ ENV PATH="/root/.cargo/bin:${PATH}"
 
 WORKDIR /src
 
-# manifests first (Cargo.lock included) for dependency layer caching;
-# --locked makes the build reproducible, like FSD
-COPY Cargo.toml Cargo.lock ./
+COPY Cargo.* ./
 COPY src ./src
 
-# the cuda feature needs nvcc and the toolkit headers, hence the -devel base:
-# kernels are compiled at build time here, the runtime stage only runs the binary
-RUN cargo build --release --locked --features cuda \
+RUN cargo build --release --features cuda \
     && file target/release/trip-hop-backend
 
 # --- cloudflared (Cloudflare's own release, latest at build time, NOT pinned):
