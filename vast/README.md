@@ -6,6 +6,7 @@
 4. Expose TCP port `8080`.
 5. Set `PORT=8080`, `DATA_DIR=/app/data`, and a strong random `API_TOKEN`.
 6. Mount persistent volume storage at `/app/data`.
+7. Set instance to `public`
 7. Start the instance and use its HTTPS reverse proxy or put a TLS reverse proxy in front of port 8080.
 
 The app's browser field expects the backend URL and the **application API token**. Do not put a Vast.ai account API token in the browser. A Vast.ai account token is a control-plane credential and should remain server-side.

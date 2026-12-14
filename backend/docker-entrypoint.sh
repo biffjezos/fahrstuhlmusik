@@ -2,109 +2,36 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-: "${PORT:=8080}"
-: "${DATA_DIR:=/app/data}"
+echo "========================================"
+echo "FAHRSTUHLMUSIK DIAGNOSTICS"
+echo "========================================"
 
-mkdir -p "$DATA_DIR"
+echo "Entrypoint: RUNNING"
+echo "Architecture: $(uname -m)"
+echo "Cloudflared: $(command -v cloudflared || echo MISSING)"
+echo "Backend: $(test -x /app/trip-hop-backend && echo OK || echo MISSING)"
+echo "PORT: ${PORT:-UNSET}"
+echo "CLOUDFLARE_TUNNEL: ${CLOUDFLARE_TUNNEL:-UNSET}"
 
-backend_pid=""
-tunnel_pid=""
+echo "Testing Cloudflare binary..."
+cloudflared --version || true
 
-cleanup() {
-  for p in "$backend_pid" "$tunnel_pid"; do
-    [[ -n "$p" ]] && kill "$p" 2>/dev/null || true
-  done
-
-  for p in "$backend_pid" "$tunnel_pid"; do
-    [[ -n "$p" ]] && wait "$p" 2>/dev/null || true
-  done
-}
-
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
-echo "=== FAHRSTUHLMUSIK STARTUP ==="
-echo "PORT=$PORT"
-echo "DATA_DIR=$DATA_DIR"
-echo "CLOUDFLARE_TUNNEL=${CLOUDFLARE_TUNNEL:-disabled}"
-
-if ! command -v cloudflared >/dev/null 2>&1 && [[ "${CLOUDFLARE_TUNNEL:-}" == "quick" ]]; then
-  echo "ERROR: cloudflared executable not found"
-  exit 1
-fi
-
-tunnel_pid=""
-
-case "${CLOUDFLARE_TUNNEL:-}" in
-  "")
-    echo "Cloudflare tunnel disabled."
-    ;;
-
-  quick)
-    log=/tmp/cloudflared.log
-    : > "$log"
-
-    echo "Starting Cloudflare Quick Tunnel..."
-
-    cloudflared tunnel \
-      --no-autoupdate \
-      --loglevel info \
-      --url "http://127.0.0.1:${PORT}" \
-      >"$log" 2>&1 &
-
-    tunnel_pid=$!
-    url=""
-
-    for _ in $(seq 1 90); do
-      if ! kill -0 "$tunnel_pid" 2>/dev/null; then
-        echo "ERROR: cloudflared exited:"
-        cat "$log"
-        exit 1
-      fi
-
-      url=$(grep -Eo -m1 \
-        'https://[a-zA-Z0-9-]+\.trycloudflare\.com' \
-        "$log" || true)
-
-      if [[ -n "$url" ]]; then
-        echo ""
-        echo "======================================"
-        echo "FAHRSTUHL ADDRESS: $url"
-        echo "======================================"
-        break
-      fi
-
-      sleep 1
-    done
-
-    if [[ -z "$url" ]]; then
-      echo "ERROR: No Cloudflare URL received."
-      echo "Cloudflared output:"
-      cat "$log"
-      exit 1
-    fi
-    ;;
-
-  *)
-    echo "ERROR: CLOUDFLARE_TUNNEL must be empty or 'quick'"
-    exit 1
-    ;;
-esac
-
-echo "Starting backend..."
+echo "Testing backend..."
 /app/trip-hop-backend &
 backend_pid=$!
 
-echo "Startup complete."
+sleep 5
 
-pids=("$backend_pid")
-[[ -n "$tunnel_pid" ]] && pids+=("$tunnel_pid")
+if ! kill -0 "$backend_pid" 2>/dev/null; then
+    echo "ERROR: Backend exited!"
+    wait "$backend_pid" || true
+    exit 1
+fi
 
-set +e
-wait -n "${pids[@]}"
-status=$?
-set -e
+echo "Backend process is running."
 
-echo "ERROR: Backend or Cloudflare Tunnel exited ($status)"
-exit "$status"
+echo "Starting Cloudflare..."
+exec cloudflared tunnel \
+    --no-autoupdate \
+    --loglevel debug \
+    --url "http://127.0.0.1:${PORT:-8080}"
