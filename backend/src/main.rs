@@ -70,6 +70,7 @@ struct GpuEngine {
 
 impl GpuEngine {
     fn new() -> Result<Self> {
+        // CUDA 13.0+ is required. NVRTC is loaded from the installed CUDA toolkit.
         // CUDA is mandatory. Startup fails if no device is available.
         let context = CudaContext::new(0)
             .map_err(|e| anyhow!("CUDA initialization failed: {e}"))?;
@@ -519,8 +520,8 @@ async fn main() {
     // No CPU fallback is permitted.
     let gpu = Arc::new(
         GpuEngine::new().expect(
-            "FATAL: CUDA initialization or kernel compilation failed. \
-             A working NVIDIA GPU, driver and NVRTC installation are required."
+            "FATAL: CUDA 13.0+ initialization or kernel compilation failed. \
+             A working NVIDIA GPU, CUDA 13.0+ driver/toolkit and NVRTC 13.0+ installation are required."
         )
     );
 
