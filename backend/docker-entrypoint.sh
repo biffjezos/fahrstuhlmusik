@@ -19,6 +19,7 @@ cleanup() {
     [[ -n "$p" ]] && wait "$p" 2>/dev/null || true
   done
 }
+
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -33,38 +34,13 @@ if ! command -v cloudflared >/dev/null 2>&1 && [[ "${CLOUDFLARE_TUNNEL:-}" == "q
   exit 1
 fi
 
-echo "Starting backend..."
-/app/trip-hop-backend &
-backend_pid=$!
-
-echo "Waiting for backend on port $PORT..."
-
-ready=0
-for _ in $(seq 1 30); do
-  if ! kill -0 "$backend_pid" 2>/dev/null; then
-    echo "ERROR: Backend exited during startup"
-    exit 1
-  fi
-
-  if (echo > "/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
-    ready=1
-    break
-  fi
-
-  sleep 1
-done
-
-if [[ "$ready" != "1" ]]; then
-  echo "ERROR: Backend did not open port $PORT"
-  exit 1
-fi
-
-echo "Backend is listening."
+tunnel_pid=""
 
 case "${CLOUDFLARE_TUNNEL:-}" in
   "")
     echo "Cloudflare tunnel disabled."
     ;;
+
   quick)
     log=/tmp/cloudflared.log
     : > "$log"
@@ -109,11 +85,16 @@ case "${CLOUDFLARE_TUNNEL:-}" in
       exit 1
     fi
     ;;
+
   *)
     echo "ERROR: CLOUDFLARE_TUNNEL must be empty or 'quick'"
     exit 1
     ;;
 esac
+
+echo "Starting backend..."
+/app/trip-hop-backend &
+backend_pid=$!
 
 echo "Startup complete."
 
