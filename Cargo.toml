@@ -4,7 +4,6 @@ name = "fahrstuhlmusik"
 version = "0.1.0"
 edition = "2021"
 description = "Browser-based trip-hop, dub, and downtempo music learning and generation"
-license = "MIT"
 publish = false
 
 [workspace]
@@ -17,6 +16,5 @@ resolver = "2"
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
 
 [workspace.dependencies]
