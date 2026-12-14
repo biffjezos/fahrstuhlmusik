@@ -169,27 +169,78 @@ $("musicFiles").onchange = () => {
   updateTrainingControls();
 };
 
+
 $("train").onclick = async () => {
-  if (!prepared) return status("trainStatus", "Preprocess the selected files first.", true);
-  if (!backend) return status("trainStatus", "Enter and save the backend URL before uploading.", true);
+  if (!prepared) {
+    return status("trainStatus", "Preprocess files first.", true);
+  }
+
+  if (!backend) {
+    return status("trainStatus", "Configure the backend first.", true);
+  }
+
+  const batchSize = 128;
+  const totalFrames = prepared.frames.length;
+  const totalBatches = Math.ceil(totalFrames / batchSize);
 
   $("train").disabled = true;
-  status("trainStatus", `Uploading ${prepared.frames.length} spectral frames…`);
+
+  let completedFrames = 0;
+
   try {
-    const response = await fetch(`${backend}/train`, {
-      method: "POST",
-      headers: headers(),
-      body: JSON.stringify(prepared)
-    });
-    if (!response.ok) throw new Error(await response.text());
-    const result = await response.json();
-    status("trainStatus", `Model updated · ${result.frames_learned} frames · version ${result.version}`);
-  } catch (e) {
-    status("trainStatus", `Upload/training failed: ${e.message}`, true);
+    for (let batch = 0; batch < totalBatches; batch++) {
+      const start = batch * batchSize;
+      const end = Math.min(start + batchSize, totalFrames);
+
+      const payload = {
+        frames: prepared.frames.slice(start, end),
+        metadata: batch === 0 ? prepared.metadata : []
+      };
+
+      status(
+        "trainStatus",
+        `Training batch ${batch + 1}/${totalBatches} · ${completedFrames}/${totalFrames} frames`
+      );
+
+      const response = await fetch(`${backend}/train`, {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify(payload)
+      });
+
+      if (!response.ok) {
+        throw new Error(
+          `Batch ${batch + 1} failed: ${await response.text()}`
+        );
+      }
+
+      const result = await response.json();
+
+      completedFrames += end - start;
+
+      status(
+        "trainStatus",
+        `Training ${Math.round(completedFrames / totalFrames * 100)}% · ` +
+        `Model version ${result.version}`
+      );
+    }
+
+    status(
+      "trainStatus",
+      `Training complete · ${completedFrames} frames uploaded in ${totalBatches} batches.`
+    );
+
+  } catch (error) {
+    status(
+      "trainStatus",
+      `Training interrupted after ${completedFrames} frames: ${error.message}`,
+      true
+    );
   } finally {
     updateTrainingControls();
   }
 };
+
 
 $("generate").onclick = async () => {
   if (!backend) return status("generateStatus", "Save a backend URL first.", true);

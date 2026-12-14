@@ -20,7 +20,7 @@ use std::{
 };
 use tokio::sync::RwLock;
 use tower_http::{
-    cors::{Any, CorsLayer},
+    cors::{CorsLayer},
     limit::RequestBodyLimitLayer,
 };
 
@@ -544,10 +544,25 @@ async fn main() {
         path,
     };
 
+    let allowed_origin = std::env::var("ALLOWED_ORIGIN")
+        .expect("ALLOWED_ORIGIN must be configured");
+
+    let origin = HeaderValue::from_str(&allowed_origin)
+        .expect("Invalid ALLOWED_ORIGIN");
+
     let cors = CorsLayer::new()
-        .allow_origin(Any)
-        .allow_methods(Any)
-        .allow_headers(Any);
+        .allow_origin(origin)
+        .allow_methods([
+            axum::http::Method::GET,
+            axum::http::Method::POST,
+        ])
+        .allow_headers([
+            axum::http::header::CONTENT_TYPE,
+            axum::http::header::AUTHORIZATION,
+        ]);
+
+
+
 
     let app = Router::new()
         .route("/health", get(health))
