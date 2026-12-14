@@ -111,27 +111,23 @@ $("preprocess").onclick = async () => {
       const resampled = new Float32Array(length);
       for (let j=0; j<length; j++) resampled[j] = mono[Math.floor(j*ratio)] || 0;
 
-      const flat = spectrogram(resampled, 1024, 256);
+      const flat = spectrogram(resampled, 1024, 256, 4000);
       const bins = 513;
       const frameCount = Math.floor(flat.length / bins);
-      for (let f=0; f<frameCount; f++) {
-        const row = [];
-        for (let b=0; b<bins; b++) {
-          row.push(Math.log1p(Math.max(0, flat[f*bins+b])));
+
+      for (let f = 0; f < frameCount; f++) {
+        const row = new Array(bins);
+
+        for (let b = 0; b < bins; b++) {
+          row[b] = Math.log1p(
+            Math.max(0, flat[f * bins + b])
+          );
         }
+
         totalFrames.push(row);
       }
       metadata.push(meta);
       $("progress").style.width = `${Math.round((i+1)/files.length*100)}%`;
-    }
-
-    if (totalFrames.length > 12000) {
-      const stride = Math.ceil(totalFrames.length / 12000);
-      const sampled = [];
-      for (let i=0; i<totalFrames.length; i+=stride) sampled.push(totalFrames[i]);
-      prepared = {frames: sampled, metadata};
-    } else {
-      prepared = {frames: totalFrames, metadata};
     }
 
     status(
