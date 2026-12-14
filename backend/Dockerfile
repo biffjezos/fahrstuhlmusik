@@ -1,4 +1,3 @@
-
 FROM nvidia/cuda:13.0.0-devel-ubuntu22.04 AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -11,11 +10,15 @@ ENV PATH="/root/.cargo/bin:${PATH}"
 
 WORKDIR /src
 
-COPY Cargo.toml .
+# Copy manifests first (includes Cargo.lock when present) for better layer caching
+COPY Cargo.* ./
+
 COPY src ./src
 
-RUN cargo build --release --features cuda
+RUN cargo build --release --features cuda \
+    && file target/release/trip-hop-backend
 
+# --- cloudflared (kept as the last builder steps so cargo cache stays warm) ---
 ARG TARGETARCH
 
 RUN echo "Building for architecture: ${TARGETARCH}" && \
@@ -30,21 +33,21 @@ RUN echo "Building for architecture: ${TARGETARCH}" && \
     file /usr/local/bin/cloudflared && \
     /usr/local/bin/cloudflared --version
 
-FROM nvidia/cuda:13.0.0-devel-ubuntu22.04
+# --- Runtime stage: runtime CUDA libs are enough to run the compiled binary ---
+FROM nvidia/cuda:13.0.0-runtime-ubuntu22.04
 
+# curl is REQUIRED: the entrypoint's backend readiness probe uses it
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates \
+    ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
 COPY --from=builder /src/target/release/trip-hop-backend /app/trip-hop-backend
 COPY --from=builder /usr/local/bin/cloudflared /usr/local/bin/cloudflared
-COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY --chmod=755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
-    && mkdir -p /app/data \
-    && /usr/local/bin/cloudflared --version
+RUN mkdir -p /app/data && /usr/local/bin/cloudflared --version
 
 ENV PORT=8080
 ENV DATA_DIR=/app/data
