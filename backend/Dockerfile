@@ -9,7 +9,7 @@ RUN cargo build --release --features cuda
 
 FROM nvidia/cuda:13.0.0-runtime-ubuntu22.04
 WORKDIR /app
-COPY --from=build /src/target/release/trip-hop-backend /app/trip-hop-backend
+COPY --from=builder /src/target/release/trip-hop-backend /app/trip-hop-backend
 RUN mkdir -p /app/data
 ENV PORT=8080 DATA_DIR=/app/data
 EXPOSE 8080
