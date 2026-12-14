@@ -1,60 +1,128 @@
-# Trip-Hop Lab — minimal music-learning MVP
 
-A static GitHub Pages UI, Rust/WASM spectral preprocessor, and Rust HTTP backend intended for a Vast.ai GPU instance.
+# Trip-Hop Lab
 
-## What this MVP actually implements
+A browser-based music-learning experiment with a Rust/WASM audio preprocessor and a mandatory CUDA GPU backend.
 
-- Browser decoding through Web Audio API (browser codec support determines which MP3/MP4/M4A/MP4V files decode).
-- Rust/WASM STFT preprocessing of mono PCM.
-- Upload of spectrogram frames and file-derived metadata.
-- Persistent, versioned spectral-transition baseline model.
-- Continuous spectral-frame generation, inverse STFT and WAV response.
-- Vast.ai deployment scaffold and a portable untrained model snapshot.
+## Architecture
 
-**Model scope:** this is a deliberately small spectral-transition baseline, not a neural foundation model or a commercial-quality music generator. It learns a frame-transition table from uploaded spectra. It is useful for validating the end-to-end workflow; richer neural training and GPU-accelerated tensor kernels are a subsequent engineering milestone.
+The processing pipeline has two execution environments.
 
-**CUDA status:** the backend includes an optional `cudarc` CUDA driver feature and device initialization/probe. The baseline transition-table update itself is CPU-side. It does not claim GPU-accelerated training. The Vast.ai template provisions a CUDA-capable container so the CUDA path can be verified and expanded without changing the API.
+### Client-side preprocessing
+
+The browser performs:
+
+- Audio decoding through Web Audio API.
+- Channel mixing.
+- Resampling to 22.05 kHz.
+- STFT calculation using Rust/WASM.
+- Logarithmic spectral feature extraction.
+
+This is the only part of the pipeline that intentionally uses the client CPU.
+
+Source: `frontend/wasm/audio-preprocessor/`
+
+### CUDA backend
+
+All model computation and audio synthesis run on an NVIDIA GPU.
+
+The backend uses Rust and `cudarc` with NVRTC-compiled CUDA kernels.
+
+GPU operations include:
+
+- Training the mean spectral representation.
+- Calculating adjacent-frame transitions.
+- Generating spectral coefficients.
+- Inverse spectral reconstruction.
+- Overlap-add audio synthesis.
+
+The CPU is used only for HTTP handling, input validation, model persistence, memory orchestration, and final WAV serialization.
+
+There is no CPU DSP fallback.
+
+The backend refuses to start if CUDA initialization or NVRTC kernel compilation fails.
+
+## Requirements
+
+- Rust stable.
+- wasm-pack.
+- NVIDIA GPU.
+- Compatible NVIDIA driver.
+- CUDA 13.0 development libraries and NVRTC.
+- NVIDIA Container Toolkit when running in Docker.
+
+## Build the WASM preprocessor
+
+```bash
+cd frontend/wasm/audio-preprocessor
+
+wasm-pack build \
+  --target web \
+  --out-dir ../../pkg
+```
 
 ## Run locally
 
-Requirements: Rust stable, `wasm-pack`, a modern browser.
+The backend requires an NVIDIA GPU and a working CUDA installation.
 
-1. Build the WASM package:
-   ```sh
-   cd frontend/wasm/audio-preprocessor
-   wasm-pack build --target web --out-dir ../../pkg
-   ```
-2. Start the backend:
-   ```sh
-   cd backend
-   cargo run
-   ```
-3. Serve `frontend/` from a local static web server. Open `index.html`.
-4. Enter the backend URL (for local testing `http://localhost:8080`) and an optional bearer token.
+```bash
+cd backend
 
-The backend accepts `API_TOKEN` as an environment variable. Leave it unset for local development.
+cargo run --release --features cuda
+```
 
-## GitHub Pages
+Serve `frontend/` through a local static web server and open `index.html`.
 
-Push this repository to GitHub. Enable GitHub Pages using GitHub Actions. The workflow publishes `frontend/`. Build the WASM package before committing/publishing; the workflow expects `frontend/pkg/` to exist. The workflow also has a WASM build step.
+Configure the backend URL and optional application token.
 
-Set the backend URL in the UI after deploying the backend. GitHub Pages is static hosting; it does not host the GPU backend.
+## Docker deployment
 
-## Vast.ai
+Build the image:
 
-Use `backend/Dockerfile` as the container build context (`backend/`). The image exposes port 8080 and starts the Rust service. Configure:
-- `PORT=8080`
-- `API_TOKEN=<long random secret>`
-- persistent storage mounted at `/app/data`
-- CUDA-capable instance and NVIDIA runtime
+```bash
+docker build -t trip-hop-backend ./backend
+```
 
-The `vast/template.env` file is a deployment checklist, not an API token or a ready-made Vast.ai account template. In Vast.ai, create a template using the built image, expose TCP port 8080, set the environment variables, and attach persistent storage.
+Run with GPU access:
+
+```bash
+docker run --rm \
+  --gpus all \
+  -p 8080:8080 \
+  -e PORT=8080 \
+  -e DATA_DIR=/app/data \
+  -e API_TOKEN=YOUR_SECRET_TOKEN \
+  -v trip-hop-data:/app/data \
+  trip-hop-backend
+```
+
+CUDA is mandatory. A container without a working NVIDIA GPU and driver will fail during backend initialization.
 
 ## API
 
 - `GET /health`
-- `POST /train` JSON `{ "frames": [[...]], "metadata": {...} }`
+- `POST /train`
 - `GET /model`
-- `POST /generate` JSON `{ "seconds": 12, "temperature": 0.8 }` returns WAV audio.
+- `POST /model`
+- `POST /generate`
 
-For production deployment, put the API behind HTTPS, configure CORS to the exact Pages origin, use a strong token, add upload limits/rate limits, and do not expose a Vast.ai management API token to the browser. The browser token here is an application-level backend token, not a Vast.ai account API token. Prefer a server-side deployment secret for Vast.ai control-plane credentials.
+Training accepts preprocessed spectral frames.
+
+Generation returns WAV audio.
+
+## Important limitations
+
+This is a spectral-transition baseline, not a neural foundation model.
+
+Its GPU kernels accelerate the existing learning and generation approach. They do not turn the baseline into a high-quality commercial music-generation model.
+
+The generated audio uses approximate random-phase spectral reconstruction.
+
+For production deployment:
+
+- Configure HTTPS.
+- Restrict CORS to the actual frontend origin.
+- Use a strong application token.
+- Apply request limits and rate limits.
+- Persist model checkpoints.
+- Monitor GPU memory and utilization.
+- Never expose Vast.ai management credentials to the browser.
