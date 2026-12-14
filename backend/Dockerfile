@@ -1,34 +1,26 @@
-# The compute/image server for a rented GPU machine (vast.ai or any host with the NVIDIA container runtime).
+# The compute server for a rented GPU machine (vast.ai or any host with the NVIDIA container runtime).
 # Build from the repository root:  docker build -f Dockerfile -t trip-hop-backend .
 # (FSD's workflow builds and publishes the image; if you publish yours the same way, no one has to run docker by hand)
 
-# FROM nvidia/cuda:13.0.0-devel-ubuntu22.04 AS builder
 FROM rust:1-bookworm AS builder
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl build-essential pkg-config libssl-dev ca-certificates file \
-    && rm -rf /var/lib/apt/lists/*
-
-RUN curl https://sh.rustup.rs -sSf | sh -s -- -y
-
-ENV PATH="/root/.cargo/bin:${PATH}"
-
 WORKDIR /src
-
+# rust:1-bookworm is built on buildpack-deps: it already has build-essential,
+# pkg-config, libssl-dev, ca-certificates and curl — no apt-get layer needed here.
 COPY Cargo.* ./
 COPY src ./src
 
-RUN cargo build --release --features cuda \
+# --locked keeps the build reproducible, like FSD's image.
+RUN cargo build --release --locked --features cuda \
     && file target/release/trip-hop-backend
 
 # --- cloudflared (Cloudflare's own release, latest at build time, NOT pinned):
-# only started when TUNNEL_MODE=quick, to get an https address on a host that offers none.
-# Kept in the builder with the TARGETARCH case, so the build fails loudly on an unexpected arch
-# instead of shipping a binary that dies with "Exec format error" on the rented host.
+# only started when TUNNEL_MODE=quick. The TARGETARCH case makes the build fail
+# loudly on an unexpected arch instead of shipping a binary that dies with
+# "Exec format error" on the rented host.
 ARG TARGETARCH
 
-RUN echo "Building for architecture: ${TARGETARCH}" && \
-    case "$TARGETARCH" in \
+RUN case "$TARGETARCH" in \
       amd64|arm64) ;; \
       *) echo "Unsupported architecture: $TARGETARCH"; exit 1 ;; \
     esac && \
@@ -39,10 +31,9 @@ RUN echo "Building for architecture: ${TARGETARCH}" && \
     file /usr/local/bin/cloudflared && \
     /usr/local/bin/cloudflared --version
 
-# --- Runtime stage: runtime CUDA libs are enough to run the compiled binary ---
+# --- Runtime stage: plain CUDA 13 runtime, no extra packages.
 FROM nvidia/cuda:13.0.0-runtime-ubuntu22.04
 
-# curl was dropped here: the entrypoint no longer probes the backend, so nothing uses it
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
@@ -53,18 +44,16 @@ COPY --from=builder /src/target/release/trip-hop-backend /app/trip-hop-backend
 COPY --from=builder /usr/local/bin/cloudflared /usr/local/bin/cloudflared
 COPY --chmod=755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
-RUN chmod +x /app/trip-hop-backend \
-    && mkdir -p /app/data \
-    && /usr/local/bin/cloudflared --version
-
-# The backend must READ this variable and bind 0.0.0.0:<port> — FSD bakes FSD_ADDR into the
-# image for exactly this reason. Verify the Rust config parses PORT; if it takes a different
-# variable name or a config file, rename this or add an ARGS-equivalent env here.
+# Baked-in configuration, the way FSD bakes FSD_ADDR: the image defines the
+# contract, the host only sets secrets (token/origin) and TUNNEL_MODE=quick.
+# The backend must READ this variable and bind 0.0.0.0:<port> — if the Rust
+# config expects a different name, rename it here once and it stays correct
+# for every host.
 ENV PORT=8080 \
     DATA_DIR=/app/data
 
 EXPOSE 8080
 
-# TUNNEL_MODE=quick (set in the instance template, not here) starts the Cloudflare quick tunnel
-# and prints the trycloudflare.com address; unset means no tunnel.
+# TUNNEL_MODE=quick (set in the instance template, not here) starts the Cloudflare
+# quick tunnel and prints the trycloudflare.com address; unset means no tunnel.
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
