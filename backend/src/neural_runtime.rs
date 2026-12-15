@@ -188,6 +188,89 @@ pub fn swiglu_residual(
 }
 
 
+
+/// Borrowed view of one Full-Song transformer block in the canonical flat
+/// parameter order: Q/K/V/O, gate/up/down, then the two RMSNorm scales.
+#[derive(Clone, Copy)]
+pub struct TransformerBlockWeights<'a> {
+    pub query: &'a [f32], pub key: &'a [f32], pub value: &'a [f32], pub output: &'a [f32],
+    pub gate: &'a [f32], pub up: &'a [f32], pub down: &'a [f32],
+    pub norm_attention: &'a [f32], pub norm_feed_forward: &'a [f32],
+}
+
+struct ParameterCursor<'a> { values: &'a [f32], offset: usize }
+impl<'a> ParameterCursor<'a> {
+    fn take(&mut self, count: usize) -> Result<&'a [f32]> {
+        let end = self.offset.checked_add(count).ok_or_else(|| anyhow!("Full-Song parameter offset overflow."))?;
+        let slice = self.values.get(self.offset..end).ok_or_else(|| anyhow!("Full-Song parameter buffer is shorter than its architecture layout."))?;
+        self.offset = end;
+        Ok(slice)
+    }
+    fn take_block(&mut self, hidden: usize, feed_forward: usize) -> Result<TransformerBlockWeights<'a>> {
+        let matrix = hidden.checked_mul(hidden).ok_or_else(|| anyhow!("Transformer matrix size overflow."))?;
+        let feed_forward_matrix = feed_forward.checked_mul(hidden).ok_or_else(|| anyhow!("Feed-forward matrix size overflow."))?;
+        Ok(TransformerBlockWeights {
+            query: self.take(matrix)?, key: self.take(matrix)?, value: self.take(matrix)?, output: self.take(matrix)?,
+            gate: self.take(feed_forward_matrix)?, up: self.take(feed_forward_matrix)?, down: self.take(feed_forward_matrix)?,
+            norm_attention: self.take(hidden)?, norm_feed_forward: self.take(hidden)?,
+        })
+    }
+}
+
+/// Run one complete pre-norm Transformer block (causal attention + SwiGLU).
+pub fn transformer_block(input: &Tensor, weights: TransformerBlockWeights<'_>, attention_heads: usize, feed_forward_size: usize) -> Result<Tensor> {
+    let attended = causal_attention_residual(input, weights.norm_attention, weights.query, weights.key, weights.value, weights.output, attention_heads)?;
+    swiglu_residual(&attended, weights.norm_feed_forward, weights.gate, weights.up, weights.down, feed_forward_size)
+}
+
+/// Execute the complete Full-Song frame Transformer for one unbatched sequence.
+/// The parameter order matches neural_artifact's flat Safetensors v1 contract.
+/// Returns four [sequence, 1024] logits tensors and updated recurrent memory.
+pub fn full_song_forward(
+    flat_parameters: &[f32],
+    config: &crate::generator_architecture::GeneratorConfig,
+    input_ids: &[[u16; 4]],
+    memory: Option<&Tensor>,
+    memory_update_start: usize,
+    device: &Device,
+) -> Result<(Vec<Tensor>, Tensor)> {
+    config.validate()?;
+    let expected = usize::try_from(config.parameter_count()?).map_err(|_| anyhow!("Full-Song parameter count does not fit address space."))?;
+    if flat_parameters.len() != expected || input_ids.is_empty() {
+        return Err(anyhow!("Full-Song parameter count or input sequence length is invalid."));
+    }
+    let hidden = config.hidden_size as usize;
+    let feed_forward = config.feed_forward_size as usize;
+    let memory_tokens = config.memory_tokens as usize;
+    let embedding_size = (config.codebook_size as usize).checked_mul(hidden).ok_or_else(|| anyhow!("Embedding size overflow."))?;
+    let mut cursor = ParameterCursor { values: flat_parameters, offset: 0 };
+    let embeddings: [&[f32]; 4] = [cursor.take(embedding_size)?, cursor.take(embedding_size)?, cursor.take(embedding_size)?, cursor.take(embedding_size)?];
+    let heads: [&[f32]; 4] = [cursor.take(embedding_size)?, cursor.take(embedding_size)?, cursor.take(embedding_size)?, cursor.take(embedding_size)?];
+    let mut blocks = Vec::with_capacity(config.layers as usize);
+    for _ in 0..config.layers { blocks.push(cursor.take_block(hidden, feed_forward)?); }
+    let memory_bank = cursor.take(memory_tokens.checked_mul(hidden).ok_or_else(|| anyhow!("Memory bank size overflow."))?)?;
+    let memory_block = cursor.take_block(hidden, feed_forward)?;
+    if cursor.offset != flat_parameters.len() { return Err(anyhow!("Full-Song parameter buffer has trailing values beyond its architecture layout.")); }
+
+    let memory_state = match memory {
+        Some(state) if state.dims() == [memory_tokens, hidden] => state.clone(),
+        Some(_) => return Err(anyhow!("Recurrent memory shape does not match the model configuration.")),
+        None => Tensor::from_vec(memory_bank.to_vec(), (memory_tokens, hidden), device)?,
+    };
+    let embedded = frame_embeddings(input_ids, embeddings, hidden, device)?;
+    let mut combined = Tensor::cat(&[&memory_state, &embedded], 0)?;
+    for block in blocks { combined = transformer_block(&combined, block, config.attention_heads as usize, feed_forward)?; }
+    let memory_output = combined.narrow(0, 0, memory_tokens)?;
+    let audio_output = combined.narrow(0, memory_tokens, input_ids.len())?;
+    if memory_update_start >= input_ids.len() { return Err(anyhow!("Memory update must include at least one current audio frame.")); }
+    let current_audio = audio_output.narrow(0, memory_update_start, input_ids.len() - memory_update_start)?;
+    let summary = current_audio.mean_keepdim(0)?;
+    let memory_input = memory_output.broadcast_add(&summary)?;
+    let updated_memory = transformer_block(&memory_input, memory_block, config.attention_heads as usize, feed_forward)?;
+    let logits = four_codebook_logits(&audio_output, heads)?;
+    Ok((logits, updated_memory))
+}
+
 /// Sample one EnCodec codebook index from a single 1,024-way logit vector.
 /// Candle's transformer sampling implementation owns temperature and
 /// nucleus-filter handling so the generation path does not reimplement it.
@@ -242,6 +325,20 @@ mod tests {
         // Two output rows: [1, 0] and [0, 2].
         let output = linear(&input, &[1., 0., 0., 2.], 2)?;
         assert_eq!(output.to_vec2::<f32>()?, &[[1., 4.], [3., 8.]]);
+        Ok(())
+    }
+
+    #[test]
+    fn full_song_forward_consumes_the_canonical_parameter_layout() -> Result<()> {
+        use crate::generator_architecture::GeneratorConfig;
+        let config = GeneratorConfig { layers: 2, hidden_size: 128, attention_heads: 8, feed_forward_size: 256, context_frames: 300, chunk_frames: 300, memory_tokens: 8, ..GeneratorConfig::default() };
+        let parameters = vec![0.0f32; config.parameter_count()? as usize];
+        let ids = [[1024u16; 4], [1u16; 4], [2u16; 4]];
+        let (logits, memory) = full_song_forward(&parameters, &config, &ids, None, 1, &Device::Cpu)?;
+        assert_eq!(logits.len(), 4);
+        assert!(logits.iter().all(|tensor| tensor.dims() == [3, 1024]));
+        assert_eq!(memory.dims(), &[8, 128]);
+        assert!(full_song_forward(&parameters[..parameters.len() - 1], &config, &ids, None, 1, &Device::Cpu).is_err());
         Ok(())
     }
 
