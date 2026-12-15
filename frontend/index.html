@@ -72,13 +72,13 @@
       </div>
 
       <p class="small text-secondary">
-        Supported by the browser's audio decoder: MP3, MP4, M4A, MP4V.
-        Only audio is used. Preprocessing runs locally in this browser;
-        files are not uploaded during this step.
+        Supported inputs: MP3, M4A, M4V, and MP4 (audio tracks only).
+        The browser decodes the selected media locally; the WASM preprocessor
+        converts it to the app's model-ready representation before upload.
       </p>
 
       <input id="musicFiles" class="form-control" type="file"
-             accept=".mp3,.mp4,.m4a,.mp4a,.mp4v,audio/*,video/mp4" multiple>
+             accept=".mp3,.m4a,.m4v,.mp4,.mp4a,.mp4v,audio/*,video/mp4,video/x-m4v" multiple>
 
       <div class="mt-3 d-flex gap-2 align-items-center flex-wrap">
         <button id="preprocess" class="btn btn-primary">Preprocess files locally</button>
