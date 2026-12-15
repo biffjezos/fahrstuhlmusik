@@ -29,7 +29,7 @@ Do not use your Vast.ai account API key as `API_TOKEN`.
 ## 3. Load a training dataset
 
 1. Open **Datasets** and select multiple MP3, M4A, WAV, FLAC, OGG, MP4 or M4V files.
-2. The browser decodes the selected media locally. For MP4/M4V, the audio track is extracted; the app converts the decoded audio to WAV. The original video is not uploaded.
+2. The browser decodes the selected media locally. For MP4/M4V, the audio track is extracted; the Rust/WASM preprocessor converts decoded PCM to WAV. The original video is not uploaded.
 3. The app displays the loaded files and automatically creates a dataset manifest in the editable manifest area. **You do not need to create or upload a manifest file yourself.**
 4. Review the dataset description, rights declaration, provenance, artist IDs, metadata and train/validation/test splits. You can edit the manifest JSON directly in the app to add or correct fields.
 5. Confirm that you have permission to use every recording for model training.
