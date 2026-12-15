@@ -997,7 +997,7 @@ async fn start_full_song_training(
         return api_error(StatusCode::UNPROCESSABLE_ENTITY, "INVALID_DATASET_MANIFEST", format!("{error:#}"));
     }
     let root = s.dataset_dir.clone();
-    let artifact = root.join("models").join("full-song").join(&request.model_id).join("weights.fst");
+    let artifact = root.join("models").join("full-song").join(&request.model_id).join("weights.safetensors");
     if let Err(error) = neural_artifact::validate(&artifact, Some(&request.model_id)) {
         return api_error(StatusCode::UNPROCESSABLE_ENTITY, "FULL_SONG_ARTIFACT_INVALID", format!("{error:#}"));
     }
@@ -1009,7 +1009,7 @@ async fn start_full_song_training(
     if job_dir.exists() && !request.resume {
         return api_error(StatusCode::CONFLICT, "TRAINING_JOB_EXISTS", "Use resume=true with the existing job ID or choose a new job ID.");
     }
-    if request.resume && (!job_dir.join("checkpoint.fst").exists() || !job_dir.join("optimizer-state.npz").exists()) {
+    if request.resume && (!job_dir.join("checkpoint.safetensors").exists() || !job_dir.join("optimizer-state.npz").exists()) {
         return api_error(StatusCode::CONFLICT, "TRAINING_CHECKPOINT_NOT_FOUND", "No durable checkpoint exists for this job ID.");
     }
     if let Err(error) = fs::create_dir_all(&job_dir) {
@@ -1059,8 +1059,8 @@ async fn start_full_song_training(
                             let revision = root_worker.join("models").join("full-song").join(&worker_model_id)
                                 .join("revisions").join(&worker_job_id);
                             let _ = fs::create_dir_all(&revision);
-                            let source = worker_job.join("final.fst");
-                            let destination = revision.join("weights.fst");
+                            let source = worker_job.join("final.safetensors");
+                            let destination = revision.join("weights.safetensors");
                             if fs::copy(&source, &destination).is_ok()
                                 && neural_artifact::validate(&destination, Some(&worker_model_id)).is_ok() {
                                 status["revision_path"] = serde_json::json!(destination.to_string_lossy());
@@ -1169,8 +1169,8 @@ async fn import_full_song_artifact(
     match tokio::task::spawn_blocking(move || -> Result<neural_artifact::NeuralArtifactManifest> {
         let directory = root.join("models").join("full-song").join(&model_id);
         fs::create_dir_all(&directory)?;
-        let temporary = directory.join("import.fst.tmp");
-        let destination = directory.join("weights.fst");
+        let temporary = directory.join("import.safetensors.tmp");
+        let destination = directory.join("weights.safetensors");
         fs::write(&temporary, &bytes)?;
         let manifest = match neural_artifact::validate(&temporary, Some(&model_id)) {
             Ok(value) => value,
@@ -1195,7 +1195,7 @@ async fn validate_full_song_artifact(
         || !model_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
         return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_ID", "Model ID contains unsupported characters.");
     }
-    let path = s.dataset_dir.join("models").join("full-song").join(&model_id).join("weights.fst");
+    let path = s.dataset_dir.join("models").join("full-song").join(&model_id).join("weights.safetensors");
     match tokio::task::spawn_blocking(move || neural_artifact::validate(&path, Some(&model_id))).await {
         Ok(Ok(manifest)) => Json(manifest).into_response(),
         Ok(Err(error)) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "FULL_SONG_ARTIFACT_INVALID", format!("{error:#}")),
