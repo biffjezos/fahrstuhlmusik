@@ -88,7 +88,7 @@ class NeuralTrainingWorkerTests(unittest.TestCase):
             [sys.executable, str(script), "--artifact", str(self.artifact),
              "--examples", str(self.examples), "--job-dir", str(job_dir),
              "--epochs", "20", "--learning-rate", "0.001", "--device", "cpu", *extra],
-            check=True, capture_output=True, text=True, timeout=180,
+            check=True, text=True, timeout=180,
         )
         return json.loads((job_dir / "status.json").read_text(encoding="utf-8"))
 
