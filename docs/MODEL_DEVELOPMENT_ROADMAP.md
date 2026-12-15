@@ -198,10 +198,6 @@ These are deferred project gates, not completed tasks or evidence that the corpu
 
 The reordered execution plan has three milestones: (1) build a trainable model, (2) make it usable and measurable, and (3) production operations and app integration. The immediate priority is Milestone 1, Task 1: select the audio representation and neural codec/tokenizer using learned-codec candidates, reproducible quality/rate measurements, and target-GPU throughput/latency/VRAM. The PCM8/μ-law8 endpoint remains a CPU reference baseline; its response now exposes a blocked selection gate and the evidence required before any production choice. Do not treat the current corpus as rights-cleared. Rights clearance, stable artist identity, and human corpus review remain explicitly on hold; they are deferred project gates, not completed tasks.
 
-
-
-The current engineering stage is a data-contract and codec-evaluation prototype. The authenticated sequence-example endpoint creates canonical-audio-backed 10-second windows; the codec baseline endpoint compares PCM8/μ-law8 and reports streaming 4,096-token packing statistics. A bounded, order-preserving packer with buffer recycling is now implemented and tested. The next coding task is to strengthen preprocessing orchestration: resumable/chunked processing, bounded queues/backpressure, caching, per-item status, and safe expiry/garbage collection of abandoned uploads and temporary data. In parallel, a production codec decision still requires a pinned learned codec/decoder, target-GPU measurements, and an evaluation corpus approved for that purpose. Rights clearance, stable artist identity, and human corpus review remain explicitly on hold; therefore no current corpus is represented as rights-cleared and no production codec decision should be inferred from baseline metrics.
-
 ## Compute and quality policy
 
 - Do not impose an arbitrary small parameter ceiling merely to shorten training. Select capacity based on architecture, data, context length, target quality, VRAM, and measured throughput.
