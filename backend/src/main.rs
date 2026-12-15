@@ -223,7 +223,7 @@ impl GpuEngine {
         let pair_count = if model.transitions.len() >= 8192 {
             0
         } else {
-            ((frame_count - 1 + stride - 1) / stride)
+            ((frame_count - 1).div_ceil(stride))
                 .min(8192 - model.transitions.len())
         };
 
@@ -472,9 +472,6 @@ impl ModelRuntimeRegistry {
             .ok_or_else(|| anyhow!("Model type '{}' has no registered execution runtime.", model_type.as_str()))
     }
 
-    fn supports(&self, model_type: ModelType) -> bool {
-        self.runtimes.contains_key(&model_type)
-    }
 }
 
 #[derive(Clone)]
