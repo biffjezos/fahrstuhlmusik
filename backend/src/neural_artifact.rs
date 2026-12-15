@@ -16,7 +16,7 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NeuralArtifactManifest {
-    pub format: &'static str,
+    pub format: String,
     pub format_version: u32,
     pub model_id: String,
     pub architecture_id: String,
@@ -92,7 +92,7 @@ pub fn initialize(root: &Path, model_id: &str, config: GeneratorConfig, seed: u6
         let payload_sha256 = digest_file(&payload_temp)?;
         let payload_bytes = parameter_count.checked_mul(4).ok_or_else(|| anyhow!("Payload size overflow."))?;
         let manifest = NeuralArtifactManifest {
-            format: "fahrstuhl-fstensor", format_version: FORMAT_VERSION,
+            format: "fahrstuhl-fstensor".to_owned(), format_version: FORMAT_VERSION,
             model_id: model_id.to_owned(), architecture_id: config.architecture_id.clone(),
             codec_id: config.codec_id.clone(), codec_format_version: config.codec_format_version,
             tensor_name: "flat_parameters_v1".to_owned(), tensor_dtype: "float32_le".to_owned(),
