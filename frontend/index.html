@@ -39,7 +39,7 @@
     <header class="topbar">
       <div class="crumb">WORKSPACE <span>/</span> MUSIC STUDIO</div>
       <div class="topbar-actions">
-        <span class="version-chip">BUILD · <span id="buildCommit">—</span></span>
+        <span class="version-chip">BUILD · <span id="buildCommit">c75a7c3</span></span>
         <a class="icon-link" href="./settings.html" aria-label="Settings">⚙</a>
       </div>
     </header>
@@ -111,7 +111,7 @@
             <p class="panel-description">Choose MP3, M4A, WAV, FLAC, MP4 or M4V files. The browser decodes the media locally; the Rust/WASM preprocessor converts decoded PCM to WAV before upload.</p>
             <label class="field-label" for="datasetAudioFiles">Training recordings</label>
             <input id="datasetAudioFiles" type="file" accept=".mp3,.m4a,.wav,.flac,.ogg,.mp4,.m4v,.mp4v,audio/*,video/mp4,video/x-m4v" multiple class="form-control file-input">
-            <div id="datasetFileList" class="mt-3" aria-live="polite"></div>
+            <div id="datasetFileList" class="mt-3" aria-live="polite" style="max-height:360px;overflow-y:auto"></div>
             <div id="datasetStatus" class="inline-status">No training files loaded.</div>
           </div>
           <div class="dataset-upload">
