@@ -22,7 +22,7 @@ The template's `ALLOWED_ORIGIN` must exactly match the frontend origin, without 
 ## Dataset and training workflow
 
 1. Select multiple audio/video files in the Datasets workspace.
-2. The browser decodes the audio locally and converts it to WAV. For video files, only the audio track is used. Original video files are not uploaded.
+2. The browser decodes the media locally and the Rust/WASM preprocessor converts decoded audio to WAV. For video files, only the audio track is used. Original video files are not uploaded.
 3. The app creates an editable manifest automatically. Review provenance, rights declarations, metadata and splits.
 4. Validate the manifest and upload the converted audio. The backend verifies SHA-256 digests.
 5. Run EnCodec tokenization and pack training examples.
