@@ -136,7 +136,9 @@ fn evaluate_candidate(
         let original = sample.with_context(|| format!("Could not decode canonical WAV for item '{item_id}'"))?;
         let (token, reconstructed) = quantize(original);
         accumulator.push(original, reconstructed);
-        let _completed_sequence = packer.push(token);
+        if let Some(completed_sequence) = packer.push(token) {
+            packer.recycle(completed_sequence);
+        }
     }
     let elapsed = started.elapsed();
     if accumulator.samples == 0 { return Err(anyhow!("Canonical WAV for item '{item_id}' contains no samples.")); }
@@ -206,6 +208,8 @@ mod tests {
             let mulaw = mulaw8(sample);
             assert!((i32::from(sample) - i32::from(linear)).unsigned_abs() <= 257);
             assert!((i32::from(mulaw)).abs() <= 32_768);
+            assert!(linear_pcm8_code(sample) <= 255);
+            assert!(mulaw8_code(sample) <= 255);
         }
         assert_ne!(linear_pcm8(1_000), mulaw8(1_000));
     }
@@ -214,7 +218,9 @@ mod tests {
     fn accumulator_reports_snr_and_rate() {
         let mut values = Accumulator::default();
         values.push(10_000, 9_900);
-        let metrics = values.metrics("fixture", 22_050, std::time::Duration::from_secs(1));
+        let metrics = values.metrics("fixture", 22_050, std::time::Duration::from_secs(1), crate::sequence_packing::PackingSummary {
+            sequence_count: 1, token_count: 1, max_sequence_tokens: DEFAULT_MAX_SEQUENCE_TOKENS, final_sequence_tokens: 1,
+        });
         assert_eq!(metrics.encoded_bytes, 1);
         assert_eq!(metrics.bitrate_bits_per_second, 176_400);
         assert!(metrics.signal_to_noise_db.unwrap() > 0.0);
