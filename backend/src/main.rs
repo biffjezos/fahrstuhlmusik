@@ -603,7 +603,6 @@ async fn parse_dataset_filenames(
     })).into_response()
 }
 
-#[axum::debug_handler]
 async fn assign_dataset_splits(
     State(s): State<AppState>,
     headers: HeaderMap,
@@ -621,30 +620,44 @@ async fn assign_dataset_splits(
         Ok(value) => value,
         Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_MANIFEST_NOT_FOUND", format!("{error:#}")),
     };
-    if let Err(error) = dataset_manifest::assign_splits(
-        &mut manifest.items,
-        &request.seed,
-        request.train_ratio,
-        request.validation_ratio,
-        request.test_ratio,
-    ) {
-        return api_error(StatusCode::UNPROCESSABLE_ENTITY, "DATASET_SPLIT_ASSIGNMENT_FAILED", error);
-    }
-    if let Err(error) = manifest.validate() {
-        return api_error(StatusCode::UNPROCESSABLE_ENTITY, "ASSIGNED_MANIFEST_INVALID", error);
-    }
+
+    // Keep the CPU-only grouping/sorting work outside the async request future.
+    // Besides avoiding executor stalls on large manifests, this keeps all
+    // synchronous assignment temporaries within the blocking task.
+    let seed = request.seed.clone();
+    let train_ratio = request.train_ratio;
+    let validation_ratio = request.validation_ratio;
+    let test_ratio = request.test_ratio;
+    let assignment = tokio::task::spawn_blocking(move || {
+        dataset_manifest::assign_splits(
+            &mut manifest.items,
+            &seed,
+            train_ratio,
+            validation_ratio,
+            test_ratio,
+        ).map_err(|error| error.to_string())?;
+        manifest.validate().map_err(|error| error.to_string())?;
+
+        let mut counts = [0usize; 3];
+        for item in &manifest.items {
+            match item.split {
+                dataset_manifest::DatasetSplit::Train => counts[0] += 1,
+                dataset_manifest::DatasetSplit::Validation => counts[1] += 1,
+                dataset_manifest::DatasetSplit::Test => counts[2] += 1,
+            }
+        }
+        Ok::<_, String>((manifest, counts))
+    }).await;
+
+    let (manifest, counts) = match assignment {
+        Ok(Ok(value)) => value,
+        Ok(Err(error)) => return api_error(StatusCode::UNPROCESSABLE_ENTITY, "DATASET_SPLIT_ASSIGNMENT_FAILED", error),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "DATASET_SPLIT_ASSIGNMENT_TASK_FAILED", format!("{error}")),
+    };
     if let Err(error) = dataset_ingest::save_manifest(&s.dataset_dir, &manifest).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, "DATASET_MANIFEST_STORE_FAILED", format!("{error:#}"));
     }
 
-    let mut counts = [0usize; 3];
-    for item in &manifest.items {
-        match item.split {
-            dataset_manifest::DatasetSplit::Train => counts[0] += 1,
-            dataset_manifest::DatasetSplit::Validation => counts[1] += 1,
-            dataset_manifest::DatasetSplit::Test => counts[2] += 1,
-        }
-    }
     Json(serde_json::json!({
         "assigned": true,
         "dataset_id": manifest.dataset_id,
