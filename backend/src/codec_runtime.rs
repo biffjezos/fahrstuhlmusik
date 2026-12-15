@@ -158,7 +158,6 @@ fn validate_worker_summary(summary: &WorkerSummary, spec: &CodecSpec) -> Result<
 
 fn tokenize_item(
     root: &Path,
-    _dataset_id: &str,
     item_id: &str,
     source_digest: &str,
     canonical_digest: &str,
@@ -167,7 +166,6 @@ fn tokenize_item(
 ) -> Result<TokenizedAudioReceipt> {
     let staging = root.join("codec-staging");
     fs::create_dir_all(&staging)?;
-    let _ = item_id;
     let nonce = WORKER_COUNTER.fetch_add(1, Ordering::Relaxed);
     let temporary = staging.join(format!("encodec-{}-{nonce}.fsc", std::process::id()));
 
@@ -256,7 +254,6 @@ pub fn tokenize_dataset(root: &Path, manifest: &DatasetManifest) -> Result<Codec
     for item in &manifest.items {
         let canonical = audio_preprocess::preprocess_object(
             root,
-            &manifest.dataset_id,
             &item.item_id,
             &item.audio_sha256,
         ).with_context(|| format!("Canonical preprocessing failed for item '{}'.", item.item_id))?;
