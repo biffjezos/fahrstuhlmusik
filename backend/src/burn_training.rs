@@ -8,7 +8,7 @@
 //! its own trainable parameters.
 
 use burn::{
-    module::Module,
+    module::{Module, Param},
     nn::{
         Embedding, EmbeddingConfig, Linear, LinearConfig, RmsNorm, RmsNormConfig,
         RotaryEncoding, RotaryEncodingConfig,
@@ -123,6 +123,10 @@ pub struct BurnFrameTransformer {
     embeddings: Vec<Embedding>,
     blocks: Vec<BurnTransformerBlock>,
     output_heads: Vec<Linear>,
+    memory_bank: Param<Tensor<2>>,
+    memory_update: BurnTransformerBlock,
+    memory_tokens: usize,
+    hidden_size: usize,
 }
 
 impl BurnFrameTransformer {
@@ -132,9 +136,10 @@ impl BurnFrameTransformer {
         attention_heads: usize,
         feed_forward_size: usize,
         max_sequence_length: usize,
+        memory_tokens: usize,
         device: &Device,
     ) -> Self {
-        assert!(layers > 0);
+        assert!(layers > 0 && memory_tokens > 0);
         let embeddings = (0..4)
             .map(|_| EmbeddingConfig::new(1024, hidden_size).init(device))
             .collect();
@@ -146,25 +151,64 @@ impl BurnFrameTransformer {
         let output_heads = (0..4)
             .map(|_| LinearConfig::new(hidden_size, 1024).with_bias(false).init(device))
             .collect();
-        Self { embeddings, blocks, output_heads }
+        let memory_bank = Param::from_tensor(Tensor::<2>::zeros([memory_tokens, hidden_size], device));
+        let memory_update = BurnTransformerBlock::new(
+            hidden_size, attention_heads, feed_forward_size, memory_tokens, device,
+        );
+        Self { embeddings, blocks, output_heads, memory_bank, memory_update, memory_tokens, hidden_size }
     }
 
     /// Inputs are one [batch, sequence] integer tensor per EnCodec codebook.
-    /// Returns four independent [batch, sequence, 1024] logits tensors.
-    pub fn forward(&self, input_ids: [Tensor<2, Int>; 4]) -> [Tensor<3>; 4] {
-        let mut hidden = self.embeddings[0].forward(input_ids[0].clone());
+    /// Returns four [batch, sequence, 1024] logits tensors and updated
+    /// recurrent memory [batch, memory_tokens, hidden].
+    pub fn forward_with_memory(
+        &self,
+        input_ids: [Tensor<2, Int>; 4],
+        memory: Option<Tensor<3>>,
+        memory_update_start: usize,
+    ) -> ([Tensor<3>; 4], Tensor<3>) {
+        let [batch, sequence] = input_ids[0].dims();
+        assert!(sequence > 0 && memory_update_start < sequence);
+        let mut embedded = self.embeddings[0].forward(input_ids[0].clone());
         for book in 1..4 {
-            hidden = hidden + self.embeddings[book].forward(input_ids[book].clone());
+            embedded = embedded + self.embeddings[book].forward(input_ids[book].clone());
         }
+        let memory = match memory {
+            Some(memory) => {
+                assert_eq!(memory.dims(), [batch, self.memory_tokens, self.hidden_size]);
+                memory
+            }
+            None => self.memory_bank.val()
+                .unsqueeze::<3>()
+                .expand([batch, self.memory_tokens, self.hidden_size]),
+        };
+        let mut hidden = Tensor::cat(vec![memory, embedded], 1);
         for block in &self.blocks {
             hidden = block.forward(hidden);
         }
-        [
-            self.output_heads[0].forward(hidden.clone()),
-            self.output_heads[1].forward(hidden.clone()),
-            self.output_heads[2].forward(hidden.clone()),
-            self.output_heads[3].forward(hidden),
-        ]
+        let memory_output = hidden.clone().slice([
+            0..batch, 0..self.memory_tokens, 0..self.hidden_size,
+        ]);
+        let audio_output = hidden.slice([
+            0..batch, self.memory_tokens..(self.memory_tokens + sequence), 0..self.hidden_size,
+        ]);
+        let current_audio = audio_output.clone().slice([
+            0..batch, memory_update_start..sequence, 0..self.hidden_size,
+        ]);
+        let audio_summary = current_audio.mean_dim(1);
+        let memory_input = memory_output + audio_summary;
+        let updated_memory = self.memory_update.forward(memory_input);
+        let logits = [
+            self.output_heads[0].forward(audio_output.clone()),
+            self.output_heads[1].forward(audio_output.clone()),
+            self.output_heads[2].forward(audio_output.clone()),
+            self.output_heads[3].forward(audio_output),
+        ];
+        (logits, updated_memory)
+    }
+
+    pub fn forward(&self, input_ids: [Tensor<2, Int>; 4]) -> [Tensor<3>; 4] {
+        self.forward_with_memory(input_ids, None, 0).0
     }
 }
 
@@ -204,17 +248,19 @@ mod tests {
     fn burn_frame_transformer_runs_full_four_head_autodiff_step() {
         let device = Device::flex().autodiff();
         device.seed(7);
-        let mut model = BurnFrameTransformer::new(2, 16, 4, 32, 16, &device);
+        let mut model = BurnFrameTransformer::new(2, 16, 4, 32, 16, 4, &device);
         let mut optimizer = AdamConfig::new().init();
-        let logits = model.forward(tiny_inputs(&device));
+        let (logits, memory) = model.forward_with_memory(tiny_inputs(&device), None, 1);
         assert!(logits.iter().all(|head| head.dims() == [1, 3, 1024]));
+        assert_eq!(memory.dims(), [1, 4, 16]);
         let loss = logits.iter()
             .map(|head| head.clone().powf_scalar(2.0).mean())
             .reduce(|left, right| left + right)
             .expect("four codebook heads");
         let gradients = GradientsParams::from_grads(loss.backward(), &model);
         model = optimizer.step(1e-4, model, gradients);
-        let after = model.forward(tiny_inputs(&device));
+        let (after, next_memory) = model.forward_with_memory(tiny_inputs(&device), Some(memory.detach()), 1);
         assert!(after.iter().all(|head| head.dims() == [1, 3, 1024]));
+        assert_eq!(next_memory.dims(), [1, 4, 16]);
     }
 }
