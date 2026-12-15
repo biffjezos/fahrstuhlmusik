@@ -134,7 +134,7 @@ pub fn causal_attention_residual(
     }
     let (sequence, hidden) = (dims[0], dims[1]);
     let head_dim = hidden / attention_heads;
-    if sequence == 0 || head_dim == 0 || head_dim % 2 != 0 {
+    if sequence == 0 || head_dim == 0 || !head_dim.is_multiple_of(2) {
         return Err(anyhow!("Causal attention requires non-empty sequence and even head dimension."));
     }
     let normalized = rms_norm(input, norm_weights, 1e-6)?;
@@ -383,7 +383,7 @@ mod tests {
 
     #[test]
     fn causal_attention_never_reads_future_frames() -> Result<()> {
-        let input = Tensor::new(&[[1f32, 0.], [0., 2.], [3., 0.]], &Device::Cpu)?;
+        let input = Tensor::new(&[[1f32, 1.], [-1., 1.], [1., -1.]], &Device::Cpu)?;
         let identity = [1f32, 0., 0., 1.];
         let zeros = [0f32; 4];
         let output = causal_attention_residual(
@@ -391,11 +391,11 @@ mod tests {
         )?;
         let rows = output.to_vec2::<f32>()?;
         assert!((rows[0][0] - 2.0).abs() < 1e-4);
-        assert!(rows[0][1].abs() < 1e-4);
-        assert!((rows[1][0] - 0.5).abs() < 1e-4);
-        assert!((rows[1][1] - 3.0).abs() < 1e-4);
-        assert!((rows[2][0] - (3.0 + 4.0 / 3.0)).abs() < 1e-4);
-        assert!((rows[2][1] - 2.0 / 3.0).abs() < 1e-4);
+        assert!((rows[0][1] - 2.0).abs() < 1e-4);
+        assert!((rows[1][0] + 1.0).abs() < 1e-4);
+        assert!((rows[1][1] - 2.0).abs() < 1e-4);
+        assert!((rows[2][0] - 4.0 / 3.0).abs() < 1e-4);
+        assert!((rows[2][1] + 2.0 / 3.0).abs() < 1e-4);
         Ok(())
     }
 
