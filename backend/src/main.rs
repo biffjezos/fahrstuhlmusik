@@ -518,10 +518,11 @@ async fn main() {
     // CUDA initialization is deliberately performed before starting HTTP.
     // No CPU fallback is permitted.
     let gpu = Arc::new(
-        GpuEngine::new().expect(
-            "FATAL: CUDA 13.0+ initialization or kernel compilation failed. \
-             A working NVIDIA GPU, CUDA 13.0+ driver/toolkit and NVRTC 13.0+ installation are required."
-        )
+        GpuEngine::new().unwrap_or_else(|e| {
+            eprintln!("FATAL: GPU initialization failed:");
+            eprintln!("{:#}", e);
+            std::process::exit(1);
+        })
     );
 
     println!("CUDA initialized. GPU-only computation enabled.");
