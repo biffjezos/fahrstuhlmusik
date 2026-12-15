@@ -1217,7 +1217,8 @@ async fn download_full_song_revision(
     let path = s.dataset_dir.join("models").join("full-song").join(&model_id)
         .join("revisions").join(&job_id).join("weights.safetensors");
     let validation_path = path.clone();
-    match tokio::task::spawn_blocking(move || neural_artifact::validate(&validation_path, Some(&model_id))).await {
+    let expected_model_id = model_id.clone();
+    match tokio::task::spawn_blocking(move || neural_artifact::validate(&validation_path, Some(&expected_model_id))).await {
         Ok(Ok(_)) => {},
         Ok(Err(error)) => return api_error(StatusCode::NOT_FOUND, "FULL_SONG_REVISION_NOT_FOUND", format!("{error:#}")),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "FULL_SONG_REVISION_VALIDATION_FAILED", format!("{error:#}")),
@@ -1228,7 +1229,7 @@ async fn download_full_song_revision(
             *response.status_mut() = StatusCode::OK;
             response.headers_mut().insert(axum::http::header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
             response.headers_mut().insert(axum::http::header::CONTENT_DISPOSITION,
-                HeaderValue::from_str(&format!("attachment; filename=\\\"{model_id}-{job_id}.safetensors\\\"")).unwrap());
+                HeaderValue::from_str(&format!("attachment; filename={model_id}-{job_id}.safetensors")).unwrap());
             response.headers_mut().insert(axum::http::header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
             response
         }
