@@ -83,11 +83,14 @@ an item only when it is declared in that manifest. The request's
 `X-Content-SHA256` must match the item's declared digest, and the server
 independently recomputes the digest while streaming the body.
 
-The current ingestion prototype deliberately accepts readable WAV files only.
-It verifies the WAV sample rate, channel count and duration against the
-manifest (duration tolerance: 100 ms) before publishing the object. Unsupported
-or corrupt WAV data and metadata mismatches are rejected. Verified files remain
-content-addressed; the response includes the observed audio metadata.
+The current ingestion prototype deliberately accepts WAV files only. It verifies
+the WAV sample rate, channel count and duration against the manifest (duration
+tolerance: 100 ms), and decodes the complete sample payload before publishing.
+Supported encodings are 8/16/24/32-bit integer PCM and 32-bit IEEE float; malformed
+or truncated sample data and non-finite float samples are rejected. Verified
+source files remain content-addressed; the response includes the observed audio
+metadata. This validation pass does not yet resample, downmix, or create a
+canonical training representation.
 
 This is not yet a general-purpose decoder/resampler or a resumable upload
 protocol. WAV container validation is not a substitute for listening/quality
