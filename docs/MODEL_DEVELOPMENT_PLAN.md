@@ -85,7 +85,7 @@ This sub-milestone makes the Full-Song training and inference path fully Rust-na
 - **Milestone 2:** not started; inference and generation remain blocked on the native training/runtime foundation.
 - **Milestone 3:** not started.
 - **Active engineering tasks:** 9 original tasks, plus the Rust-native migration work tracked below.
-- **Current task:** Rust-native migration — Safetensors artifact format is the first completed slice; next is a native Rust EnCodec implementation, then native Full-Song training/autograd and optimizer.
+- **Current task:** make the existing GPU deployment workflow runnable, then close the Burn model parity and training gaps. The Docker image now packages the transitional Python workers and their PyTorch/torchaudio/EnCodec dependencies at the paths expected by the backend; the new image build has been queued for CI validation. The app still requires a CUDA-capable host for its Spectral Analysis runtime. Next model-critical work is exact split-half RoPE parity, conditioning and masked teacher-forcing/data batching, followed by the native optimizer and job lifecycle. The Rust EnCodec port remains a separate major workstream.
 
 ### Milestone 1, Task 1 progress — complete: learned codec selected and integrated
 
@@ -148,6 +148,15 @@ The first Safetensors slice is implemented on this branch. Endpoints remain `POS
 - [ ] Add global metadata and time-aligned section conditioning to the forward path and training examples.
 - [ ] Implement Burn-backed end-to-end training, optimizer/checkpoint state, cancellation/resume, and deterministic parity tests.
 - [x] Validate framework dependencies and primitives with repository CI (backend Clippy and tests pass on the current implementation).
+
+### Deployment readiness — worker packaging
+
+- [x] Copy both transitional Python worker scripts into the runtime image at the same `/src/python` path embedded by `CARGO_MANIFEST_DIR`.
+- [x] Install an isolated Python environment in the CUDA runtime image with PyTorch, torchaudio, EnCodec, Safetensors, and their Python dependencies.
+- [x] Add image-build smoke checks that import the worker dependencies and compile both worker scripts.
+- [ ] Validate the complete CUDA image build and start the backend on a supported NVIDIA host; confirm `GET /health`, codec tokenization, and the Full-Song worker launch.
+
+The previous image contained the Rust binary but omitted the Python scripts and runtime packages still invoked by the dataset codec and Full-Song training endpoints. The packaging fix restores those transitional workflows without claiming Python has been removed. The backend remains GPU-only at startup; CPU-only service startup is not yet supported.
 
 The single-sequence Candle forward path executes the Full-Song frame Transformer and recurrent-memory update against the canonical flat Safetensors parameter layout. Burn now also has a trainable four-codebook Transformer with causal attention, four output heads, a learned memory bank, an audio-conditioned recurrent-memory update, a four-head categorical cross-entropy helper, and a checked constructor that maps the canonical flat Safetensors v1 F32 parameter order into Burn trainable parameters. The direct artifact loader now validates the Safetensors container, manifest, and payload SHA-256 before decoding F32 values and constructing the Burn model; exact reference split-half RoPE parity remains outstanding. Metadata conditioning, teacher-forced target shifting/loss masks, dataset orchestration, and the production training/job lifecycle also remain open. The Python trainer remains active.
 
