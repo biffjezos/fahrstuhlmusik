@@ -129,6 +129,25 @@ pub fn initialize(root: &Path, model_id: &str, config: GeneratorConfig, seed: u6
     result
 }
 
+/// Validate a Full-Song Safetensors artifact and return its F32 flat parameter
+/// vector in the exact order described by the embedded v1 manifest.
+pub fn load_f32_parameters(
+    path: &Path,
+    expected_model_id: Option<&str>,
+) -> Result<(NeuralArtifactManifest, Vec<f32>)> {
+    let manifest = validate(path, expected_model_id)?;
+    let bytes = fs::read(path).with_context(|| format!("Cannot read artifact {}", path.display()))?;
+    let tensors = SafeTensors::deserialize(&bytes).context("Invalid Safetensors tensor payload")?;
+    let tensor = tensors.tensor(TENSOR_NAME)?;
+    let values = tensor.data().chunks_exact(4)
+        .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+        .collect::<Vec<_>>();
+    if values.len() as u64 != manifest.parameter_count {
+        return Err(anyhow!("Safetensors F32 parameter count changed after validation."));
+    }
+    Ok((manifest, values))
+}
+
 pub fn validate(path: &Path, expected_model_id: Option<&str>) -> Result<NeuralArtifactManifest> {
     let size = fs::metadata(path).with_context(|| format!("Cannot stat artifact {}", path.display()))?.len();
     if size == 0 || size > MAX_ARTIFACT_BYTES { return Err(anyhow!("Safetensors artifact size is outside the permitted range.")); }
@@ -179,6 +198,11 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         let first = initialize(&root, "seeded-test", small_config(), 42).unwrap();
         let checked = validate(Path::new(&first.artifact_path), Some("seeded-test")).unwrap();
+        let (loaded_manifest, loaded_parameters) = load_f32_parameters(
+            Path::new(&first.artifact_path), Some("seeded-test"),
+        ).unwrap();
+        assert_eq!(loaded_manifest.parameter_count as usize, loaded_parameters.len());
+        assert_eq!(loaded_manifest.payload_sha256, checked.payload_sha256);
         assert_eq!(checked.architecture_id, ARCHITECTURE_ID);
         assert_eq!(checked.parameter_count, first.manifest.parameter_count);
         let second = initialize(&root, "seeded-test", small_config(), 42).unwrap();
