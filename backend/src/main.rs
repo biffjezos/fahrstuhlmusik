@@ -532,6 +532,20 @@ async fn validate_dataset_manifest(
     })).into_response()
 }
 
+async fn dataset_status(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(dataset_id): Path<String>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    match dataset_ingest::dataset_status(&s.dataset_dir, &dataset_id).await {
+        Ok(status) => Json(status).into_response(),
+        Err(error) => api_error(StatusCode::NOT_FOUND, "DATASET_STATUS_UNAVAILABLE", format!("{error:#}")),
+    }
+}
+
 async fn ingest_dataset_audio(
     State(s): State<AppState>, headers: HeaderMap,
     Path((dataset_id, item_id)): Path<(String, String)>, body: Body,
@@ -1127,6 +1141,7 @@ async fn main() -> Result<()> {
         .route("/health", get(health))
         .route("/model-types", get(model_types))
         .route("/datasets/validate", post(validate_dataset_manifest))
+        .route("/datasets/:dataset_id/status", get(dataset_status))
         .route("/datasets/:dataset_id/items/:item_id/audio", post(ingest_dataset_audio))
         .route("/training-sessions", post(create_training_session))
         .route("/model", get(model_get).post(model_post))
