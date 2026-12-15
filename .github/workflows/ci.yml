@@ -48,3 +48,21 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Lint frontend WASM with Clippy
         run: cargo clippy --manifest-path frontend/wasm/audio-preprocessor/Cargo.toml --target wasm32-unknown-unknown --all-targets -- -D warnings
+
+  neural-training-cpu:
+    name: Full-Song PyTorch CPU integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU PyTorch test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install numpy
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Exercise Full-Song training, loss reduction, checkpoints, resume, and cancellation
+        working-directory: backend/python
+        run: python -m unittest -v test_neural_training_worker.py
