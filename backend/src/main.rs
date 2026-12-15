@@ -603,6 +603,7 @@ async fn parse_dataset_filenames(
     })).into_response()
 }
 
+#[axum::debug_handler]
 async fn assign_dataset_splits(
     State(s): State<AppState>,
     headers: HeaderMap,
