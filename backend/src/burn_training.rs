@@ -24,6 +24,129 @@ use burn::{
     },
 };
 
+/// Metadata committed last after both Burn records have been written.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct BurnCheckpointManifest {
+    pub format_version: u32,
+    pub model_id: String,
+    pub config: crate::generator_architecture::GeneratorConfig,
+    pub global_step: u64,
+    pub epoch: u64,
+    pub learning_rate: f64,
+    pub model_file: String,
+    pub optimizer_file: String,
+}
+
+fn safe_checkpoint_component(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 128
+        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+/// Save model weights and Adam state as separate Burn burnpack records. A
+/// versioned manifest is atomically replaced last, so readers never treat a
+/// half-written pair as a committed checkpoint.
+pub fn save_burn_checkpoint(
+    model: &BurnFrameTransformer,
+    optimizer: &ModuleOptimizer,
+    directory: &Path,
+    model_id: &str,
+    config: &crate::generator_architecture::GeneratorConfig,
+    global_step: u64,
+    epoch: u64,
+    learning_rate: f64,
+) -> Result<BurnCheckpointManifest> {
+    config.validate()?;
+    if !safe_checkpoint_component(model_id) || !learning_rate.is_finite() || learning_rate <= 0.0 {
+        return Err(anyhow!("Burn checkpoint identity or learning rate is invalid."));
+    }
+    fs::create_dir_all(directory)?;
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)
+        .context("System clock is before Unix epoch")?.as_nanos();
+    let model_file = format!("burn-model-{global_step}-{nonce}.bpk");
+    let optimizer_file = format!("burn-optimizer-{global_step}-{nonce}.bpk");
+    let model_temp = directory.join(format!(".{model_file}.pending.bpk"));
+    let optimizer_temp = directory.join(format!(".{optimizer_file}.pending.bpk"));
+    let model_path = directory.join(&model_file);
+    let optimizer_path = directory.join(&optimizer_file);
+
+    let result = (|| -> Result<()> {
+        model.clone().save_file(&model_temp)?;
+        optimizer.save(&optimizer_temp)?;
+        fs::rename(&model_temp, &model_path)?;
+        fs::rename(&optimizer_temp, &optimizer_path)?;
+        let manifest = BurnCheckpointManifest {
+            format_version: 1,
+            model_id: model_id.to_owned(),
+            config: config.clone(),
+            global_step,
+            epoch,
+            learning_rate,
+            model_file: model_file.clone(),
+            optimizer_file: optimizer_file.clone(),
+        };
+        let manifest_temp = directory.join(".checkpoint.json.pending");
+        fs::write(&manifest_temp, serde_json::to_vec_pretty(&manifest)?)?;
+        fs::rename(manifest_temp, directory.join("checkpoint.json"))?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&model_temp);
+        let _ = fs::remove_file(&optimizer_temp);
+    }
+    result?;
+    Ok(BurnCheckpointManifest {
+        format_version: 1,
+        model_id: model_id.to_owned(),
+        config: config.clone(),
+        global_step,
+        epoch,
+        learning_rate,
+        model_file,
+        optimizer_file,
+    })
+}
+
+/// Restore the Burn model and its optimizer moments/step counters from a
+/// committed checkpoint directory.
+pub fn load_burn_checkpoint(
+    directory: &Path,
+    expected_model_id: Option<&str>,
+    device: &Device,
+) -> Result<(BurnCheckpointManifest, BurnFrameTransformer, ModuleOptimizer)> {
+    let manifest_path = directory.join("checkpoint.json");
+    let manifest: BurnCheckpointManifest = serde_json::from_slice(
+        &fs::read(&manifest_path).with_context(|| format!("Cannot read {}", manifest_path.display()))?,
+    )?;
+    if manifest.format_version != 1
+        || !safe_checkpoint_component(&manifest.model_id)
+        || expected_model_id.is_some_and(|expected| expected != manifest.model_id)
+        || !safe_checkpoint_component(manifest.model_file.trim_end_matches(".bpk"))
+        || !safe_checkpoint_component(manifest.optimizer_file.trim_end_matches(".bpk"))
+        || !manifest.model_file.ends_with(".bpk")
+        || !manifest.optimizer_file.ends_with(".bpk")
+        || !manifest.learning_rate.is_finite()
+        || manifest.learning_rate <= 0.0
+    {
+        return Err(anyhow!("Burn checkpoint manifest is invalid or incompatible."));
+    }
+    manifest.config.validate()?;
+    let config = &manifest.config;
+    let sequence_length = usize::try_from(config.context_frames)?
+        .checked_add(config.memory_tokens as usize)
+        .ok_or_else(|| anyhow!("Burn checkpoint sequence length overflow."))?;
+    let model = BurnFrameTransformer::new(
+        config.layers as usize,
+        config.hidden_size as usize,
+        config.attention_heads as usize,
+        config.feed_forward_size as usize,
+        sequence_length,
+        config.memory_tokens as usize,
+        device,
+    ).try_load_file(directory.join(&manifest.model_file))?;
+    let optimizer = AdamConfig::new().init().load(directory.join(&manifest.optimizer_file))?;
+    Ok((manifest, model, optimizer))
+}
+
 #[derive(Module, Debug)]
 pub struct BurnSwiGlu {
     gate: Linear,
