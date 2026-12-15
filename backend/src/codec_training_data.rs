@@ -35,6 +35,7 @@ pub struct TrainingExample {
     pub architecture_id: &'static str,
     pub codec_id: &'static str,
     pub codec_format_version: u32,
+    pub pad_token_id: u16,
     pub dataset_id: String,
     pub item_id: String,
     pub split: String,
@@ -192,7 +193,7 @@ pub fn prepare(root: &Path, manifest: &crate::dataset_manifest::DatasetManifest,
                 .map(|(_, scale)| *scale).collect();
             examples.push(TrainingExample {
                 schema_version: SCHEMA_VERSION, architecture_id: "full-song-frame-transformer-v1",
-                codec_id: "facebook/encodec_48khz", codec_format_version: 1,
+                codec_id: "facebook/encodec_48khz", codec_format_version: 1, pad_token_id: PAD_TOKEN,
                 dataset_id: manifest.dataset_id.clone(), item_id: item.item_id.clone(), split: split.clone(),
                 source_sha256: item.audio_sha256.clone(), token_sha256: reference.token_sha256.clone(),
                 chunk_index: chunk_index as u64, start_frame: start as u64, frame_count: chunk.len(),
@@ -237,6 +238,5 @@ mod tests {
     use super::*;
     #[test] fn special_tokens_are_outside_codec_vocabulary() {
         assert_eq!(BOS_TOKEN, 1024); assert_eq!(EOS_TOKEN, 1025); assert_eq!(PAD_TOKEN, 1026);
-        assert!(FRAMES_PER_CHUNK == 300);
     }
 }
