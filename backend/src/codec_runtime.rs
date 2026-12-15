@@ -158,7 +158,7 @@ fn validate_worker_summary(summary: &WorkerSummary, spec: &CodecSpec) -> Result<
 
 fn tokenize_item(
     root: &Path,
-    dataset_id: &str,
+    _dataset_id: &str,
     item_id: &str,
     source_digest: &str,
     canonical_digest: &str,
@@ -167,8 +167,9 @@ fn tokenize_item(
 ) -> Result<TokenizedAudioReceipt> {
     let staging = root.join("codec-staging");
     fs::create_dir_all(&staging)?;
+    let _ = item_id;
     let nonce = WORKER_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let temporary = staging.join(format!("encodec-{}-{}-{}-{nonce}.fsc", std::process::id(), dataset_id, item_id));
+    let temporary = staging.join(format!("encodec-{}-{nonce}.fsc", std::process::id()));
 
     let output = Command::new(worker_python())
         .arg(worker_script())
