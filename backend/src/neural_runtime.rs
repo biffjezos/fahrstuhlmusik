@@ -63,6 +63,31 @@ pub fn swiglu_residual(
     Ok(input.broadcast_add(&projected)?)
 }
 
+
+/// Sample one EnCodec codebook index from a single 1,024-way logit vector.
+/// Candle's transformer sampling implementation owns temperature and
+/// nucleus-filter handling so the generation path does not reimplement it.
+pub fn sample_codebook(
+    logits: &Tensor,
+    seed: u64,
+    temperature: Option<f64>,
+    top_p: Option<f64>,
+) -> Result<u16> {
+    if logits.dims() != [1024] {
+        return Err(anyhow!("Full-Song codebook logits must have exactly 1,024 entries."));
+    }
+    if temperature.is_some_and(|value| !value.is_finite() || value < 0.0)
+        || top_p.is_some_and(|value| !value.is_finite() || value <= 0.0 || value > 1.0)
+    {
+        return Err(anyhow!("Sampling temperature or top-p is outside its supported range."));
+    }
+    let mut processor = candle_transformers::generation::LogitsProcessor::new(
+        seed, temperature, top_p,
+    );
+    let token = processor.sample(logits)?;
+    u16::try_from(token).map_err(|_| anyhow!("Sampled codebook index exceeds u16."))
+}
+
 /// A CPU device helper for deterministic reference tests and environments
 /// without an accelerator. Production callers may pass a Candle CUDA device.
 pub fn cpu_device() -> Device {
@@ -108,6 +133,24 @@ mod tests {
                 assert!((a - e).abs() < 1e-6);
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn transformer_sampler_selects_the_maximum_at_zero_temperature() -> Result<()> {
+        let mut values = vec![0f32; 1024];
+        values[37] = 9.0;
+        let logits = Tensor::from_vec(values, 1024, &Device::Cpu)?;
+        assert_eq!(sample_codebook(&logits, 7, Some(0.0), None)?, 37);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_invalid_sampling_shapes_and_settings() -> Result<()> {
+        let logits = Tensor::zeros(1024, candle_core::DType::F32, &Device::Cpu)?;
+        assert!(sample_codebook(&logits, 1, Some(-1.0), None).is_err());
+        let wrong_shape = Tensor::zeros(16, candle_core::DType::F32, &Device::Cpu)?;
+        assert!(sample_codebook(&wrong_shape, 1, None, None).is_err());
         Ok(())
     }
 
