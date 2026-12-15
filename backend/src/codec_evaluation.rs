@@ -192,7 +192,7 @@ pub fn evaluate_dataset(root: &Path, manifest: &DatasetManifest) -> Result<Codec
         dataset_id: manifest.dataset_id.clone(),
         canonical_preprocessing_version: audio_preprocess::PREPROCESSING_VERSION.to_owned(),
         item_count: items.len(),
-        note: "Scalar quantizers are reference baselines only; they are not neural music codecs and do not justify selecting a production representation.",
+        note: "Scalar quantizers and their 4,096-token packing counts are reference baselines only; they are not neural music codecs or training-ready sequences and do not justify selecting a production representation.",
         items,
     })
 }
@@ -224,5 +224,8 @@ mod tests {
         assert_eq!(metrics.encoded_bytes, 1);
         assert_eq!(metrics.bitrate_bits_per_second, 176_400);
         assert!(metrics.signal_to_noise_db.unwrap() > 0.0);
+        assert_eq!(metrics.packed_sequence_count, 1);
+        assert_eq!(metrics.packed_token_count, 1);
+        assert_eq!(metrics.final_sequence_tokens, 1);
     }
 }
