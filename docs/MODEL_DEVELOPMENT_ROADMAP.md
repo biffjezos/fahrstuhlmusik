@@ -162,7 +162,7 @@ The milestone-oriented implementation plan has nine active tasks grouped into th
 
 **Milestone 1 — Build a trainable model**
 1. **Select and integrate the audio representation and neural codec/tokenizer.** The initial representation is now Meta EnCodec 48 kHz stereo at 6 kbps, with a pinned token layout and a deployment-selectable CPU/CUDA worker. Hardware benchmarking is not a selection gate. Codec tokenization decodes the verified source directly: stereo is preserved, mono is duplicated, and inputs above two channels are rejected for explicit conversion. The separate canonical example pipeline remains mono.
-2. **Specify the generator architecture.** Define conditioning, context/temporal strategy, long-form continuation, configuration schema, parameter counts, dtype/precision, and resource preflight without hard-coding one machine's GPU.
+2. **Specify the generator architecture.** COMPLETE: versioned causal frame-Transformer contract, EnCodec-aligned token I/O, metadata conditioning, 30-second rolling context, 2-second chunks, recurrent memory, validated config, parameter/weight/KV-cache estimates, and read-only report API. Neural kernels and runtime preflight remain later implementation work.
 3. **Complete codec-specific tokenization and training-data packing.** Preserve source channels; persist versioned token sequences and packed model examples with codec identity, segment boundaries, BOS/EOS policy, masks, conditioning, split isolation, and validation.
 4. **Implement versioned neural artifacts and initialization/import.** Add architecture/config manifests, safe binary tensor storage, integrity/compatibility checks, seeded random initialization, and explicitly supported import.
 5. **Implement the real neural GPU training runtime.** Add forward/backward passes, optimizer updates, runtime device selection and resource preflight, job lifecycle, progress/cancellation, durable checkpoints, and resume/recovery.
@@ -175,7 +175,9 @@ The milestone-oriented implementation plan has nine active tasks grouped into th
 8. **Complete scalable preprocessing orchestration.** Add resumable/chunked processing, bounded queues/backpressure, caching, per-item processing status, and safe expiry/garbage collection of abandoned uploads and temporary data.
 9. **Integrate the neural lifecycle into the UI.** Support initialization/import, dataset preparation, training/resume/cancel, model revision selection, generation, and playback/download while preserving Spectral Analysis.
 
-Milestone 1 is in progress. Task 1 (learned codec selection/integration) is complete; Task 2 (generator architecture specification) is next. The EnCodec input path preserves stereo independently of the mono canonical-example derivative.
+Milestone 1 is in progress. Tasks 1 and 2 (codec integration and generator architecture specification) are complete; Task 3 (codec-specific tokenization and training-data packing) is next. The EnCodec input path preserves stereo independently of the mono canonical-example derivative.
+
+Full-Song causal frame-Transformer architecture contract, versioned config validation, parameter and memory estimates, and architecture report endpoint.
 
 Completed foundation:
 - [x] Versioned dataset manifest, authenticated validation/persistence, source WAV ingestion, digest verification, receipts, and corpus integrity/status.
