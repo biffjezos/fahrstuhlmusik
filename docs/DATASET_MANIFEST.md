@@ -73,3 +73,32 @@ A valid request returns `valid: true`, item count, total declared duration,
 per-split counts, and `rights_review_required: true`. Invalid JSON or metadata
 returns a structured 400 error. Missing/invalid bearer credentials return 401
 when API authentication is configured.
+
+
+## Uploading audio bytes
+
+After reviewing the manifest and rights evidence, upload each item as a raw
+request body:
+
+```http
+POST /datasets/licensed-seed-corpus-v1/items/recording-a-train/audio
+Authorization: Bearer <API_TOKEN>
+Content-Type: audio/wav
+X-Content-SHA256: <64-character SHA-256 of the exact file bytes>
+
+<raw audio bytes>
+```
+
+The endpoint streams chunks to a temporary file while computing SHA-256,
+rejects empty files and digest mismatches, and publishes verified objects under
+`DATA_DIR/datasets/objects/<first-two-hex>/<sha256>`. It writes a per-item JSON
+receipt under `DATA_DIR/datasets/records/<dataset-id>/<item-id>.json`.
+Dataset/item IDs are strictly validated and never interpreted as filesystem
+paths. Uploads are limited to 512 MiB per item.
+
+A successful response includes the verified digest, byte count and object key.
+Identical content is deduplicated. This endpoint stores bytes only: it does not
+decode audio, inspect embedded metadata, prove licensing, or yet verify that
+the digest matches an item in a previously submitted manifest. The receipt is
+the durable link between dataset/item IDs and the verified object. Keep rights
+evidence and complete human review before training.
