@@ -34,6 +34,7 @@ jobs:
       - name: Check JavaScript syntax
         run: |
           node --check frontend/app.js
+          node --check frontend/studio.js
           node --check frontend/settings.js
           node --check frontend/initialize.js
 
