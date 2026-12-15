@@ -175,6 +175,10 @@ impl GpuEngine {
         let bins = model.bins;
 
         let frame_count = frames.len();
+        if model.frames_learned > i32::MAX as usize
+            || frame_count > i32::MAX as usize - model.frames_learned {
+            return Err(anyhow!("The cumulative training frame count exceeds the CUDA kernel's supported integer range."));
+        }
 
         let flat: Vec<f32> = frames
             .iter()
@@ -460,6 +464,9 @@ async fn create_training_session(
     if let Err(error) = s.registry.resolve(request.model_type) {
         return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_TYPE_UNAVAILABLE", error);
     }
+    if let Err(error) = s.runtimes.resolve(request.model_type) {
+        return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_RUNTIME_UNAVAILABLE", format!("{error:#}"));
+    }
     if let Err(error) = request.preprocessing.validate() {
         return api_error(StatusCode::BAD_REQUEST, "INVALID_PREPROCESSING", format!("{error:#}"));
     }
@@ -495,7 +502,13 @@ fn model_artifact(model: &Model, model_id: &str) -> Result<ModelArtifact> {
         model_type: ModelType::SpectralAnalysis,
         name: "Spectral Analysis".into(),
         created_at: None,
-        training: TrainingMetadata::default(),
+        training: TrainingMetadata {
+            sample_rate: Some(22050),
+            fft_size: Some(((model.bins - 1) * 2) as u32),
+            hop_size: Some(((model.bins - 1) / 2) as u32),
+            dataset_description: None,
+            parameters: Default::default(),
+        },
         weights: serde_json::to_value(model)?,
     })
 }
