@@ -138,6 +138,9 @@ pub fn canonicalize_audio(source: &Path, destination: &Path) -> Result<(u64, u64
         canonicalize_wav(&decoded, destination)
     })();
     let _ = std::fs::remove_file(decoded);
+    if result.is_err() {
+        let _ = std::fs::remove_file(destination);
+    }
     result
 }
 
