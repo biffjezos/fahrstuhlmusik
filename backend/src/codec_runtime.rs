@@ -92,6 +92,7 @@ pub struct RuntimeMetrics {
     pub peak_process_rss_bytes: u64,
     pub peak_cuda_allocated_bytes: Option<u64>,
     pub peak_cuda_reserved_bytes: Option<u64>,
+    pub gpu_utilization_percent: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -134,6 +135,7 @@ pub struct CodecTokenizationReport {
     pub total_token_frames: u64,
     pub total_audio_duration_seconds: f64,
     pub total_encode_seconds: f64,
+    pub total_tokenization_wall_seconds: f64,
     pub items: Vec<TokenizedAudioReceipt>,
     pub note: &'static str,
 }
@@ -179,6 +181,13 @@ fn validate_worker_summary(summary: &WorkerSummary, spec: &CodecSpec) -> Result<
         || summary.runtime.worker_total_seconds <= 0.0
         || !summary.runtime.realtime_factor.is_finite()
         || summary.runtime.realtime_factor <= 0.0
+        || !summary.runtime.audio_seconds_per_wall_second.is_finite()
+        || summary.runtime.audio_seconds_per_wall_second <= 0.0
+        || !summary.runtime.model_load_seconds.is_finite()
+        || summary.runtime.model_load_seconds < 0.0
+        || !summary.tokens_per_second.is_finite()
+        || summary.tokens_per_second <= 0.0
+        || summary.runtime.gpu_utilization_percent.is_some_and(|value| value > 100)
     {
         return Err(anyhow!("EnCodec worker returned metadata incompatible with the selected codec specification."));
     }
@@ -283,6 +292,7 @@ pub fn tokenize_dataset(root: &Path, manifest: &DatasetManifest) -> Result<Codec
     let mut total_token_frames = 0u64;
     let mut total_audio_duration_seconds = 0.0f64;
     let mut total_encode_seconds = 0.0f64;
+    let tokenization_started = std::time::Instant::now();
 
     for item in &manifest.items {
         let canonical = audio_preprocess::preprocess_object(
@@ -313,6 +323,7 @@ pub fn tokenize_dataset(root: &Path, manifest: &DatasetManifest) -> Result<Codec
         total_token_frames,
         total_audio_duration_seconds,
         total_encode_seconds,
+        total_tokenization_wall_seconds: tokenization_started.elapsed().as_secs_f64(),
         items,
         note: "Runtime measurements are collected on the actual selected host/device and are informational, not codec-selection gates. Current canonical preprocessing is mono, so the worker duplicates that channel to stereo; preserving source stereo is a follow-up preprocessing change.",
     })
@@ -364,6 +375,7 @@ mod tests {
                 peak_process_rss_bytes: 1024,
                 peak_cuda_allocated_bytes: None,
                 peak_cuda_reserved_bytes: None,
+                gpu_utilization_percent: None,
             },
             tokens_per_second: 150.0,
         };
