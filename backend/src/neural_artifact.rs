@@ -3,7 +3,8 @@
 //! payloads are validated against the Rust architecture contract before use.
 use crate::generator_architecture::{GeneratorConfig, Precision};
 use anyhow::{anyhow, Context, Result};
-use safetensors::{Dtype, SafeTensors, TensorView, serialize_to_file};
+use safetensors::{Dtype, SafeTensors, serialize_to_file};
+use safetensors::tensor::TensorView;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, fs, path::Path, sync::atomic::{AtomicU64, Ordering}};
@@ -132,11 +133,12 @@ pub fn validate(path: &Path, expected_model_id: Option<&str>) -> Result<NeuralAr
     let size = fs::metadata(path).with_context(|| format!("Cannot stat artifact {}", path.display()))?.len();
     if size == 0 || size > MAX_ARTIFACT_BYTES { return Err(anyhow!("Safetensors artifact size is outside the permitted range.")); }
     let bytes = fs::read(path).with_context(|| format!("Cannot read artifact {}", path.display()))?;
-    let tensors = SafeTensors::deserialize(&bytes).context("Invalid Safetensors container")?;
-    let metadata = tensors.metadata().as_ref()
+    let (_, header) = SafeTensors::read_metadata(&bytes).context("Invalid Safetensors header")?;
+    let metadata = header.metadata().as_ref()
         .and_then(|values| values.get(MANIFEST_KEY))
         .ok_or_else(|| anyhow!("Safetensors metadata does not contain the Full-Song manifest."))?;
     let manifest: NeuralArtifactManifest = serde_json::from_str(metadata)?;
+    let tensors = SafeTensors::deserialize(&bytes).context("Invalid Safetensors tensor payload")?;
     if manifest.format != "safetensors" || manifest.format_version != FORMAT_VERSION
         || manifest.architecture_id != crate::generator_architecture::ARCHITECTURE_ID
         || manifest.codec_id != crate::codec_runtime::CODEC_ID || manifest.codec_format_version != 1
