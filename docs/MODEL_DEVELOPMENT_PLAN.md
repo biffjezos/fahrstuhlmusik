@@ -40,9 +40,9 @@ These are the model-critical tasks. Complete them in order where dependencies re
 - **Milestone 2:** not started.
 - **Milestone 3:** not started.
 - **Active engineering tasks:** 9, grouped into the three milestones above.
-- **Current task:** Milestone 1, Task 2 — generator architecture specification.
+- **Current task:** Milestone 1, Task 3 — codec-specific tokenization and training-data packing.
 
-### Milestone 1, Task 1 progress — initial codec selected and integrated
+### Milestone 1, Task 1 progress — complete: learned codec selected and integrated
 
 - [x] Select Meta EnCodec 48 kHz stereo as the initial learned codec, using the 6 kbps operating point: four residual codebooks, 1,024 entries per codebook, and a 150 Hz code-frame rate.
 - [x] Define the versioned token container (FSCODEC1), including codec identity, segment frame counts, and per-segment normalization scales.
@@ -55,12 +55,25 @@ These are the model-critical tasks. Complete them in order where dependencies re
 
 Task 1 is complete: the selected codec, versioned token layout, decoder input policy, Rust/Python runtime adapter, device selection, and live job telemetry are implemented. The separate canonical dataset-example pipeline remains mono by design; EnCodec tokenization uses the verified source directly to preserve stereo. No comparative pre-run hardware benchmark is required; runtime telemetry is collected during ordinary jobs.
 
+### Milestone 1, Task 2 progress — architecture specified
+
+- [x] Define the frame-aligned causal decoder-only Transformer against EnCodec 48 kHz stereo token format v1.
+- [x] Specify per-codebook input embeddings/output heads, RMSNorm/RoPE causal attention, SwiGLU blocks, and next-frame training objective.
+- [x] Specify 30-second rolling acoustic context, 2-second generation chunks, and 256 recurrent memory tokens with chunk-boundary memory updates.
+- [x] Define metadata/section conditioning and the codec-aligned long-form generation contract.
+- [x] Add a versioned Rust configuration contract with validation, parameter-count derivation, weight-size and K/V-cache estimates.
+- [x] Expose the architecture report at `GET /models/full-song/architecture`.
+- [x] Document the architecture, reference dimensions, estimate limitations, and what is not yet implemented.
+
+Task 2 is complete as an architecture/configuration specification. The model's tensor operations, memory-update kernels, conditioning targets, training data masks, optimizer, training loop, and runtime resource preflight remain implementation work in Tasks 3–5. The reference profile is device-independent and is not a hardware recommendation.
+
 ## Implemented foundation
 
 - Versioned dataset manifests, authenticated validation/persistence, WAV/FLAC/MP3/Ogg-Vorbis streaming ingestion, integrity verification, resumable uploads, and canonical mono 22.05 kHz preprocessing v2.
 - Leakage checks and deterministic group-aware split assignment; filename-derived descriptive artist/track/album metadata.
 - Versioned codec-neutral sequence-example JSONL preparation and a bounded order-preserving token sequence packer.
-- EnCodec 48 kHz discrete tokenization worker and Rust API adapter, with content-addressed FSCODEC1 token artifacts, CPU/CUDA device selection, and live encode/decode runtime/resource telemetry.
+- EnCodec 48 kHz discrete tokenization worker and Rust API adapter, with content-addressed FSCODEC1 token artifacts, source-stereo preservation, CPU/CUDA device selection, and live encode/decode runtime/resource telemetry.
+- Versioned Full-Song causal frame-Transformer architecture contract, configuration validation, parameter/resource estimates, and read-only architecture report API.
 - Optional authenticated PCM8/μ-law8 reference evaluation.
 - The existing Spectral Analysis runtime remains the only executable generator/training runtime. Neural codec tokenization is now available, but no neural generator or neural training loop has been implemented.
 
