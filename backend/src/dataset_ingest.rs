@@ -3,7 +3,7 @@ use crate::dataset_manifest::{DatasetItem, DatasetManifest};
 use anyhow::{anyhow, Result};
 use axum::body::Body;
 use futures_util::StreamExt;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}, time::{SystemTime, UNIX_EPOCH}};
 use tokio::{fs, io::AsyncWriteExt};
