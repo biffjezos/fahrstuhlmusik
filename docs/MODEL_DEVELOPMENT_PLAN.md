@@ -138,6 +138,7 @@ The first Safetensors slice is implemented on this branch. Endpoints remain `POS
 ### Rust-native runtime progress — first framework slice
 
 - [x] Add Burn with its pure-Rust Flex backend enabled for CPU-side autodiff development and correctness fixtures.
+- [x] Add a trainable Burn SwiGLU feed-forward block and exercise an Adam optimizer step on CPU.
 - [x] Add Candle tensor primitives for Full-Song dense projections, RMSNorm, and the SwiGLU residual feed-forward path, using the existing row-major parameter convention.
 - [x] Use Candle Transformers' `LogitsProcessor` for validated 1,024-way EnCodec codebook sampling.
 - [x] Add CPU reference tests for projection layout, RMSNorm, residual identity, sampler bounds, and a Burn autodiff gradient fixture.
