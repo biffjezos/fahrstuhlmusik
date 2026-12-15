@@ -217,8 +217,8 @@ pub fn evaluate_dataset(root: &Path, manifest: &DatasetManifest) -> Result<Codec
         dataset_id: manifest.dataset_id.clone(),
         canonical_preprocessing_version: audio_preprocess::PREPROCESSING_VERSION.to_owned(),
         item_count: items.len(),
-        note: "Scalar quantizers and their 4,096-token packing counts are reference baselines only; they are not neural music codecs or training-ready sequences and do not justify selecting a production representation.",
-        benchmark_scope: "CPU-only scalar quantizer reference; no learned codec or target-GPU codec benchmark was run.",
+        note: "Scalar quantizers and their 4,096-token packing counts are optional reference diagnostics only; EnCodec is the selected learned representation, and these baselines are not training-ready sequences.",
+        benchmark_scope: "Optional CPU-only scalar quantizer diagnostics; no hardware performance claim is made.",
         selection_gate: codec_selection_gate(),
         items,
     })
