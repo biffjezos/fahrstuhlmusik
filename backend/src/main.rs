@@ -423,8 +423,8 @@ async fn train(
         return StatusCode::UNAUTHORIZED.into_response();
     }
 
-    if req.frames.len() < 2 || req.frames.len() > 20000 {
-        return api_error(StatusCode::BAD_REQUEST, "INVALID_FRAME_COUNT", "Expected 2..20000 frames");
+    if req.frames.len() < 2 || req.frames.len() > 50000 {
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_FRAME_COUNT", "Expected 2..50000 frames");
     }
 
     let bins = req.frames[0].len();
@@ -599,7 +599,7 @@ async fn main() -> Result<()> {
         .route("/model", get(model_get).post(model_post))
         .route("/train", post(train))
         .route("/generate", post(generate))
-        .layer(RequestBodyLimitLayer::new(64 * 1024 * 1024))
+        .layer(RequestBodyLimitLayer::new(512 * 1024 * 1024))
         .layer(cors)
         .with_state(state);
 
