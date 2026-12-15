@@ -3,12 +3,11 @@
 //! The module mirrors the reference architecture at the tensor-graph level:
 //! four codebook embedding tables, pre-norm causal attention with rotary
 //! positions, SwiGLU feed-forward layers, and four independent vocabulary
-//! heads. Safetensors v1 parameter import and optimizer-state persistence are
-//! intentionally separate follow-up work; this model currently initializes
-//! its own trainable parameters.
+//! heads. It supports validated Safetensors v1 import and Burnpack model/Adam
+//! checkpoint records; full job orchestration and parity gates remain open.
 
 use anyhow::{anyhow, Context, Result};
-use std::{fs, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
+use std::{fs, path::Path, time::{SystemTime, UNIX_EPOCH}};
 use burn::{
     module::{Module, Param},
     nn::{
@@ -391,7 +390,8 @@ impl BurnFrameTransformer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+    use burn::optim::{AdamConfig, GradientsParams};
+
     fn tiny_inputs(device: &Device) -> [Tensor<2, Int>; 4] {
         [
             Tensor::<2, Int>::from_data([[1i32, 2, 3]], device),
@@ -441,6 +441,43 @@ mod tests {
         let (logits, memory) = model.forward_with_memory(tiny_inputs(&device), None, 1);
         assert!(logits.iter().all(|head| head.dims() == [1, 3, 1024]));
         assert_eq!(memory.dims(), [1, 8, 128]);
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
+    #[test]
+    fn burn_checkpoint_round_trips_model_and_adam_state() -> Result<()> {
+        use crate::generator_architecture::GeneratorConfig;
+        let root = std::env::temp_dir().join(format!("burn-training-checkpoint-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let config = GeneratorConfig {
+            layers: 2, hidden_size: 128, attention_heads: 8,
+            feed_forward_size: 256, context_frames: 300, chunk_frames: 300,
+            memory_tokens: 8, ..GeneratorConfig::default()
+        };
+        let device = Device::flex().autodiff();
+        let mut model = BurnFrameTransformer::new(2, 128, 8, 256, 308, 8, &device);
+        let mut optimizer = AdamConfig::new().init();
+        let (logits, _) = model.forward_with_memory(tiny_inputs(&device), None, 1);
+        let loss = four_codebook_cross_entropy(logits, tiny_inputs(&device));
+        let gradients = GradientsParams::from_grads(loss.backward(), &model);
+        model = optimizer.step(1e-4, model, gradients);
+
+        let saved = save_burn_checkpoint(
+            &model, &optimizer, &root, "checkpoint-test", &config, 17, 2, 1e-4,
+        )?;
+        let (loaded, mut restored_model, mut restored_optimizer) =
+            load_burn_checkpoint(&root, Some("checkpoint-test"), &device)?;
+        assert_eq!(loaded.global_step, saved.global_step);
+        assert_eq!(loaded.epoch, 2);
+        let (restored_logits, _) = restored_model.forward_with_memory(tiny_inputs(&device), None, 1);
+        let restored_loss = four_codebook_cross_entropy(restored_logits, tiny_inputs(&device));
+        let restored_gradients = GradientsParams::from_grads(restored_loss.backward(), &restored_model);
+        restored_model = restored_optimizer.step(1e-4, restored_model, restored_gradients);
+        let (next_logits, next_memory) =
+            restored_model.forward_with_memory(tiny_inputs(&device), None, 1);
+        assert!(next_logits.iter().all(|head| head.dims() == [1, 3, 1024]));
+        assert_eq!(next_memory.dims(), [1, 8, 128]);
         let _ = std::fs::remove_dir_all(root);
         Ok(())
     }
