@@ -139,9 +139,11 @@ pub fn load_f32_parameters(
     let bytes = fs::read(path).with_context(|| format!("Cannot read artifact {}", path.display()))?;
     let tensors = SafeTensors::deserialize(&bytes).context("Invalid Safetensors tensor payload")?;
     let tensor = tensors.tensor(TENSOR_NAME)?;
-    let values = tensor.data().chunks_exact(4)
-        .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
-        .collect::<Vec<_>>();
+    let (chunks, remainder) = tensor.data().as_chunks::<4>();
+    if !remainder.is_empty() {
+        return Err(anyhow!("Safetensors F32 parameter payload has a partial trailing value."));
+    }
+    let values = chunks.iter().map(|chunk| f32::from_le_bytes(*chunk)).collect::<Vec<_>>();
     if values.len() as u64 != manifest.parameter_count {
         return Err(anyhow!("Safetensors F32 parameter count changed after validation."));
     }
