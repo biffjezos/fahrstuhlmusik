@@ -305,6 +305,30 @@ pending. Do not feed these descriptors directly to a neural model. The JSONL
 index is regenerated atomically when preparation is repeated.
 
 
+## EnCodec 48 kHz discrete tokenization v1
+
+The initial learned audio representation is **Meta EnCodec 48 kHz stereo at 6 kbps** (\`facebook/encodec_48khz\`). The versioned token layout uses four residual codebooks, 1,024 entries per codebook, a 150 Hz code-frame rate, one-second codec segments, 1% segment overlap, and a per-segment normalization scale. This is a fixed representation contract; choosing CPU or CUDA is a deployment setting, not a reason to change token layout.
+
+Install a PyTorch/torchaudio build that matches the host machine (CPU or its installed CUDA runtime), then install the pinned worker package:
+
+\`\`\`sh
+python -m pip install -r backend/python/requirements-codec.txt
+\`\`\`
+
+The authenticated endpoint
+
+\`POST /datasets/<dataset-id>/codec-tokens/prepare\`
+
+canonicalizes each verified source, invokes the EnCodec worker, and stores versioned \`FSCODEC1\` token containers under
+\`DATA_DIR/datasets/codecs/encodec-48khz-6kbps-v1/objects/<digest-prefix>/<digest>.fsc\`.
+Each container has a validated JSON header and little-endian 16-bit codebook indices; per-segment normalization scales and segment frame counts are retained for decoding. The response includes codec identity, source/canonical/token digests, code-frame counts, segment counts, and object keys.
+
+The worker uses \`encodec==0.1.1\` and automatically chooses CUDA when available, otherwise CPU. Set \`CODEC_DEVICE=cpu\`, \`CODEC_DEVICE=cuda\`, or \`CODEC_DEVICE=auto\` to override device selection; \`CODEC_PYTHON\` can select the Python executable. No hardware benchmark is required and no performance claim is made.
+
+**Current channel limitation:** the existing canonical preprocessing path produces mono 22,050 Hz audio. The worker resamples it to 48 kHz and duplicates the mono channel to satisfy the stereo codec interface. This makes the codec/token pipeline executable, but it does not restore source stereo information. A stereo-preserving codec preprocessing path is required before training on stereo-aware representations.
+
+These token containers are codec-specific discrete audio tokens, but they are not yet complete generator training examples: codec-aware window boundaries, BOS/EOS policy, padding/masks, conditioning alignment, split-isolated packing, and model-ready batches remain Milestone 1, Task 3. Use only source audio that you are authorized to process. Confirm the pretrained model checkpoint's applicable usage terms for your deployment before redistribution.
+
 ## Codec candidate baseline evaluation v1
 
 After sequence examples have been prepared and all source items are ingested, run
