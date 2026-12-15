@@ -178,6 +178,14 @@ pub async fn finalize_upload(root: &Path, dataset_id: &str, item_id: &str, uploa
     }
     if session.offset == 0 { return Err(anyhow!("Cannot finalize an empty upload session.")); }
     let part = dir.join("payload.part");
+    let staged_bytes = fs::metadata(&part).await?.len();
+    if staged_bytes < session.offset {
+        return Err(anyhow!("Upload staging file is shorter than its committed offset."));
+    }
+    if staged_bytes > session.offset {
+        let repair = fs::OpenOptions::new().write(true).open(&part).await?;
+        repair.set_len(session.offset).await?;
+    }
     let file = fs::File::open(&part).await?;
     let stream = futures_util::stream::try_unfold(file, |mut file| async move {
         let mut buffer = vec![0u8; 64 * 1024];
