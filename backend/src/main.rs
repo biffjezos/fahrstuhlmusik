@@ -472,6 +472,10 @@ impl ModelRuntimeRegistry {
             .ok_or_else(|| anyhow!("Model type '{}' has no registered execution runtime.", model_type.as_str()))
     }
 
+    #[cfg(test)]
+    fn supports(&self, model_type: ModelType) -> bool {
+        self.runtimes.contains_key(&model_type)
+    }
 }
 
 #[derive(Clone)]
