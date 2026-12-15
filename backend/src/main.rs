@@ -7,6 +7,7 @@ mod audio_decode;
 mod dataset_examples;
 mod codec_evaluation;
 mod codec_runtime;
+mod generator_architecture;
 mod sequence_packing;
 
 use dataset_manifest::DatasetManifest;
@@ -903,6 +904,12 @@ async fn finalize_dataset_upload(
     }
 }
 
+async fn full_song_architecture() -> std::result::Result<Json<generator_architecture::ArchitectureReport>, Response> {
+    generator_architecture::architecture_report()
+        .map(Json)
+        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, "ARCHITECTURE_CONFIG_INVALID", error.to_string()))
+}
+
 async fn model_types() -> Json<Vec<model_registry::ModelTypeInfo>> {
     Json(ModelRegistry::default().list())
 }
@@ -1462,6 +1469,7 @@ async fn main() -> Result<()> {
     let app = Router::new()
         .route("/health", get(health))
         .route("/model-types", get(model_types))
+        .route("/models/full-song/architecture", get(full_song_architecture))
         .route("/datasets/validate", post(validate_dataset_manifest))
         .route("/datasets/:dataset_id/splits/assign", post(assign_dataset_splits))
         .route("/datasets/:dataset_id/metadata/parse-filenames", post(parse_dataset_filenames))
