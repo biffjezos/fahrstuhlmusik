@@ -100,7 +100,7 @@ class NeuralTrainingWorkerTests(unittest.TestCase):
             logits, _ = model.forward(example["input_ids"], None)
             labels = torch.tensor(example["labels"], dtype=torch.long)
             mask = torch.tensor(example["loss_mask"], dtype=torch.float32)
-            labels = torch.where(mask.bool(), labels, torch.zeros_like(labels))
+            labels = torch.where(mask.bool().unsqueeze(-1), labels, torch.zeros_like(labels))
             initial_loss = sum(
                 (torch.nn.functional.cross_entropy(logits[b].reshape(-1, worker.VOCAB),
                  labels[:, b], reduction="none") * mask).sum() / mask.sum()
