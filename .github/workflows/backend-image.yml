@@ -1,5 +1,5 @@
 
-name: Build and publish CUDA 13.0 backend image
+name: Build and publish CUDA 12.9.2 backend image
 
 on:
   push:
