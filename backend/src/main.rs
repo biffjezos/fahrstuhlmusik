@@ -3,8 +3,10 @@ mod model_library;
 mod dataset_manifest;
 mod dataset_ingest;
 mod audio_preprocess;
+mod audio_decode;
 mod dataset_examples;
 mod codec_evaluation;
+mod sequence_packing;
 
 use dataset_manifest::DatasetManifest;
 

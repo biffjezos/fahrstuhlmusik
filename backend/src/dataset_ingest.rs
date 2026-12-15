@@ -1,5 +1,5 @@
 //! Manifest-bound streaming WAV ingestion with SHA-256 verification.
-use crate::dataset_manifest::{DatasetItem, DatasetManifest};
+use crate::{audio_decode::decode_to_float_wav, dataset_manifest::{DatasetItem, DatasetManifest}};
 use anyhow::{anyhow, Result};
 use axum::body::{Body, Bytes};
 use futures_util::StreamExt;
@@ -268,6 +268,7 @@ async fn object_matches_digest(path: &Path, expected: &str) -> Result<bool> {
     Ok(hex_digest(&hasher.finalize()).eq_ignore_ascii_case(expected))
 }
 
+#[cfg(test)]
 fn validate_wav(path: &Path, item: &DatasetItem) -> Result<u64> {
     let mut reader = hound::WavReader::open(path)
         .map_err(|e| anyhow!("Audio must be a readable WAV file: {e}"))?;
@@ -308,6 +309,23 @@ fn validate_wav(path: &Path, item: &DatasetItem) -> Result<u64> {
     let duration_ms = frame_count.saturating_mul(1000) / spec.sample_rate as u64;
     if duration_ms.abs_diff(item.duration_ms) > 100 {
         return Err(anyhow!("WAV duration mismatch: manifest declares {} ms, file contains approximately {} ms (100 ms tolerance).",
+            item.duration_ms, duration_ms));
+    }
+    Ok(duration_ms)
+}
+
+fn validate_audio(path: &Path, item: &DatasetItem) -> Result<u64> {
+    let decoded_path = path.with_extension("validated-audio.wav");
+    let decoded = decode_to_float_wav(path, &decoded_path);
+    let _ = std::fs::remove_file(&decoded_path);
+    let info = decoded?;
+    if info.sample_rate != item.sample_rate || info.channels != item.channels {
+        return Err(anyhow!("Audio metadata mismatch: manifest declares {} Hz / {} channels, file contains {} Hz / {} channels.",
+            item.sample_rate, item.channels, info.sample_rate, info.channels));
+    }
+    let duration_ms = info.frames.saturating_mul(1000) / info.sample_rate as u64;
+    if duration_ms.abs_diff(item.duration_ms) > 100 {
+        return Err(anyhow!("Audio duration mismatch: manifest declares {} ms, file contains approximately {} ms (100 ms tolerance).",
             item.duration_ms, duration_ms));
     }
     Ok(duration_ms)
@@ -400,7 +418,7 @@ pub async fn dataset_status(root: &Path, dataset_id: &str) -> Result<DatasetStat
 }
 
 /// Stream bytes to a temporary file, verify manifest digest and WAV metadata,
-/// then atomically publish the content-addressed object and item receipt.
+/// decode/validate its audio stream, then atomically publish the object and receipt.
 pub async fn ingest(body: Body, root: &Path, dataset_id: &str, item: &DatasetItem) -> Result<IngestReceipt> {
     if !valid_id(dataset_id) || !valid_id(&item.item_id) { return Err(anyhow!("Invalid dataset or item ID.")); }
     if !valid_sha256(&item.audio_sha256) { return Err(anyhow!("Manifest item has an invalid SHA-256 digest.")); }
@@ -442,7 +460,7 @@ pub async fn ingest(body: Body, root: &Path, dataset_id: &str, item: &DatasetIte
         let _ = fs::remove_file(&temp).await;
         return Err(anyhow!("SHA-256 mismatch with the registered manifest item (received {digest})."));
     }
-    let duration_ms = match validate_wav(&temp, item) {
+    let duration_ms = match validate_audio(&temp, item) {
         Ok(value) => value,
         Err(error) => { let _ = fs::remove_file(&temp).await; return Err(error); }
     };

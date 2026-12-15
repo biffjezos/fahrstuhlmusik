@@ -3,7 +3,7 @@
 //! These deliberately simple baselines are not neural codecs. They provide
 //! bitrate, distortion, and CPU-throughput reference points before selecting
 //! a learned music codec for the target GPU and corpus.
-use crate::{audio_preprocess, dataset_manifest::DatasetManifest};
+use crate::{audio_preprocess, dataset_manifest::DatasetManifest, sequence_packing::{SequencePacker, DEFAULT_MAX_SEQUENCE_TOKENS}};
 use anyhow::{anyhow, Context, Result};
 use hound::{SampleFormat, WavReader};
 use serde::Serialize;
@@ -21,6 +21,10 @@ pub struct QuantizerMetrics {
     pub rms_error: f64,
     pub peak_absolute_error: u16,
     pub encode_decode_samples_per_second: u64,
+    pub packed_sequence_count: u64,
+    pub packed_token_count: u64,
+    pub max_sequence_tokens: usize,
+    pub final_sequence_tokens: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -36,12 +40,42 @@ pub struct ItemEvaluation {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct CodecSelectionGate {
+    pub status: &'static str,
+    pub production_codec_selected: bool,
+    pub blockers: Vec<&'static str>,
+    pub required_evidence: Vec<&'static str>,
+}
+
+fn codec_selection_gate() -> CodecSelectionGate {
+    CodecSelectionGate {
+        status: "blocked_pending_learned_codec_and_target_gpu_evidence",
+        production_codec_selected: false,
+        blockers: vec![
+            "No learned codec encoder/decoder is integrated for an apples-to-apples evaluation.",
+            "No candidate has been benchmarked on the intended target GPU.",
+            "No fixed evaluation corpus has been designated for codec comparison.",
+        ],
+        required_evidence: vec![
+            "Pinned encoder, decoder, tokenizer, dependency versions, and license terms.",
+            "Bitrate or tokens per second at documented quality settings.",
+            "Reconstruction quality and artifact measurements on the same held-out audio.",
+            "Encode/decode throughput, end-to-end latency, and peak GPU VRAM on target hardware.",
+            "Token rate and context expansion for representative long-form tracks.",
+            "Reproducible configuration, hardware identity, and per-item input digests.",
+        ],
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct CodecEvaluationReport {
     pub evaluation_version: u32,
     pub dataset_id: String,
     pub canonical_preprocessing_version: String,
     pub item_count: usize,
     pub note: &'static str,
+    pub benchmark_scope: &'static str,
+    pub selection_gate: CodecSelectionGate,
     pub items: Vec<ItemEvaluation>,
 }
 
@@ -63,7 +97,7 @@ impl Accumulator {
         self.samples += 1;
     }
 
-    fn metrics(&self, candidate: &'static str, sample_rate: u32, elapsed: std::time::Duration) -> QuantizerMetrics {
+    fn metrics(&self, candidate: &'static str, sample_rate: u32, elapsed: std::time::Duration, packing: crate::sequence_packing::PackingSummary) -> QuantizerMetrics {
         let rms_error = if self.samples == 0 { 0.0 } else { (self.error_energy / self.samples as f64).sqrt() };
         let signal_to_noise_db = if self.error_energy == 0.0 {
             None
@@ -82,20 +116,32 @@ impl Accumulator {
             rms_error,
             peak_absolute_error: self.peak_error,
             encode_decode_samples_per_second: (self.samples as f64 / elapsed_seconds) as u64,
+            packed_sequence_count: packing.sequence_count,
+            packed_token_count: packing.token_count,
+            max_sequence_tokens: packing.max_sequence_tokens,
+            final_sequence_tokens: packing.final_sequence_tokens,
         }
     }
 }
 
+fn linear_pcm8_code(sample: i16) -> u32 {
+    ((i32::from(sample) + 32_768) / 257) as u32
+}
+
 fn linear_pcm8(sample: i16) -> i16 {
-    let code = (i32::from(sample) + 32_768) / 257;
+    let code = linear_pcm8_code(sample) as i32;
     (code * 257 - 32_768).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
 }
 
-fn mulaw8(sample: i16) -> i16 {
+fn mulaw8_code(sample: i16) -> u32 {
     let value = f64::from(sample) / 32_768.0;
     let magnitude = value.abs();
     let companded = value.signum() * (1.0 + 255.0 * magnitude).ln() / 256.0f64.ln();
-    let code = ((companded + 1.0) * 127.5).round().clamp(0.0, 255.0);
+    ((companded + 1.0) * 127.5).round().clamp(0.0, 255.0) as u32
+}
+
+fn mulaw8(sample: i16) -> i16 {
+    let code = f64::from(mulaw8_code(sample));
     let decoded = code / 127.5 - 1.0;
     let expanded = decoded.signum() * ((256.0f64.powf(decoded.abs()) - 1.0) / 255.0);
     (expanded * 32_768.0).round().clamp(-32_768.0, 32_767.0) as i16
@@ -104,8 +150,8 @@ fn mulaw8(sample: i16) -> i16 {
 fn evaluate_candidate(
     path: &Path,
     item_id: &str,
-    quantize: fn(i16) -> i16,
-) -> Result<(Accumulator, std::time::Duration)> {
+    quantize: fn(i16) -> (u32, i16),
+) -> Result<(Accumulator, std::time::Duration, crate::sequence_packing::PackingSummary)> {
     let file = fs::File::open(path)?;
     let mut reader = WavReader::new(BufReader::new(file))?;
     let spec = reader.spec();
@@ -115,18 +161,24 @@ fn evaluate_candidate(
     }
     let started = Instant::now();
     let mut accumulator = Accumulator::default();
+    let mut packer = SequencePacker::new(DEFAULT_MAX_SEQUENCE_TOKENS)?;
     for sample in reader.samples::<i16>() {
         let original = sample.with_context(|| format!("Could not decode canonical WAV for item '{item_id}'"))?;
-        accumulator.push(original, quantize(original));
+        let (token, reconstructed) = quantize(original);
+        accumulator.push(original, reconstructed);
+        if let Some(completed_sequence) = packer.push(token) {
+            packer.recycle(completed_sequence);
+        }
     }
     let elapsed = started.elapsed();
     if accumulator.samples == 0 { return Err(anyhow!("Canonical WAV for item '{item_id}' contains no samples.")); }
-    Ok((accumulator, elapsed))
+    let _final_sequence = packer.finish();
+    Ok((accumulator, elapsed, packer.summary()))
 }
 
 fn evaluate_wav(path: &Path, item_id: &str, split: String, source_digest: String, canonical_digest: String) -> Result<ItemEvaluation> {
-    let (linear, linear_elapsed) = evaluate_candidate(path, item_id, linear_pcm8)?;
-    let (mulaw, mulaw_elapsed) = evaluate_candidate(path, item_id, mulaw8)?;
+    let (linear, linear_elapsed, linear_packing) = evaluate_candidate(path, item_id, |sample| (linear_pcm8_code(sample), linear_pcm8(sample)))?;
+    let (mulaw, mulaw_elapsed, mulaw_packing) = evaluate_candidate(path, item_id, |sample| (mulaw8_code(sample), mulaw8(sample)))?;
     let sample_count = linear.samples;
     if mulaw.samples != sample_count {
         return Err(anyhow!("Codec baseline passes produced inconsistent sample counts for item '{item_id}'."));
@@ -142,8 +194,8 @@ fn evaluate_wav(path: &Path, item_id: &str, split: String, source_digest: String
         sample_count,
         duration_ms,
         candidates: vec![
-            linear.metrics("linear-pcm8-baseline-v1", sample_rate, linear_elapsed),
-            mulaw.metrics("mu-law8-baseline-v1", sample_rate, mulaw_elapsed),
+            linear.metrics("linear-pcm8-baseline-v1", sample_rate, linear_elapsed, linear_packing),
+            mulaw.metrics("mu-law8-baseline-v1", sample_rate, mulaw_elapsed, mulaw_packing),
         ],
     })
 }
@@ -170,7 +222,9 @@ pub fn evaluate_dataset(root: &Path, manifest: &DatasetManifest) -> Result<Codec
         dataset_id: manifest.dataset_id.clone(),
         canonical_preprocessing_version: audio_preprocess::PREPROCESSING_VERSION.to_owned(),
         item_count: items.len(),
-        note: "Scalar quantizers are reference baselines only; they are not neural music codecs and do not justify selecting a production representation.",
+        note: "Scalar quantizers and their 4,096-token packing counts are reference baselines only; they are not neural music codecs or training-ready sequences and do not justify selecting a production representation.",
+        benchmark_scope: "CPU-only scalar quantizer reference; no learned codec or target-GPU codec benchmark was run.",
+        selection_gate: codec_selection_gate(),
         items,
     })
 }
@@ -180,12 +234,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn production_selection_stays_blocked_without_learned_codec_and_gpu_evidence() {
+        let gate = codec_selection_gate();
+        assert!(!gate.production_codec_selected);
+        assert_eq!(gate.status, "blocked_pending_learned_codec_and_target_gpu_evidence");
+        assert_eq!(gate.blockers.len(), 3);
+        assert!(gate.required_evidence.iter().any(|entry| entry.contains("peak GPU VRAM")));
+    }
+
+    #[test]
     fn quantizer_baselines_are_bounded_and_distinct() {
         for sample in [i16::MIN, -16_000, -1, 0, 1, 16_000, i16::MAX] {
             let linear = linear_pcm8(sample);
             let mulaw = mulaw8(sample);
             assert!((i32::from(sample) - i32::from(linear)).unsigned_abs() <= 257);
             assert!((i32::from(mulaw)).abs() <= 32_768);
+            assert!(linear_pcm8_code(sample) <= 255);
+            assert!(mulaw8_code(sample) <= 255);
         }
         assert_ne!(linear_pcm8(1_000), mulaw8(1_000));
     }
@@ -194,9 +259,14 @@ mod tests {
     fn accumulator_reports_snr_and_rate() {
         let mut values = Accumulator::default();
         values.push(10_000, 9_900);
-        let metrics = values.metrics("fixture", 22_050, std::time::Duration::from_secs(1));
+        let metrics = values.metrics("fixture", 22_050, std::time::Duration::from_secs(1), crate::sequence_packing::PackingSummary {
+            sequence_count: 1, token_count: 1, max_sequence_tokens: DEFAULT_MAX_SEQUENCE_TOKENS, final_sequence_tokens: 1,
+        });
         assert_eq!(metrics.encoded_bytes, 1);
         assert_eq!(metrics.bitrate_bits_per_second, 176_400);
         assert!(metrics.signal_to_noise_db.unwrap() > 0.0);
+        assert_eq!(metrics.packed_sequence_count, 1);
+        assert_eq!(metrics.packed_token_count, 1);
+        assert_eq!(metrics.final_sequence_tokens, 1);
     }
 }
