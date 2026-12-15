@@ -198,7 +198,7 @@ def restore_optimizer(path: Path, optimizer, device):
         step = int(saved["step"][0])
         parameter = optimizer.param_groups[0]["params"][0]
         state = optimizer.state[parameter]
-        state["step"] = torch.tensor(float(step), device=device)
+        state["step"] = torch.tensor(float(step))
         state["exp_avg"] = torch.as_tensor(saved["first"].copy(), device=device)
         state["exp_avg_sq"] = torch.as_tensor(saved["second"].copy(), device=device)
     return step
@@ -218,6 +218,8 @@ def main():
         raise ValueError("Epochs or learning rate are outside supported limits.")
     args.job_dir.mkdir(parents=True, exist_ok=True)
     header, initial, _ = read_artifact(args.artifact)
+    if args.resume and (args.job_dir / "checkpoint.fst").exists():
+        header, initial, _ = read_artifact(args.job_dir / "checkpoint.fst")
     config = header["config"]
     device_name = "cuda" if args.device == "auto" and torch.cuda.is_available() else ("cpu" if args.device == "auto" else args.device)
     device = torch.device(device_name)
