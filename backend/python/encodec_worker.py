@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import importlib.metadata
 import os
 import struct
 import sys
@@ -40,6 +41,9 @@ def resolve_device(requested: str) -> torch.device:
 
 
 def load_model(device: torch.device, bandwidth: float) -> EncodecModel:
+    installed_version = importlib.metadata.version("encodec")
+    if installed_version != "0.1.1":
+        raise RuntimeError(f"Expected encodec==0.1.1, found encodec=={installed_version}.")
     if bandwidth not in SUPPORTED_BANDWIDTHS:
         raise ValueError(f"Unsupported EnCodec bandwidth {bandwidth}; choose {sorted(SUPPORTED_BANDWIDTHS)}.")
     model = EncodecModel.encodec_model_48khz()
