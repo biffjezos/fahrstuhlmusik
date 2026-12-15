@@ -369,6 +369,8 @@ function renderFullSongJob(job) {
     small.textContent=label; strong.textContent=String(value); node.append(small,strong); return node;
   }));
   studio$("cancelFullSongTraining").disabled = ["completed","failed","cancelled"].includes(job.state);
+  const downloadButton = studio$("downloadFullSongRevision");
+  if (downloadButton) downloadButton.disabled = job.state !== "completed";
   studioStatus("fullSongStatus", `Job ${job.job_id || activeFullSongJob || ""} · ${job.state || "status unavailable"}${job.message ? " · "+job.message : ""}`);
 }
 let fullSongPollTimer = null;
@@ -415,6 +417,25 @@ studio$("startFullSongTraining")?.addEventListener("click", async () => {
   } catch(error) { studioStatus("fullSongStatus",error.message,true); }
   finally { button.disabled=false; }
 });
+studio$("downloadFullSongRevision")?.addEventListener("click", async () => {
+  const button=studio$("downloadFullSongRevision"); button.disabled=true;
+  try {
+    const modelId=studio$("fullSongModelId").value.trim();
+    const jobId=studio$("fullSongJobId").value.trim() || activeFullSongJob;
+    if(!modelId || !jobId) throw new Error("Enter the model ID and completed training job ID.");
+    const {base,token}=studioConnection();
+    const headers=new Headers(); if(token) headers.set("Authorization",`Bearer ${token}`);
+    const response=await fetch(`${base}/models/full-song/${encodeURIComponent(modelId)}/revisions/${encodeURIComponent(jobId)}/artifact`,{headers});
+    if(!response.ok) throw new Error(`Model download failed: ${response.status} ${await response.text()}`);
+    const blob=await response.blob();
+    const url=URL.createObjectURL(blob), link=document.createElement("a");
+    link.href=url; link.download=`${modelId}-${jobId}.safetensors`;
+    document.body.append(link); link.click(); link.remove(); setTimeout(()=>URL.revokeObjectURL(url),30000);
+    studioStatus("fullSongStatus",`Downloaded trained model revision ${jobId} (${(blob.size/1048576).toFixed(1)} MiB).`);
+  } catch(error) { studioStatus("fullSongStatus",error.message,true); }
+  finally { button.disabled=false; }
+});
+
 studio$("cancelFullSongTraining")?.addEventListener("click", async () => {
   try {
     const jobId=studio$("fullSongJobId").value.trim() || activeFullSongJob;
