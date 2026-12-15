@@ -137,6 +137,13 @@ struct GenerateRequest {
     seconds: Option<f32>,
     temperature: Option<f32>,
 }
+#[derive(Deserialize)]
+struct AssignDatasetSplitsRequest {
+    seed: String,
+    train_ratio: f64,
+    validation_ratio: f64,
+    test_ratio: f64,
+}
 
 struct GpuEngine {
     context: Arc<CudaContext>,
@@ -530,6 +537,67 @@ async fn validate_dataset_manifest(
         },
         "rights_review_required": true,
         "note": "Validation checks declarations and metadata only; it does not verify licenses or inspect audio bytes."
+    })).into_response()
+}
+
+async fn assign_dataset_splits(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(dataset_id): Path<String>,
+    payload: std::result::Result<Json<AssignDatasetSplitsRequest>, JsonRejection>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    let Json(request) = match payload {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}")),
+    };
+    let mut manifest = match dataset_ingest::load_manifest(&s.dataset_dir, &dataset_id).await {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_MANIFEST_NOT_FOUND", format!("{error:#}")),
+    };
+    if let Err(error) = dataset_manifest::assign_splits(
+        &mut manifest.items,
+        &request.seed,
+        request.train_ratio,
+        request.validation_ratio,
+        request.test_ratio,
+    ) {
+        return api_error(StatusCode::UNPROCESSABLE_ENTITY, "DATASET_SPLIT_ASSIGNMENT_FAILED", error);
+    }
+    if let Err(error) = manifest.validate() {
+        return api_error(StatusCode::UNPROCESSABLE_ENTITY, "ASSIGNED_MANIFEST_INVALID", error);
+    }
+    if let Err(error) = dataset_ingest::save_manifest(&s.dataset_dir, &manifest).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "DATASET_MANIFEST_STORE_FAILED", format!("{error:#}"));
+    }
+
+    let mut counts = [0usize; 3];
+    for item in &manifest.items {
+        match item.split {
+            dataset_manifest::DatasetSplit::Train => counts[0] += 1,
+            dataset_manifest::DatasetSplit::Validation => counts[1] += 1,
+            dataset_manifest::DatasetSplit::Test => counts[2] += 1,
+        }
+    }
+    Json(serde_json::json!({
+        "assigned": true,
+        "dataset_id": manifest.dataset_id,
+        "seed": request.seed,
+        "ratios": {
+            "train": request.train_ratio,
+            "validation": request.validation_ratio,
+            "test": request.test_ratio
+        },
+        "item_count": manifest.items.len(),
+        "splits": {
+            "train": counts[0],
+            "validation": counts[1],
+            "test": counts[2]
+        },
+        "rights_review_required": true,
+        "note": "Assignments are persisted, but artist identity and rights declarations still require human review before training."
     })).into_response()
 }
 
@@ -1245,6 +1313,7 @@ async fn main() -> Result<()> {
         .route("/health", get(health))
         .route("/model-types", get(model_types))
         .route("/datasets/validate", post(validate_dataset_manifest))
+        .route("/datasets/:dataset_id/splits/assign", post(assign_dataset_splits))
         .route("/datasets/:dataset_id/status", get(dataset_status))
         .route("/datasets/:dataset_id/items/:item_id/preprocess", post(preprocess_dataset_audio))
         .route("/datasets/:dataset_id/items/:item_id/audio", post(ingest_dataset_audio))
