@@ -255,8 +255,9 @@ def main():
                 memory = memory_by_item.get(item_id)
                 optimizer.zero_grad(set_to_none=True)
                 logits, next_memory = model.forward(example["input_ids"], memory)
-                labels = torch.as_tensor(example["labels"], dtype=torch.long, device=device)
                 mask = torch.as_tensor(example["loss_mask"], dtype=torch.float32, device=device)
+                labels = torch.as_tensor(example["labels"], dtype=torch.long, device=device)
+                labels = torch.where(mask.bool(), labels, torch.zeros_like(labels)
                 losses = [F.cross_entropy(logits[book].reshape(-1, VOCAB), labels[:, book], reduction="none") for book in range(CODEBOOKS)]
                 loss = sum((values * mask).sum() / mask.sum().clamp_min(1.0) for values in losses) / CODEBOOKS
                 if not torch.isfinite(loss):
@@ -280,8 +281,9 @@ def main():
                 for example in validation_examples:
                     memory = memory_by_item.get(example["item_id"])
                     logits, next_memory = model.forward(example["input_ids"], memory)
-                    labels = torch.as_tensor(example["labels"], dtype=torch.long, device=device)
                     mask = torch.as_tensor(example["loss_mask"], dtype=torch.float32, device=device)
+                    labels = torch.as_tensor(example["labels"], dtype=torch.long, device=device)
+                    labels = torch.where(mask.bool(), labels, torch.zeros_like(labels)
                     values = [F.cross_entropy(logits[b].reshape(-1, VOCAB), labels[:, b], reduction="none") for b in range(CODEBOOKS)]
                     val_total += float((sum((v * mask).sum() / mask.sum().clamp_min(1.0) for v in values) / CODEBOOKS).cpu())
                     val_count += 1
