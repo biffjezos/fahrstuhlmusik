@@ -13,7 +13,7 @@ WORKDIR /app
 RUN curl -fsSL -o /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 && chmod +x /usr/local/bin/cloudflared && cloudflared --version
 COPY --from=builder /src/target/release/trip-hop-backend /app/trip-hop-backend
 COPY --chmod=755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-ENV PORT=0.0.0.0:8080 \
+ENV PORT=8080 \
     DATA_DIR=/app/data
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
