@@ -24,6 +24,16 @@ use burn::{
     },
 };
 
+/// Training metadata supplied when saving a checkpoint.
+#[derive(Debug, Clone)]
+pub struct BurnCheckpointMetadata {
+    pub model_id: String,
+    pub config: crate::generator_architecture::GeneratorConfig,
+    pub global_step: u64,
+    pub epoch: u64,
+    pub learning_rate: f64,
+}
+
 /// Metadata committed last after both Burn records have been written.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct BurnCheckpointManifest {
@@ -49,21 +59,18 @@ pub fn save_burn_checkpoint(
     model: &BurnFrameTransformer,
     optimizer: &ModuleOptimizer,
     directory: &Path,
-    model_id: &str,
-    config: &crate::generator_architecture::GeneratorConfig,
-    global_step: u64,
-    epoch: u64,
-    learning_rate: f64,
+    metadata: BurnCheckpointMetadata,
 ) -> Result<BurnCheckpointManifest> {
-    config.validate()?;
-    if !safe_checkpoint_component(model_id) || !learning_rate.is_finite() || learning_rate <= 0.0 {
+    metadata.config.validate()?;
+    if !safe_checkpoint_component(&metadata.model_id)
+        || !metadata.learning_rate.is_finite() || metadata.learning_rate <= 0.0 {
         return Err(anyhow!("Burn checkpoint identity or learning rate is invalid."));
     }
     fs::create_dir_all(directory)?;
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH)
         .context("System clock is before Unix epoch")?.as_nanos();
-    let model_file = format!("burn-model-{global_step}-{nonce}.bpk");
-    let optimizer_file = format!("burn-optimizer-{global_step}-{nonce}.bpk");
+    let model_file = format!("burn-model-{}-{nonce}.bpk", metadata.global_step);
+    let optimizer_file = format!("burn-optimizer-{}-{nonce}.bpk", metadata.global_step);
     let model_temp = directory.join(format!(".{model_file}.pending.bpk"));
     let optimizer_temp = directory.join(format!(".{optimizer_file}.pending.bpk"));
     let model_path = directory.join(&model_file);
@@ -76,11 +83,11 @@ pub fn save_burn_checkpoint(
         fs::rename(&optimizer_temp, &optimizer_path)?;
         let manifest = BurnCheckpointManifest {
             format_version: 1,
-            model_id: model_id.to_owned(),
-            config: config.clone(),
-            global_step,
-            epoch,
-            learning_rate,
+            model_id: metadata.model_id.clone(),
+            config: metadata.config.clone(),
+            global_step: metadata.global_step,
+            epoch: metadata.epoch,
+            learning_rate: metadata.learning_rate,
             model_file: model_file.clone(),
             optimizer_file: optimizer_file.clone(),
         };
@@ -96,11 +103,11 @@ pub fn save_burn_checkpoint(
     result?;
     Ok(BurnCheckpointManifest {
         format_version: 1,
-        model_id: model_id.to_owned(),
-        config: config.clone(),
-        global_step,
-        epoch,
-        learning_rate,
+        model_id: metadata.model_id,
+        config: metadata.config,
+        global_step: metadata.global_step,
+        epoch: metadata.epoch,
+        learning_rate: metadata.learning_rate,
         model_file,
         optimizer_file,
     })
@@ -588,7 +595,10 @@ mod tests {
         model = optimizer.step(1e-4, model, gradients);
 
         let saved = save_burn_checkpoint(
-            &model, &optimizer, &root, "checkpoint-test", &config, 17, 2, 1e-4,
+            &model, &optimizer, &root, BurnCheckpointMetadata {
+                model_id: "checkpoint-test".to_owned(), config: config.clone(),
+                global_step: 17, epoch: 2, learning_rate: 1e-4,
+            },
         )?;
         let (loaded, mut restored_model, mut restored_optimizer) =
             load_burn_checkpoint(&root, Some("checkpoint-test"), &device)?;
