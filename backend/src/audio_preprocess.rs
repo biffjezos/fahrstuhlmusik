@@ -44,6 +44,9 @@ pub fn canonicalize_wav(source: &Path, destination: &Path) -> Result<(u64, u64)>
     if spec.channels == 0 || spec.sample_rate == 0 {
         return Err(anyhow!("Invalid source WAV format."));
     }
+    let source_frames = reader.duration() as u64;
+    if source_frames == 0 { return Err(anyhow!("Source WAV contains no audio frames.")); }
+    let target_frames = ((source_frames as u128 * CANONICAL_SAMPLE_RATE as u128 + spec.sample_rate as u128 / 2) / spec.sample_rate as u128) as u64;
     let scale = 2f64.powi((spec.bits_per_sample.saturating_sub(1)) as i32);
     let mut samples: Box<dyn Iterator<Item = std::result::Result<f64, hound::Error>> + '_> =
         match spec.sample_format {
@@ -67,7 +70,7 @@ pub fn canonicalize_wav(source: &Path, destination: &Path) -> Result<(u64, u64)>
     let mut next_position = 0.0f64;
 
     loop {
-        while (input_frames as f64) <= next_position.floor() + RIGHT_TAPS as f64 && !channels.is_empty() || channels.is_empty() {
+        while input_frames < source_frames && (input_frames as f64) <= next_position.floor() + RIGHT_TAPS as f64 {
             channels.clear();
             for _ in 0..spec.channels {
                 match samples.next() {
@@ -86,12 +89,8 @@ pub fn canonicalize_wav(source: &Path, destination: &Path) -> Result<(u64, u64)>
             input_frames += 1;
         }
         if input_frames == 0 { return Err(anyhow!("Source WAV contains no audio frames.")); }
-        let target_frames = ((input_frames as u128 * CANONICAL_SAMPLE_RATE as u128 + spec.sample_rate as u128 / 2) / spec.sample_rate as u128) as u64;
         if output_frames >= target_frames { break; }
         let center = next_position.floor() as i64;
-        if center + RIGHT_TAPS >= input_frames as i64 && samples.size_hint().0 == 0 && input_frames as f64 <= next_position.floor() + RIGHT_TAPS as f64 {
-            // End-of-stream: the edge is extended with the final decoded sample.
-        }
         let mut weighted = 0.0;
         let mut norm = 0.0;
         for tap in -LEFT_TAPS..=RIGHT_TAPS {
@@ -112,10 +111,8 @@ pub fn canonicalize_wav(source: &Path, destination: &Path) -> Result<(u64, u64)>
         let keep_from = (next_position.floor() as i64 - LEFT_TAPS).max(0) as u64;
         while base < keep_from && !ring.is_empty() { ring.pop_front(); base += 1; }
         if input_frames as f64 > next_position.floor() + RIGHT_TAPS as f64 { continue; }
-        if samples.size_hint().0 == 0 { 
-            // The iterator's lower bound is not a reliable EOF signal; the next loop probes it.
-        }
     }
+    if input_frames != source_frames { return Err(anyhow!("WAV frame count does not match its header.")); }
     writer.finalize()?;
     Ok((output_frames, std::fs::metadata(destination)?.len()))
 }
