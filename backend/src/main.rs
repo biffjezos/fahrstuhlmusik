@@ -1,6 +1,6 @@
 use anyhow::{anyhow, Result};
 use axum::{
-    extract::State,
+    extract::{rejection::JsonRejection, State},
     http::{HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -24,6 +24,32 @@ use tower_http::{
 };
 
 
+
+
+#[derive(Serialize)]
+struct ApiErrorBody {
+    error: ApiErrorDetail,
+}
+
+#[derive(Serialize)]
+struct ApiErrorDetail {
+    name: &'static str,
+    code: &'static str,
+    message: String,
+}
+
+fn api_error(status: StatusCode, code: &'static str, message: impl Into<String>) -> Response {
+    (
+        status,
+        Json(ApiErrorBody {
+            error: ApiErrorDetail {
+                name: "Error",
+                code,
+                message: message.into(),
+            },
+        }),
+    ).into_response()
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Model {
@@ -311,7 +337,7 @@ async fn model_get(
     headers: HeaderMap,
 ) -> Response {
     if !authorized(&headers, &s.token) {
-        return StatusCode::UNAUTHORIZED.into_response();
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
     }
 
     Json(s.model.read().await.clone()).into_response()
@@ -335,8 +361,17 @@ async fn persist_model(state: &AppState, model: &Model) -> Result<()> {
 async fn model_post(
     State(s): State<AppState>,
     headers: HeaderMap,
-    Json(uploaded): Json<Model>,
+    payload: std::result::Result<Json<Model>, JsonRejection>,
 ) -> Response {
+    let Json(uploaded) = match payload {
+        Ok(payload) => payload,
+        Err(error) => return api_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_JSON",
+            format!("Invalid JSON request body: {error}"),
+        ),
+    };
+
     if !authorized(&headers, &s.token) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
@@ -351,17 +386,11 @@ async fn model_post(
                 || row.iter().any(|v| !v.is_finite())
         })
     {
-        return (
-            StatusCode::BAD_REQUEST,
-            "Invalid model file",
-        ).into_response();
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL", "Invalid model file");
     }
 
     if let Err(e) = persist_model(&s, &uploaded).await {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            e.to_string(),
-        ).into_response();
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "MODEL_PERSISTENCE_FAILED", format!("Could not persist model: {e:#}"));
     }
 
     let version = uploaded.version;
@@ -379,17 +408,23 @@ async fn model_post(
 async fn train(
     State(s): State<AppState>,
     headers: HeaderMap,
-    Json(req): Json<TrainRequest>,
+    payload: std::result::Result<Json<TrainRequest>, JsonRejection>,
 ) -> Response {
+    let Json(req) = match payload {
+        Ok(payload) => payload,
+        Err(error) => return api_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_JSON",
+            format!("Invalid JSON request body: {error}"),
+        ),
+    };
+
     if !authorized(&headers, &s.token) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
 
     if req.frames.len() < 2 || req.frames.len() > 20000 {
-        return (
-            StatusCode::BAD_REQUEST,
-            "Expected 2..20000 frames",
-        ).into_response();
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_FRAME_COUNT", "Expected 2..20000 frames");
     }
 
     let bins = req.frames[0].len();
@@ -400,10 +435,7 @@ async fn train(
             f.len() != bins || f.iter().any(|x| !x.is_finite())
         })
     {
-        return (
-            StatusCode::BAD_REQUEST,
-            "Invalid spectral frame dimensions or values",
-        ).into_response();
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_FRAMES", "Invalid spectral frame dimensions or values");
     }
 
     let mut model = s.model.write().await;
@@ -418,20 +450,14 @@ async fn train(
 
     // The actual numerical training runs exclusively on CUDA.
     if let Err(e) = s.gpu.train(&mut model, &req.frames) {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("CUDA training failed: {e}"),
-        ).into_response();
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "CUDA_TRAINING_FAILED", format!("CUDA training failed: {e:#}"));
     }
 
     let version = model.version;
     let frames_learned = req.frames.len();
 
     if let Err(e) = persist_model(&s, &model).await {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Model persistence failed: {e}"),
-        ).into_response();
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "MODEL_PERSISTENCE_FAILED", format!("Model persistence failed: {e:#}"));
     }
 
     Json(serde_json::json!({
@@ -443,7 +469,7 @@ async fn train(
     })).into_response()
 }
 
-fn write_wav(samples: &[f32], sample_rate: u32) -> Vec<u8> {
+fn write_wav(samples: &[f32], sample_rate: u32) -> Result<Vec<u8>> {
     let mut cursor = std::io::Cursor::new(Vec::new());
 
     {
@@ -455,24 +481,33 @@ fn write_wav(samples: &[f32], sample_rate: u32) -> Vec<u8> {
         };
 
         let mut writer =
-            hound::WavWriter::new(&mut cursor, spec).unwrap();
+            hound::WavWriter::new(&mut cursor, spec)?;
 
         for x in samples {
             let v = (x.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
-            writer.write_sample(v).unwrap();
+            writer.write_sample(v)?;
         }
 
-        writer.finalize().unwrap();
+        writer.finalize()?;
     }
 
-    cursor.into_inner()
+    Ok(cursor.into_inner())
 }
 
 async fn generate(
     State(s): State<AppState>,
     headers: HeaderMap,
-    Json(req): Json<GenerateRequest>,
+    payload: std::result::Result<Json<GenerateRequest>, JsonRejection>,
 ) -> Response {
+    let Json(req) = match payload {
+        Ok(payload) => payload,
+        Err(error) => return api_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_JSON",
+            format!("Invalid JSON request body: {error}"),
+        ),
+    };
+
     if !authorized(&headers, &s.token) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
@@ -480,10 +515,7 @@ async fn generate(
     let model = s.model.read().await.clone();
 
     if model.frames_learned == 0 {
-        return (
-            StatusCode::CONFLICT,
-            "Train the model first",
-        ).into_response();
+        return api_error(StatusCode::CONFLICT, "MODEL_NOT_TRAINED", "Train the model first");
     }
 
     let seconds = req.seconds.unwrap_or(12.0).clamp(2.0, 60.0);
@@ -492,14 +524,14 @@ async fn generate(
     let audio = match s.gpu.generate(&model, seconds, temperature) {
         Ok(audio) => audio,
         Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("CUDA generation failed: {e}"),
-            ).into_response();
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "CUDA_GENERATION_FAILED", format!("CUDA generation failed: {e:#}"));
         }
     };
 
-    let wav = write_wav(&audio, 22050);
+    let wav = match write_wav(&audio, 22050) {
+        Ok(wav) => wav,
+        Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "WAV_ENCODING_FAILED", format!("WAV encoding failed: {e:#}")),
+    };
 
     (
         [
@@ -514,15 +546,11 @@ async fn generate(
 }
 
 #[tokio::main]
-async fn main() {
+async fn main() -> Result<()> {
     // CUDA initialization is deliberately performed before starting HTTP.
     // No CPU fallback is permitted.
     let gpu = Arc::new(
-        GpuEngine::new().unwrap_or_else(|e| {
-            eprintln!("FATAL: GPU initialization failed:");
-            eprintln!("{:#}", e);
-            std::process::exit(1);
-        })
+        GpuEngine::new().map_err(|e| anyhow!("GPU initialization failed: {e:#}"))?
     );
 
     println!("CUDA initialized. GPU-only computation enabled.");
@@ -532,10 +560,12 @@ async fn main() {
 
     let path = PathBuf::from(data_dir).join("model.json");
 
-    let model = fs::read(&path)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
+    let model = match fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|e| anyhow!("Could not parse model file {}: {e}", path.display()))?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Model::default(),
+        Err(error) => return Err(anyhow!("Could not read model file {}: {error}", path.display())),
+    };
 
     let state = AppState {
         model: Arc::new(RwLock::new(model)),
@@ -545,10 +575,10 @@ async fn main() {
     };
 
     let allowed_origin = std::env::var("ALLOWED_ORIGIN")
-        .expect("ALLOWED_ORIGIN must be configured");
+        .map_err(|e| anyhow!("ALLOWED_ORIGIN must be configured: {e}"))?;
 
     let origin = HeaderValue::from_str(&allowed_origin)
-        .expect("Invalid ALLOWED_ORIGIN");
+        .map_err(|e| anyhow!("Invalid ALLOWED_ORIGIN: {e}"))?;
 
     let cors = CorsLayer::new()
         .allow_origin(origin)
@@ -580,9 +610,13 @@ async fn main() {
         format!("0.0.0.0:{port}")
     )
     .await
-    .unwrap();
+    .map_err(|e| anyhow!("Could not bind HTTP listener on port {port}: {e}"))?;
 
     println!("CUDA-only Trip-Hop Lab backend listening on {port}");
 
-    axum::serve(listener, app).await.unwrap();
+    axum::serve(listener, app)
+        .await
+        .map_err(|e| anyhow!("HTTP server failed: {e}"))?;
+
+    Ok(())
 }
