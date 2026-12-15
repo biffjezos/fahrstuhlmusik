@@ -164,3 +164,41 @@ The endpoint cross-checks receipt identity, digest and expected content-addresse
 object key against the manifest; it does not decode audio again or certify
 audio quality or licensing. A receipt is considered ingested only while its
 corresponding object exists.
+
+
+## Canonical audio preprocessing v1
+
+After a source item has been ingested, create its canonical training-audio
+derivative with the authenticated endpoint:
+
+`POST /datasets/<dataset-id>/items/<item-id>/preprocess`
+
+The endpoint reads only the manifest-declared content-addressed source object
+and independently verifies its SHA-256 before processing. It returns a
+`CanonicalAudioReceipt` containing the source digest, derivative digest,
+preprocessing version, frame count, duration, byte count and immutable object
+key. The derivative is stored separately under
+`DATA_DIR/datasets/canonical/mono-22050-sinc32-v1/objects`; the original
+source object and its receipt are never rewritten.
+
+Version `mono-22050-sinc32-v1` applies these fixed rules:
+
+- Decode the already-supported WAV encodings (8/16/24/32-bit PCM and 32-bit
+  IEEE float); reject malformed frames and non-finite float samples.
+- Downmix channels using the arithmetic mean, without per-recording loudness
+  normalization or automatic gain.
+- Resample to 22,050 Hz using a 32-tap, Hann-windowed sinc low-pass kernel.
+  The cutoff is reduced for downsampling to suppress aliasing.
+- Write mono, signed 16-bit PCM WAV. Output frame count is rounded to the
+  nearest integer from the source frame count and sample-rate ratio.
+- Clamp only at final PCM quantization; no peak normalization or compression.
+
+The resampler keeps a bounded input window rather than loading the full
+recording into memory. Repeated preprocessing of the same source with the same
+version produces the same derivative digest. A future change to coefficients,
+channel policy, quantization or output format must use a new version identifier.
+
+This is deterministic technical preprocessing, not a codec/tokenizer or a
+complete model-ready dataset pipeline. Rights review, metadata normalization,
+non-WAV decoding, abandoned upload cleanup, and codec evaluation remain
+separate work.
