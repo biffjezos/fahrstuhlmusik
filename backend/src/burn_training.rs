@@ -7,8 +7,8 @@
 //! intentionally separate follow-up work; this model currently initializes
 //! its own trainable parameters.
 
-use anyhow::{anyhow, Result};
-use std::path::Path;
+use anyhow::{anyhow, Context, Result};
+use std::{fs, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
 use burn::{
     module::{Module, Param},
     nn::{
@@ -391,8 +391,7 @@ impl BurnFrameTransformer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use burn::optim::{AdamConfig, GradientsParams};
-
+    
     fn tiny_inputs(device: &Device) -> [Tensor<2, Int>; 4] {
         [
             Tensor::<2, Int>::from_data([[1i32, 2, 3]], device),
