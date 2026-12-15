@@ -1,6 +1,6 @@
 use anyhow::{anyhow, Result};
 use axum::{
-    extract::State,
+    extract::{rejection::JsonRejection, State},
     http::{HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -361,8 +361,17 @@ async fn persist_model(state: &AppState, model: &Model) -> Result<()> {
 async fn model_post(
     State(s): State<AppState>,
     headers: HeaderMap,
-    Json(uploaded): Json<Model>,
+    payload: std::result::Result<Json<Model>, JsonRejection>,
 ) -> Response {
+    let Json(uploaded) = match payload {
+        Ok(payload) => payload,
+        Err(error) => return api_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_JSON",
+            format!("Invalid JSON request body: {error}"),
+        ),
+    };
+
     if !authorized(&headers, &s.token) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
@@ -399,8 +408,17 @@ async fn model_post(
 async fn train(
     State(s): State<AppState>,
     headers: HeaderMap,
-    Json(req): Json<TrainRequest>,
+    payload: std::result::Result<Json<TrainRequest>, JsonRejection>,
 ) -> Response {
+    let Json(req) = match payload {
+        Ok(payload) => payload,
+        Err(error) => return api_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_JSON",
+            format!("Invalid JSON request body: {error}"),
+        ),
+    };
+
     if !authorized(&headers, &s.token) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
@@ -479,8 +497,17 @@ fn write_wav(samples: &[f32], sample_rate: u32) -> Result<Vec<u8>> {
 async fn generate(
     State(s): State<AppState>,
     headers: HeaderMap,
-    Json(req): Json<GenerateRequest>,
+    payload: std::result::Result<Json<GenerateRequest>, JsonRejection>,
 ) -> Response {
+    let Json(req) = match payload {
+        Ok(payload) => payload,
+        Err(error) => return api_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_JSON",
+            format!("Invalid JSON request body: {error}"),
+        ),
+    };
+
     if !authorized(&headers, &s.token) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
@@ -523,11 +550,7 @@ async fn main() -> Result<()> {
     // CUDA initialization is deliberately performed before starting HTTP.
     // No CPU fallback is permitted.
     let gpu = Arc::new(
-        GpuEngine::new().unwrap_or_else(|e| {
-            eprintln!("FATAL: GPU initialization failed:");
-            eprintln!("{:#}", e);
-            std::process::exit(1);
-        })
+        GpuEngine::new().map_err(|e| anyhow!("GPU initialization failed: {e:#}"))?
     );
 
     println!("CUDA initialized. GPU-only computation enabled.");
@@ -537,10 +560,12 @@ async fn main() -> Result<()> {
 
     let path = PathBuf::from(data_dir).join("model.json");
 
-    let model = fs::read(&path)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
+    let model = match fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|e| anyhow!("Could not parse model file {}: {e}", path.display()))?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Model::default(),
+        Err(error) => return Err(anyhow!("Could not read model file {}: {error}", path.display())),
+    };
 
     let state = AppState {
         model: Arc::new(RwLock::new(model)),
