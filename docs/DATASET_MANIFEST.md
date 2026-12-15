@@ -92,9 +92,58 @@ source files remain content-addressed; the response includes the observed audio
 metadata. This validation pass does not yet resample, downmix, or create a
 canonical training representation.
 
-This is not yet a general-purpose decoder/resampler or a resumable upload
-protocol. WAV container validation is not a substitute for listening/quality
-checks, and rights declarations still require human review.
+## Resumable upload protocol v1
+
+For large or unreliable transfers, use the session endpoints instead of the
+one-shot audio POST. Sessions are bound to an item in the persisted manifest;
+the manifest digest remains authoritative.
+
+1. Create a session:
+
+   `POST /datasets/<dataset-id>/items/<item-id>/uploads`
+
+   The authenticated response contains `upload_version: 1`, an opaque
+   `upload_id`, `chunk_size: 4194304` (4 MiB), `offset: 0`, and the
+   `max_bytes: 536870912` (512 MiB).
+
+2. Send each chunk as raw bytes:
+
+   `PUT /datasets/<dataset-id>/items/<item-id>/uploads/<upload-id>/chunks`
+
+   Include `Authorization: Bearer <API_TOKEN>` and
+   `Upload-Offset: <current-byte-offset>`. Chunks must be 1–4 MiB; the final
+   chunk may be smaller. The response returns the next committed offset.
+   Chunks are strictly sequential. A stale or incorrect offset returns 409;
+   query the session endpoint to recover the server's committed cursor.
+
+3. To resume after a disconnect or backend restart, query:
+
+   `GET /datasets/<dataset-id>/items/<item-id>/uploads/<upload-id>`
+
+   Continue from the returned offset. Session metadata and staged bytes live
+   under `DATA_DIR/datasets/uploads`; writes are synced before the committed
+   offset is advanced. A process-abandoned lock is recoverable on Linux.
+
+4. Finalize:
+
+   `POST /datasets/<dataset-id>/items/<item-id>/uploads/<upload-id>/complete`
+
+   Finalization streams the staged file through the same full SHA-256,
+   WAV sample-payload, metadata and duration validation as the one-shot
+   endpoint. Only then is the content-addressed object and durable item
+   receipt published. Successful finalization removes the session staging
+   directory. Failed finalization retains the session so the client can
+   inspect/retry; it does not weaken the digest check.
+
+All endpoints require the configured bearer token. Upload session paths are
+validated identifiers, each session is serialized against concurrent chunk
+writes, and the same 512 MiB per-item ceiling applies. Session expiration and
+automated cleanup of abandoned sessions are not yet implemented; operators
+should account for retained staging disk usage.
+
+The one-shot WAV endpoint remains supported. Neither upload path currently
+decodes non-WAV codecs or creates a resampled/downmixed canonical derivative.
+
 
 
 ## Dataset ingestion status
