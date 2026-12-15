@@ -3,6 +3,7 @@ let studioManifest = null;
 let tokenizationReport = null;
 let activeFullSongJob = null;
 let convertedDatasetItems = [];
+let datasetSplitSeed = "";
 
 function studioConnection() {
   const base = (sessionStorage.getItem("backendUrl") || "").replace(/\/+$/, "");
@@ -87,20 +88,37 @@ async function sha256(blob) {
   const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
   return [...new Uint8Array(digest)].map(x => x.toString(16).padStart(2, "0")).join("");
 }
-function assignInitialSplits(items) {
+async function sha256Text(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map(x => x.toString(16).padStart(2, "0")).join("");
+}
+async function assignInitialSplits(items, seed) {
   const groups = new Map();
   for (const item of items) {
-    const key = String(item.metadata.artist_id || item.item_id).trim().toLowerCase();
+    item.metadata ||= {};
+    const artistId = String(item.metadata.artist_id || "").trim().toLowerCase();
+    const key = artistId ? `artist:${artistId}` : `audio:${String(item.audio_sha256 || "").toLowerCase()}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(item);
   }
   if (groups.size < 3) throw new Error("The Full-Song dataset needs at least three independent artist/audio groups to create train, validation and test splits. Add recordings from more artists, or edit artist_id values only when they genuinely represent independent sources.");
+  const ordered = await Promise.all([...groups.entries()].map(async ([key, group]) => ({
+    key, group, orderHash: await sha256Text(`${seed}${key}`)
+  })));
+  ordered.sort((a,b) => b.group.length - a.group.length || a.orderHash.localeCompare(b.orderHash));
   const targets = [0.8, 0.1, 0.1].map(ratio => items.length * ratio);
   const counts = [0, 0, 0];
   const splitNames = ["train", "validation", "test"];
-  const ordered = [...groups.entries()].sort((a,b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
-  ordered.forEach(([key, group], index) => {
-    const targetIndex = index < 3 ? index : [0,1,2].sort((a,b) => (targets[b]-counts[b]) - (targets[a]-counts[a]))[0];
+  ordered.forEach(({group}, index) => {
+    let targetIndex = index;
+    if (index >= 3) {
+      targetIndex = 0;
+      for (let candidate = 1; candidate < 3; candidate++) {
+        const deficit = targets[candidate] - counts[candidate];
+        const selectedDeficit = targets[targetIndex] - counts[targetIndex];
+        if (deficit > selectedDeficit) targetIndex = candidate;
+      }
+    }
     for (const item of group) item.split = splitNames[targetIndex];
     counts[targetIndex] += group.length;
   });
@@ -150,10 +168,11 @@ studio$("datasetAudioFiles")?.addEventListener("change", async (event) => {
         sample_rate:decoded.sampleRate, channels:Math.min(2, decoded.numberOfChannels), metadata
       });
     }
-    assignInitialSplits(convertedDatasetItems);
-    renderConvertedFiles();
     const datasetId = studio$("fullSongDatasetId").value.trim() || `dataset-${crypto.randomUUID()}`;
     studio$("fullSongDatasetId").value = datasetId;
+    datasetSplitSeed = datasetId;
+    await assignInitialSplits(convertedDatasetItems, datasetId);
+    renderConvertedFiles();
     const rights = studio$("datasetRightsBasis").value.trim();
     const manifest = {
       manifest_version:1, dataset_id:datasetId,
@@ -177,6 +196,23 @@ studio$("datasetAudioFiles")?.addEventListener("change", async (event) => {
     if (context && context.state !== "closed") await context.close();
   }
 });
+async function uploadAudioChunked(datasetId, item, blob, fileIndex, totalFiles) {
+  const itemPath = `/datasets/${encodeURIComponent(datasetId)}/items/${encodeURIComponent(item.item_id)}`;
+  const session = await studioRequest(`${itemPath}/uploads`, {method:"POST"});
+  if (blob.size > session.max_bytes) throw new Error(`${item.item_id} exceeds the server's ${formatBytes(session.max_bytes)} per-file upload limit.`);
+  let offset = session.offset || 0;
+  while (offset < blob.size) {
+    const end = Math.min(offset + session.chunk_size, blob.size);
+    const chunk = blob.slice(offset, end);
+    const headers = new Headers({"Content-Type":"application/octet-stream","Upload-Offset":String(offset)});
+    const progress = await studioRequest(`${itemPath}/uploads/${encodeURIComponent(session.upload_id)}/chunks`, {method:"PUT",headers,body:chunk});
+    offset = progress.offset;
+    const confirmed = await studioRequest(`${itemPath}/uploads/${encodeURIComponent(session.upload_id)}`);
+    if (confirmed.offset !== offset) throw new Error(`Upload offset verification failed for ${item.item_id}.`);
+    studioStatus("datasetUploadStatus", `Uploading file ${fileIndex + 1}/${totalFiles} · ${item.item_id} · ${formatBytes(offset)} / ${formatBytes(blob.size)}…`);
+  }
+  await studioRequest(`${itemPath}/uploads/${encodeURIComponent(session.upload_id)}/complete`, {method:"POST"});
+}
 studio$("prepareDataset")?.addEventListener("click", async () => {
   try {
     if (!convertedDatasetItems.length) throw new Error("Select one or more audio/video files first.");
@@ -197,25 +233,28 @@ studio$("prepareDataset")?.addEventListener("click", async () => {
       item.channels = source.channels;
     }
     if (manifest.items.length !== convertedDatasetItems.length) throw new Error("The manifest must contain exactly one entry for each loaded file.");
+    const autoSplits = studio$("datasetAutoSplits").checked;
+    if (autoSplits) await assignInitialSplits(manifest.items, manifest.dataset_id);
     studioManifest = manifest;
     studio$("fullSongDatasetId").value = manifest.dataset_id;
     studio$("datasetManifestEditor").value = JSON.stringify(manifest, null, 2);
     studioStatus("datasetStatus", "Validating the automatically generated manifest…");
     const validation = await studioRequest("/datasets/validate", {method:"POST",json:manifest});
-    studioStatus("datasetStatus", `Manifest valid · ${validation.item_count} files · ${Math.round(validation.total_duration_ms/60000)} min · train ${validation.splits.train} / validation ${validation.splits.validation} / test ${validation.splits.test}. Uploading converted audio…`);
-    const {base,token} = studioConnection();
+    if (autoSplits) {
+      const splitReport = await studioRequest(`/datasets/${encodeURIComponent(manifest.dataset_id)}/splits/assign`, {method:"POST",json:{seed:manifest.dataset_id,train_ratio:0.8,validation_ratio:0.1,test_ratio:0.1}});
+      studioStatus("datasetStatus", `Manifest valid · ${validation.item_count} files · splits assigned on server: train ${splitReport.splits.train} / validation ${splitReport.splits.validation} / test ${splitReport.splits.test}. Uploading converted audio…`);
+    } else {
+      studioStatus("datasetStatus", `Manifest valid · ${validation.item_count} files · train ${validation.splits.train} / validation ${validation.splits.validation} / test ${validation.splits.test}. Uploading converted audio…`);
+    }
+    const filenameItems = manifest.items.filter(item => String(item.metadata?.source_filename || "").includes(" - ")).map(item => ({item_id:item.item_id,filename:item.metadata.source_filename,kind:"track"}));
+    if (filenameItems.length) {
+      await studioRequest(`/datasets/${encodeURIComponent(manifest.dataset_id)}/metadata/parse-filenames`, {method:"POST",json:{items:filenameItems}});
+    }
     let uploaded = 0;
     for (const item of manifest.items) {
       const source = convertedDatasetItems.find(entry => entry.item_id === item.item_id);
-      const headers = new Headers({"Content-Type":"audio/wav","X-Content-SHA256":item.audio_sha256});
-      if (token) headers.set("Authorization", `Bearer ${token}`);
-      const response = await fetch(`${base}/datasets/${encodeURIComponent(manifest.dataset_id)}/items/${encodeURIComponent(item.item_id)}/audio`, {method:"POST",headers,body:source.wav});
-      if (!response.ok) {
-        const raw = await response.text();
-        throw new Error(`Audio upload failed for ${item.item_id}: ${response.status} ${raw}`);
-      }
+      await uploadAudioChunked(manifest.dataset_id, item, source.wav, uploaded, manifest.items.length);
       uploaded++;
-      studioStatus("datasetUploadStatus", `Uploaded ${uploaded}/${manifest.items.length} converted audio files…`);
     }
     studioStatus("datasetUploadStatus", `All ${uploaded} audio files uploaded and SHA-256 verified.`);
     studioStatus("datasetStatus", "Dataset created and audio uploaded. Next run EnCodec tokenization.");
@@ -252,6 +291,15 @@ studio$("prepareCodecExamples")?.addEventListener("click", async () => {
     }));
     const result = await studioRequest(`/datasets/${encodeURIComponent(id)}/codec-training-examples/prepare`, {method:"POST",json:{items}});
     studioStatus("pipelineStatus", `Training examples packed · ${result.example_count} examples · ${result.frame_count?.toLocaleString?.() || "—"} frames. Dataset is ready for Full-Song training.`);
+  } catch (error) { studioStatus("pipelineStatus", error.message, true); }
+});
+
+studio$("evaluateDatasetCodec")?.addEventListener("click", async () => {
+  try {
+    const id = safeDatasetId();
+    studioStatus("pipelineStatus", "Running the codec evaluation on the GPU backend…");
+    const report = await studioRequest(`/datasets/${encodeURIComponent(id)}/codec-evaluation/run`);
+    studioStatus("pipelineStatus", `Codec evaluation complete · ${JSON.stringify(report)}`);
   } catch (error) { studioStatus("pipelineStatus", error.message, true); }
 });
 
