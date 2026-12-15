@@ -151,7 +151,13 @@ class FrameTransformer:
 
     def forward(self, input_ids, memory):
         ids = torch.as_tensor(input_ids, dtype=torch.long, device=self.device).unsqueeze(0)
-        x = sum(F.embedding(ids[:, :, book], self.embeddings[book]) for book in range(CODEBOOKS))
+        embedded_books = []
+        for book in range(CODEBOOKS):
+            book_ids = ids[:, :, book]
+            embedded = F.embedding(book_ids.clamp(max=VOCAB - 1), self.embeddings[book])
+            # BOS/PAD are structural sentinels, not EnCodec codebook entries.
+            embedded_books.append(torch.where((book_ids < VOCAB).unsqueeze(-1), embedded, torch.zeros_like(embedded)))
+        x = sum(embedded_books)
         memory = memory if memory is not None else self.memory_bank.unsqueeze(0)
         combined = torch.cat((memory, x), dim=1)
         for block in self.blocks:
