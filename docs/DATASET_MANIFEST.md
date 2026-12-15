@@ -218,8 +218,22 @@ groups placed first and seeded SHA-256 ordering used to break equal-size ties.
 The helper requires at least three independent groups so all three splits can
 be populated.
 
-This helper is currently a backend library primitive, not an API endpoint or
-a complete corpus-preparation workflow. It cannot infer artist identity,
-resolve aliases/collaborations, verify rights, or guarantee balanced splits
-when artist groups are large. Callers must review artist IDs and resulting
-split counts before training.
+The helper is integrated into the authenticated corpus-preparation API:
+
+`POST /datasets/<dataset-id>/splits/assign`
+
+Send JSON containing a non-empty `seed` and numeric `train_ratio`,
+`validation_ratio`, and `test_ratio` values (for example
+`{"seed":"corpus-v1","train_ratio":0.8,"validation_ratio":0.1,"test_ratio":0.1}`).
+The endpoint loads the previously validated manifest, assigns groups, validates
+the resulting manifest again, and atomically persists the updated split labels.
+Its response reports the seed, requested ratios, and resulting item counts.
+Invalid ratios, too few independent groups, or a resulting invalid manifest
+are rejected without saving a partial assignment.
+
+This is a deterministic preparation step, not an automatic corpus approval
+process. It cannot infer artist identity, resolve aliases/collaborations,
+verify rights, or guarantee close item-count ratios when artist groups are
+large. Review artist IDs, source/rights evidence, and resulting split counts
+before training. Repeating the request with the same manifest, seed, and ratios
+reproduces the same assignments.
