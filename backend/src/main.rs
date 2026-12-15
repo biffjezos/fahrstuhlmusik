@@ -39,6 +39,12 @@ use std::{
     sync::Arc,
 };
 use tokio::sync::RwLock;
+
+static FULL_SONG_GPU_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+struct FullSongGpuLease;
+impl Drop for FullSongGpuLease {
+    fn drop(&mut self) { FULL_SONG_GPU_BUSY.store(false, std::sync::atomic::Ordering::Release); }
+}
 use tower_http::{
     cors::{CorsLayer},
     limit::RequestBodyLimitLayer,
@@ -1027,6 +1033,14 @@ async fn start_full_song_training(
     let device = std::env::var("CODEC_DEVICE").unwrap_or_else(|_| "auto".to_owned());
     let script = FsPath::new(env!("CARGO_MANIFEST_DIR")).join("python/neural_training_worker.py");
     tokio::task::spawn_blocking(move || {
+        if FULL_SONG_GPU_BUSY.compare_exchange(false, true,
+            std::sync::atomic::Ordering::AcqRel, std::sync::atomic::Ordering::Acquire).is_err() {
+            let _ = fs::write(worker_job.join("status.json"), serde_json::json!({
+                "state":"failed", "error":"Another Full-Song training job currently owns the GPU."
+            }).to_string());
+            return;
+        }
+        let _gpu_lease = FullSongGpuLease;
         let output = Command::new(python).arg(script)
             .arg("--artifact").arg(worker_artifact)
             .arg("--examples").arg(worker_examples)
