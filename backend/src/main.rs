@@ -1205,6 +1205,37 @@ async fn validate_full_song_artifact(
     }
 }
 
+async fn download_full_song_revision(
+    State(s): State<AppState>, headers: HeaderMap, Path((model_id, job_id)): Path<(String, String)>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    if !safe_job_id(&model_id) || !safe_job_id(&job_id) {
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_OR_JOB_ID", "Invalid model or job ID.");
+    }
+    let path = s.dataset_dir.join("models").join("full-song").join(&model_id)
+        .join("revisions").join(&job_id).join("weights.safetensors");
+    let validation_path = path.clone();
+    match tokio::task::spawn_blocking(move || neural_artifact::validate(&validation_path, Some(&model_id))).await {
+        Ok(Ok(_)) => {},
+        Ok(Err(error)) => return api_error(StatusCode::NOT_FOUND, "FULL_SONG_REVISION_NOT_FOUND", format!("{error:#}")),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "FULL_SONG_REVISION_VALIDATION_FAILED", format!("{error:#}")),
+    }
+    match tokio::fs::read(&path).await {
+        Ok(bytes) => {
+            let mut response = Response::new(Body::from(bytes));
+            *response.status_mut() = StatusCode::OK;
+            response.headers_mut().insert(axum::http::header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
+            response.headers_mut().insert(axum::http::header::CONTENT_DISPOSITION,
+                HeaderValue::from_str(&format!("attachment; filename=\\\"{model_id}-{job_id}.safetensors\\\"")).unwrap());
+            response.headers_mut().insert(axum::http::header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response
+        }
+        Err(error) => api_error(StatusCode::NOT_FOUND, "FULL_SONG_REVISION_READ_FAILED", format!("{error:#}")),
+    }
+}
+
 async fn full_song_architecture() -> std::result::Result<Json<generator_architecture::ArchitectureReport>, Response> {
     generator_architecture::architecture_report()
         .map(Json)
@@ -1776,6 +1807,7 @@ async fn main() -> Result<()> {
         .route("/models/full-song/initialize", post(initialize_full_song))
         .route("/models/full-song/import/:model_id", post(import_full_song_artifact))
         .route("/models/full-song/:model_id/artifact", get(validate_full_song_artifact))
+        .route("/models/full-song/:model_id/revisions/:job_id/artifact", get(download_full_song_revision))
         .route("/datasets/validate", post(validate_dataset_manifest))
         .route("/datasets/:dataset_id/splits/assign", post(assign_dataset_splits))
         .route("/datasets/:dataset_id/metadata/parse-filenames", post(parse_dataset_filenames))
