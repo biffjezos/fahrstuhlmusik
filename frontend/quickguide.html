@@ -32,7 +32,7 @@
     <h2>3. Load multiple recordings</h2>
     <ol>
       <li>In Datasets, select multiple MP3, M4A, WAV, FLAC, OGG, MP4 or M4V files.</li>
-      <li>The browser decodes them locally, extracts audio tracks from video where supported, and converts the audio to WAV. The original video is not uploaded.</li>
+      <li>The browser decodes them locally, extracts audio tracks from video where supported, and the Rust/WASM preprocessor converts decoded PCM to WAV. The original video is not uploaded.</li>
       <li>The app lists the loaded files and generates the manifest automatically. You do not create or upload a manifest file yourself.</li>
       <li>Review and edit the manifest JSON, including provenance, rights basis, artist IDs, metadata and splits. Confirm you have permission to train on the recordings.</li>
       <li>Click <strong>Validate manifest &amp; upload audio</strong>. The app computes hashes and uploads the converted WAV files.</li>
