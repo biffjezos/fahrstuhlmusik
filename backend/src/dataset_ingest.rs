@@ -1,7 +1,7 @@
 //! Manifest-bound streaming WAV ingestion with SHA-256 verification.
 use crate::dataset_manifest::{DatasetItem, DatasetManifest};
 use anyhow::{anyhow, Result};
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -9,7 +9,149 @@ use std::{path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}, time::{Sys
 use tokio::{fs, io::{AsyncReadExt, AsyncWriteExt}};
 
 pub const MAX_AUDIO_BYTES: u64 = 512 * 1024 * 1024;
+pub const UPLOAD_CHUNK_BYTES: usize = 4 * 1024 * 1024;
+pub const UPLOAD_PROTOCOL_VERSION: u32 = 1;
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UploadSession {
+    pub upload_version: u32,
+    pub upload_id: String,
+    pub dataset_id: String,
+    pub item_id: String,
+    pub expected_sha256: String,
+    pub chunk_size: usize,
+    pub offset: u64,
+    pub max_bytes: u64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UploadProgress {
+    pub upload_id: String,
+    pub offset: u64,
+    pub chunk_size: usize,
+    pub max_bytes: u64,
+}
+
+struct UploadLock(PathBuf);
+impl Drop for UploadLock {
+    fn drop(&mut self) { let _ = std::fs::remove_file(&self.0); }
+}
+
+async fn lock_upload(dir: &Path) -> Result<UploadLock> {
+    let path = dir.join(".lock");
+    fs::OpenOptions::new().write(true).create_new(true).open(&path).await
+        .map_err(|e| anyhow!("Upload session is busy or locked: {e}"))?;
+    Ok(UploadLock(path))
+}
+
+fn upload_dir(root: &Path, dataset_id: &str, item_id: &str, upload_id: &str) -> Result<PathBuf> {
+    if !valid_id(dataset_id) || !valid_id(item_id) || !valid_id(upload_id) {
+        return Err(anyhow!("Invalid upload session identifier."));
+    }
+    Ok(root.join("uploads").join(dataset_id).join(item_id).join(upload_id))
+}
+
+async fn read_upload_session(dir: &Path) -> Result<UploadSession> {
+    let bytes = fs::read(dir.join("session.json")).await?;
+    let session: UploadSession = serde_json::from_slice(&bytes)?;
+    if session.upload_version != UPLOAD_PROTOCOL_VERSION || session.chunk_size != UPLOAD_CHUNK_BYTES
+        || session.offset > session.max_bytes || session.max_bytes > MAX_AUDIO_BYTES {
+        return Err(anyhow!("Stored upload session metadata is invalid or unsupported."));
+    }
+    Ok(session)
+}
+
+async fn write_upload_session(dir: &Path, session: &UploadSession) -> Result<()> {
+    let temp = temporary_path(dir);
+    fs::write(&temp, serde_json::to_vec_pretty(session)?).await?;
+    fs::rename(temp, dir.join("session.json")).await?;
+    Ok(())
+}
+
+/// Create a durable, versioned upload session bound to a validated manifest item.
+pub async fn create_upload_session(root: &Path, dataset_id: &str, item: &DatasetItem) -> Result<UploadSession> {
+    if !valid_id(dataset_id) || !valid_id(&item.item_id) || !valid_sha256(&item.audio_sha256) {
+        return Err(anyhow!("Invalid dataset item identity or digest."));
+    }
+    let dir_parent = root.join("uploads").join(dataset_id).join(&item.item_id);
+    fs::create_dir_all(&dir_parent).await?;
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let upload_id = format!("upload-{}-{nonce}-{counter}", std::process::id());
+    let dir = upload_dir(root, dataset_id, &item.item_id, &upload_id)?;
+    fs::create_dir(&dir).await?;
+    let session = UploadSession {
+        upload_version: UPLOAD_PROTOCOL_VERSION, upload_id, dataset_id: dataset_id.to_owned(),
+        item_id: item.item_id.clone(), expected_sha256: item.audio_sha256.to_ascii_lowercase(),
+        chunk_size: UPLOAD_CHUNK_BYTES, offset: 0, max_bytes: MAX_AUDIO_BYTES,
+    };
+    if let Err(error) = write_upload_session(&dir, &session).await {
+        let _ = fs::remove_dir_all(&dir).await;
+        return Err(error);
+    }
+    Ok(session)
+}
+
+/// Append exactly the next chunk. The persisted offset is the resume cursor.
+pub async fn append_upload_chunk(root: &Path, dataset_id: &str, item_id: &str, upload_id: &str, offset: u64, bytes: Bytes) -> Result<UploadProgress> {
+    if bytes.is_empty() || bytes.len() > UPLOAD_CHUNK_BYTES {
+        return Err(anyhow!("Chunk must contain 1..{} bytes.", UPLOAD_CHUNK_BYTES));
+    }
+    let dir = upload_dir(root, dataset_id, item_id, upload_id)?;
+    let _lock = lock_upload(&dir).await?;
+    let mut session = read_upload_session(&dir).await?;
+    if session.dataset_id != dataset_id || session.item_id != item_id || session.upload_id != upload_id {
+        return Err(anyhow!("Upload session identity does not match request."));
+    }
+    if offset != session.offset {
+        return Err(anyhow!("Upload offset conflict: server expects byte {}.", session.offset));
+    }
+    let next = session.offset.checked_add(bytes.len() as u64)
+        .ok_or_else(|| anyhow!("Upload size overflow."))?;
+    if next > session.max_bytes { return Err(anyhow!("Upload exceeds the 512 MiB per-item limit.")); }
+    let part = dir.join("payload.part");
+    let existing = fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
+    if existing < session.offset {
+        return Err(anyhow!("Upload staging file is shorter than its committed offset; session requires recovery."));
+    }
+    if existing > session.offset {
+        let file = fs::OpenOptions::new().write(true).open(&part).await?;
+        file.set_len(session.offset).await?;
+    }
+    let mut file = fs::OpenOptions::new().create(true).append(true).open(&part).await?;
+    file.write_all(&bytes).await?;
+    file.flush().await?;
+    file.sync_all().await?;
+    session.offset = next;
+    write_upload_session(&dir, &session).await?;
+    Ok(UploadProgress { upload_id: upload_id.to_owned(), offset: session.offset,
+        chunk_size: session.chunk_size, max_bytes: session.max_bytes })
+}
+
+/// Finalize by streaming the staged bytes through the exact same digest/WAV
+/// validation and atomic content-addressed publication path as one-shot uploads.
+pub async fn finalize_upload(root: &Path, dataset_id: &str, item_id: &str, upload_id: &str, item: &DatasetItem) -> Result<IngestReceipt> {
+    let dir = upload_dir(root, dataset_id, item_id, upload_id)?;
+    let _lock = lock_upload(&dir).await?;
+    let session = read_upload_session(&dir).await?;
+    if session.dataset_id != dataset_id || session.item_id != item_id || session.upload_id != upload_id
+        || !session.expected_sha256.eq_ignore_ascii_case(&item.audio_sha256) {
+        return Err(anyhow!("Upload session does not match the registered manifest item."));
+    }
+    if session.offset == 0 { return Err(anyhow!("Cannot finalize an empty upload session.")); }
+    let part = dir.join("payload.part");
+    let file = fs::File::open(&part).await?;
+    let stream = futures_util::stream::try_unfold(file, |mut file| async move {
+        let mut buffer = vec![0u8; 64 * 1024];
+        let read = file.read(&mut buffer).await?;
+        if read == 0 { Ok(None) }
+        else { buffer.truncate(read); Ok(Some((Bytes::from(buffer), file))) }
+    });
+    let receipt = ingest(Body::from_stream(stream), root, dataset_id, item).await?;
+    fs::remove_dir_all(&dir).await?;
+    Ok(receipt)
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct IngestReceipt {
