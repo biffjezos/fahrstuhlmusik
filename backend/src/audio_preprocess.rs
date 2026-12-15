@@ -125,3 +125,70 @@ pub fn sha256_file(path: &Path) -> Result<String> {
     loop { let count = file.read(&mut buffer)?; if count == 0 { break; } hash.update(&buffer[..count]); }
     Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
+
+/// Build or reuse the immutable canonical derivative for a verified source object.
+pub fn preprocess_object(root: &Path, dataset_id: &str, item_id: &str, source_digest: &str) -> Result<CanonicalAudioReceipt> {
+    if source_digest.len() != 64 || !source_digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(anyhow!("Invalid source SHA-256."));
+    }
+    let source_key = format!("objects/{}/{}", &source_digest[..2], source_digest.to_ascii_lowercase());
+    let source = root.join(source_key);
+    if sha256_file(&source)? != source_digest.to_ascii_lowercase() {
+        return Err(anyhow!("Source object is missing or fails SHA-256 verification."));
+    }
+    let staging = root.join("preprocessing-staging");
+    std::fs::create_dir_all(&staging)?;
+    let temp = staging.join(format!("{}-{}-{}.wav", dataset_id, item_id, std::process::id()));
+    let (frames, bytes) = canonicalize_wav(&source, &temp)?;
+    let digest = sha256_file(&temp)?;
+    let object_key = format!("canonical/{}/objects/{}/{}.wav", PREPROCESSING_VERSION, &digest[..2], digest);
+    let destination = root.join(&object_key);
+    if let Some(parent) = destination.parent() { std::fs::create_dir_all(parent)?; }
+    if destination.exists() { std::fs::remove_file(&temp)?; }
+    else if let Err(error) = std::fs::rename(&temp, &destination) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error.into());
+    }
+    Ok(CanonicalAudioReceipt {
+        preprocessing_version: PREPROCESSING_VERSION,
+        source_sha256: source_digest.to_ascii_lowercase(),
+        audio_sha256: digest,
+        sample_rate: CANONICAL_SAMPLE_RATE,
+        channels: CANONICAL_CHANNELS,
+        frames,
+        duration_ms: frames.saturating_mul(1000) / CANONICAL_SAMPLE_RATE as u64,
+        bytes,
+        object_key,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn canonicalizes_stereo_44100_to_mono_22050_deterministically() {
+        let root = std::env::temp_dir().join(format!("canonical-audio-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let source = root.join("stereo.wav");
+        let spec = WavSpec { channels: 2, sample_rate: 44_100, bits_per_sample: 16, sample_format: SampleFormat::Int };
+        let mut writer = WavWriter::create(&source, spec).unwrap();
+        for n in 0..4410i32 {
+            writer.write_sample((n % 1000) as i16).unwrap();
+            writer.write_sample((n % 1000) as i16).unwrap();
+        }
+        writer.finalize().unwrap();
+        let a = root.join("a.wav");
+        let b = root.join("b.wav");
+        let (frames_a, _) = canonicalize_wav(&source, &a).unwrap();
+        let (frames_b, _) = canonicalize_wav(&source, &b).unwrap();
+        assert_eq!(frames_a, 2205);
+        assert_eq!(frames_a, frames_b);
+        assert_eq!(sha256_file(&a).unwrap(), sha256_file(&b).unwrap());
+        let output = WavReader::open(&a).unwrap();
+        assert_eq!(output.spec().channels, 1);
+        assert_eq!(output.spec().sample_rate, 22_050);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
