@@ -218,3 +218,13 @@ These remain deferred by project decision and are not counted as active engineer
 - Treat the dedicated Full-Song training API as experimental until the Rust-native runtime, CUDA deployment validation, and frontend lifecycle integration are complete; do not advertise Full-Song as generative until inference and codec decoding are implemented.
 - Preserve Spectral Analysis compatibility and independent usability.
 - Keep pretrained import limited to an explicitly supported architecture, tensor format, codec, and validation contract.
+
+
+### Deployment readiness — worker packaging
+
+- [x] Include the Python codec and Full-Song training worker scripts in the backend runtime image at the compile-time worker path (/src/python).
+- [x] Install the pinned EnCodec/Safetensors worker requirements in the backend image so the existing Python-backed dataset and training endpoints can start their workers.
+- [ ] Build and boot the published CUDA backend image on a supported GPU host; verify /health, authenticated dataset validation, EnCodec tokenization, and a minimal Full-Song training job end to end.
+- [ ] Add a deployment smoke test to CI or the image workflow so missing runtime files/dependencies are caught before publishing.
+
+The runtime image previously copied only the Rust executable, although codec_runtime.rs and the Full-Song job handler resolve Python scripts from CARGO_MANIFEST_DIR/python. The image now copies that directory into /src/python, installs Python 3/pip and the worker requirements, and preserves the existing operator-selected CUDA/PyTorch deployment model. This packaging change has not yet been validated by a Docker build or GPU-host smoke test. The backend still requires CUDA device 0 at startup; CPU-only server startup is not supported by this branch.
