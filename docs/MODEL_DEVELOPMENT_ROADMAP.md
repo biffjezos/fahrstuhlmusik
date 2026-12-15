@@ -150,7 +150,14 @@ Step 1 is **in progress**. The first metadata manifest contract and its unit tes
 - [ ] Select and prototype the neural audio representation, architecture and data contract.
 - [ ] Implement binary neural artifacts, initialization and supported import.
 - [ ] Implement real neural GPU training runtime and resumable jobs.
-- [ ] Add broader audio decoding, resampling/channel normalization, resumable preprocessing and full manifest-to-receipt corpus status reporting.
+- [x] Add full manifest-to-receipt corpus status reporting with receipt/object integrity checks.\n- [ ] Add broader audio decoding, resampling/channel normalization and resumable preprocessing.
 - [ ] Implement neural inference, codec decoding and long-form generation.
 - [ ] Integrate the complete neural lifecycle into the UI.
 - [ ] Complete supported-hardware, end-to-end and listening validation.
+
+
+**Dataset observability follow-up (2026-12-15):** Added authenticated
+`GET /datasets/:dataset_id/status`. It enumerates manifest items, checks
+durable receipts against declared item IDs and SHA-256 digests, verifies the
+expected content-addressed object exists, and reports missing or inconsistent
+records. It is an ingestion inventory, not an audio-quality or rights audit.
