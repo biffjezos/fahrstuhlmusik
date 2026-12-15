@@ -39,7 +39,7 @@
     <header class="topbar">
       <div class="crumb">WORKSPACE <span>/</span> MUSIC STUDIO</div>
       <div class="topbar-actions">
-        <span class="version-chip">BUILD · EXPERIMENTAL</span>
+        <span class="version-chip">BUILD · <span id="buildCommit">—</span></span>
         <a class="icon-link" href="./settings.html" aria-label="Settings">⚙</a>
       </div>
     </header>
@@ -78,7 +78,7 @@
       </div>
       <div class="studio-grid">
         <div class="panel generation-panel">
-          <div class="panel-top"><span class="panel-kicker">RENDER ENGINE</span><span class="live-pill"><i></i> READY WHEN CONNECTED</span></div>
+          <div class="panel-top"><span class="panel-kicker">RENDER ENGINE</span><span class="live-pill"><i></i> READY</span></div>
           <label class="field-label" for="trainedModelSelect">Model</label>
           <select id="trainedModelSelect" class="form-select dark-input"><option value="">Connect to backend and load model library</option></select>
           <div class="generation-settings">
@@ -187,7 +187,7 @@
           </div>
           <div id="fullSongStatus" class="inline-status">Initialize a model and prepare EnCodec training examples before starting a job.</div>
           <div class="job-metrics" id="fullSongJobMetrics"><div><small>STATE</small><strong>—</strong></div><div><small>STEP</small><strong>—</strong></div><div><small>LOSS</small><strong>—</strong></div></div>
-          <div class="pipeline-warning">Training currently uses the Python reference worker. Burn-native training and Python/Rust parity validation are still in progress.</div>
+          
         </div>
       </div>
     </section>
