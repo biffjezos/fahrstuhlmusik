@@ -1,55 +1,63 @@
-# Quickguide: training a model
+# Training quickguide
 
-## Important: which training path is available?
+This guide covers **training a model only**. Music generation is not part of this workflow.
 
-The current browser Training page can run the experimental **Spectral Analysis** trainer. It does not yet provide the complete Full-Song neural training workflow. The Full-Song dataset, codec-token, example-preparation, model-initialization, and training endpoints exist in the backend, but the current UI does not drive that workflow.
+## 1. Deploy the GPU backend on Vast.ai
 
-This guide separates what can be done in the current UI from what still needs to be connected. Do not treat a successful Spectral Analysis run as a trained Full-Song music model.
+1. Build and publish the backend image from the repository's backend Dockerfile. Use the published image tag shown by the successful image-build workflow.
+2. Create a Vast.ai template using that image.
+3. Attach persistent storage and mount it at `/app/data`. This is where datasets, model artifacts, tokenized audio, jobs and checkpoints are stored.
+4. Select an NVIDIA CUDA-capable GPU. The server and codec/training workers are GPU-only; a CPU-only instance is not supported.
+5. Copy the variables from `vast/template.env` into the Vast template:
+   - `PORT=8080`
+   - `DATA_DIR=/app/data`
+   - `API_TOKEN`: replace the placeholder with a long random secret.
+   - `ALLOWED_ORIGIN`: the exact GitHub Pages origin, without a path or trailing slash.
+   - `CLOUDFLARE_TUNNEL=quick` when using the temporary Cloudflare URL.
+   - `CODEC_DEVICE=cuda`
+   - `CODEC_PYTHON=/opt/venv/bin/python`
+6. Start the instance and copy the `https://…trycloudflare.com` address printed in its log.
 
-## Before you start
+Do not use your Vast.ai account API key as `API_TOKEN`.
 
-1. Deploy the backend container on a Vast.ai instance with an NVIDIA CUDA GPU and the NVIDIA runtime enabled.
-2. Expose TCP port 8080 and mount persistent storage at `/app/data`.
-3. Configure the environment from `vast/template.env`. Set a unique `API_TOKEN` and the exact frontend origin in `ALLOWED_ORIGIN`. Keep `CODEC_DEVICE=cuda`; this application deployment is GPU-only.
-4. Start the instance. If `CLOUDFLARE_TUNNEL=quick`, copy the HTTPS address printed as `FAHRSTUHL ADDRESS`.
-5. Open the frontend, enter that backend URL and the application token, save the connection, and use **Check backend**.
+## 2. Connect the app
 
-Do not enter a Vast.ai account API key in the browser. The browser needs the application's `API_TOKEN`.
+1. Open the deployed Fahrstuhlmusik frontend.
+2. In Connection settings, enter the Cloudflare backend URL and the same `API_TOKEN` configured on Vast.
+3. Save the connection and use **Check connection**. If it fails, verify the URL, token, `ALLOWED_ORIGIN`, and that the instance is running.
 
-## Current UI: experimental Spectral Analysis training
+## 3. Load a training dataset
 
-1. Open the Training page and select multiple supported audio files.
-2. Set the analysis parameters on the Settings page. The current backend requires 22,050 Hz, a power-of-two FFT size, and a hop size equal to one quarter of the FFT size.
-3. Choose **Spectral Analysis** as the model type. You can continue training a compatible model already in the model library or use the default active model.
-4. Select **Preprocess files locally**. The browser decodes audio and runs the WASM spectral feature transform locally.
-5. When preprocessing succeeds, choose **Upload and train**. The UI sends spectral-frame batches to `POST /train`; the backend performs its registered Spectral Analysis update on CUDA and persists the active model.
-6. Confirm the returned model version and learned-frame count. Use the model library to save a named snapshot or export the model artifact.
+1. Open **Datasets** and select multiple MP3, M4A, WAV, FLAC, OGG, MP4 or M4V files.
+2. The browser decodes the selected media locally. For MP4/M4V, the audio track is extracted; the app converts the decoded audio to WAV. The original video is not uploaded.
+3. The app displays the loaded files and automatically creates a dataset manifest in the editable manifest area. **You do not need to create or upload a manifest file yourself.**
+4. Review the dataset description, rights declaration, provenance, artist IDs, metadata and train/validation/test splits. You can edit the manifest JSON directly in the app to add or correct fields.
+5. Confirm that you have permission to use every recording for model training.
+6. Click **Validate manifest & upload audio**. The app validates the manifest, computes SHA-256 digests for the converted WAV files, and uploads those WAV files against their manifest entries.
 
-The current UI's file picker accepts MP3, M4A, M4V, and MP4, but actual MP4/M4V audio-track decoding depends on browser media-decoder support and has not been validated across browsers.
+The Full-Song dataset validator requires all three splits and at least three independent artist/audio groups. Keep each artist in only one split. If your browser cannot decode a file's codec/container, the app will report a local conversion error; try a browser with support for that media format.
 
-## Full-Song neural training: backend pipeline (not yet wired into the current UI)
+## 4. Prepare EnCodec training examples
 
-The backend's intended Full-Song preparation sequence is:
+1. Click **Run EnCodec tokenization**. The backend's Python worker encodes the uploaded WAV audio using the configured 48 kHz stereo EnCodec format on CUDA.
+2. Wait for tokenization to finish.
+3. Click **Pack training examples**. This creates the frame sequences consumed by the Full-Song trainer.
 
-1. Create a dataset manifest with unique item IDs, source SHA-256 digests, duration, sample rate, channel count, train/validation/test split, provenance, rights basis, and optional conditioning metadata.
-2. Validate and persist it with `POST /datasets/validate`.
-3. Upload each declared source using the one-shot or resumable upload endpoints. The server verifies the content digest.
-4. Check `GET /datasets/:dataset_id/status` until every item is ingested.
-5. Prepare EnCodec tokens with `POST /datasets/:dataset_id/codec-tokens/prepare`.
-6. Prepare model-ready frame examples with `POST /datasets/:dataset_id/codec-training-examples/prepare`.
-7. Initialize a Full-Song model with `POST /models/full-song/initialize`.
-8. Start training with `POST /models/full-song/train`, then poll `GET /models/full-song/training-jobs/:job_id`. The backend exposes cancellation on the same job route.
+Large datasets can take time and require substantial GPU memory and persistent disk space.
 
-The manifest is a backend contract, not something users should have to author by hand. The planned UI must build it from the selected-file queue, compute hashes, expose editable metadata/rights fields, assign splits, and upload the files automatically. That workflow is not implemented in the current Training page yet.
+## 5. Initialize and train a model
 
-## What the UI does not currently cover
+1. In **Full-Song Transformer**, choose a model ID and initialization seed.
+2. Click **Initialize model**.
+3. Choose the number of epochs and learning rate. For a first smoke run, start with one epoch and a conservative learning rate.
+4. Click **Start training**.
+5. Watch the job state, step and loss metrics. Use **Refresh job** if needed.
+6. A running job writes checkpoints to the persistent data directory. To continue a supported interrupted job, enter its job ID and select **Resume from checkpoint** before starting again.
 
-The current UI does not call the dataset manifest, upload, status, preprocessing, codec-tokenization, codec-training-example, split-assignment, filename-metadata, or Full-Song training routes. It also does not yet show a persistent multi-file queue with per-file conversion state or an editable generated manifest. These are required before the UI can be considered ready for the Full-Song training workflow.
+## What this workflow does—and does not do
 
-## Operational checks
-
-- Confirm CUDA is available inside the container before using GPU credits.
-- Keep `/app/data` on persistent storage; model files, dataset objects, upload sessions, and training jobs are stored there.
-- Start with a small, rights-cleared dataset. Include independent train, validation, and test groups; do not split the same artist across sets.
-- Watch GPU memory and job status during training. Keep the instance running until the job has completed and the final artifact/checkpoint is saved.
-- This guide describes API and UI behavior present in the repository; it is not evidence that a Vast.ai deployment or a full training run has passed an end-to-end smoke test.
+- It trains the Full-Song model from the dataset you selected.
+- Audio/video decoding and WAV conversion happen in the browser; EnCodec tokenization and model training happen on the GPU backend.
+- The manifest is generated automatically and remains editable in the app.
+- This guide does not cover music generation.
+- The Full-Song trainer is still an experimental transitional Python worker. A successful frontend build or backend image build does not by itself prove a Vast.ai training run. Before a long experiment, perform a small GPU smoke run and verify that it reaches a completed state and writes a checkpoint.
