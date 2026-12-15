@@ -127,6 +127,81 @@ impl DatasetManifest {
 }
 
 
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilenameKind {
+    Track,
+    Album,
+}
+
+/// Extract descriptive training metadata from the common "artist - title" filename form.
+/// This deliberately does not create artist_id: display names are not stable identities.
+pub fn parse_filename_metadata(filename: &str, kind: FilenameKind) -> Result<HashMap<String, String>, String> {
+    let normalized = filename.trim().replace('\\\\', "/");
+    let basename = normalized.rsplit('/').next().unwrap_or(&normalized);
+    let stem = basename.rsplit_once('.').filter(|(stem, ext)| !stem.is_empty() && !ext.is_empty())
+        .map(|(stem, _)| stem).unwrap_or(basename).trim();
+    let (artist, mut title) = stem.split_once(" - ")
+        .ok_or_else(|| "Filename must use the 'artist - title' format.".to_string())?;
+    let artist = artist.trim();
+    title = title.trim();
+    if artist.is_empty() || title.is_empty() {
+        return Err("Filename artist and title must both be non-empty.".into());
+    }
+
+    let mut metadata = HashMap::new();
+    metadata.insert("artist_name".into(), artist.to_string());
+
+    if let Some(open) = title.rfind('(') {
+        if title.ends_with(')') {
+            let suffix = title[open + 1..title.len() - 1].trim();
+            if suffix.len() == 4 && suffix.bytes().all(|b| b.is_ascii_digit()) {
+                metadata.insert("release_year".into(), suffix.to_string());
+                title = title[..open].trim();
+            } else if kind == FilenameKind::Track && !suffix.is_empty() {
+                metadata.insert("track_version".into(), suffix.to_string());
+                title = title[..open].trim();
+            } else if kind == FilenameKind::Album && !suffix.is_empty()
+                && is_variation_suffix(suffix) {
+                metadata.insert("album_variation".into(), suffix.to_string());
+                title = title[..open].trim();
+            }
+        }
+    }
+
+    if kind == FilenameKind::Album {
+        if let Some((base, variation)) = strip_album_variation(title) {
+            metadata.insert("album_variation".into(), variation.to_string());
+            title = base.trim();
+        }
+        if title.is_empty() { return Err("Filename title must not be empty.".into()); }
+        metadata.insert("album_name".into(), title.to_string());
+    } else {
+        if title.is_empty() { return Err("Filename title must not be empty.".into()); }
+        metadata.insert("track_name".into(), title.to_string());
+    }
+    Ok(metadata)
+}
+
+fn is_variation_suffix(value: &str) -> bool {
+    matches!(value.to_ascii_lowercase().as_str(),
+        "remix" | "remastered" | "remaster" | "live" | "instrumental" |
+        "deluxe" | "expanded" | "anniversary edition" | "radio edit" |
+        "extended mix" | "alternate version")
+}
+
+fn strip_album_variation(value: &str) -> Option<(&str, &str)> {
+    let lower = value.to_ascii_lowercase();
+    for suffix in [" anniversary edition", " extended mix", " alternate version",
+                   " remastered", " remix", " deluxe", " expanded", " live", " instrumental"] {
+        if lower.ends_with(suffix) && value.len() > suffix.len() {
+            return Some((&value[..value.len() - suffix.len()], &value[value.len() - suffix.len()..]));
+        }
+    }
+    None
+}
+
 /// Assign deterministic, leakage-resistant splits while keeping each artist group intact.
 /// Uses seeded SHA-256 ordering and greedily balances item counts against the requested ratios.
 /// Every split receives at least one independent group when at least three groups exist.
@@ -243,6 +318,30 @@ mod tests {
                 item("track-test", DatasetSplit::Test, 'c'),
             ],
         }
+    }
+
+    #[test]
+    fn parses_track_filename_and_optional_version() {
+        let parsed = parse_filename_metadata("Massive Attack - Teardrop (Live Version).flac", FilenameKind::Track).unwrap();
+        assert_eq!(parsed.get("artist_name").unwrap(), "Massive Attack");
+        assert_eq!(parsed.get("track_name").unwrap(), "Teardrop");
+        assert_eq!(parsed.get("track_version").unwrap(), "Live Version");
+        assert!(!parsed.contains_key("artist_id"));
+    }
+
+    #[test]
+    fn parses_album_filename_with_variation_and_year() {
+        let parsed = parse_filename_metadata("Portishead - Dummy Remastered (1994).wav", FilenameKind::Album).unwrap();
+        assert_eq!(parsed.get("artist_name").unwrap(), "Portishead");
+        assert_eq!(parsed.get("album_name").unwrap(), "Dummy");
+        assert_eq!(parsed.get("album_variation").unwrap(), "Remastered");
+        assert_eq!(parsed.get("release_year").unwrap(), "1994");
+    }
+
+    #[test]
+    fn rejects_ambiguous_or_empty_filename_parts() {
+        assert!(parse_filename_metadata("unknown-title.flac", FilenameKind::Track).is_err());
+        assert!(parse_filename_metadata("Artist - .wav", FilenameKind::Track).is_err());
     }
 
     #[test]
