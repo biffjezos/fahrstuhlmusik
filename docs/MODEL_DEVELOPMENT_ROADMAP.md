@@ -45,6 +45,10 @@ The target is convincing, coherent long-form music. "Studio quality" is an evalu
 
 **Next engineering increment:** Implement server-side audio ingestion with streaming/chunked transfer, actual SHA-256 verification, decode/resample/channel normalization, durable source metadata, and resumable preprocessing. Then benchmark candidate codec/tokenizers and generator architectures on the same small, rights-cleared evaluation set before selecting the foundation model.
 
+
+
+**Further progress (2026-12-15):** `POST /datasets/validate` now persists the validated manifest. Audio uploads must refer to a declared dataset/item and the supplied digest must match the manifest; the server independently hashes the streamed bytes. The ingestion path now validates readable WAV containers and checks sample rate, channels and duration (100 ms tolerance) against manifest metadata before publishing. Added tests for manifest persistence/item lookup and WAV ingest/digest mismatch. General codec decoding, resampling, and resumable uploads remain open.
+
 ### Step 2 — Implement neural artifacts and model initialization/import
 
 - Extend the artifact contract for neural models with architecture ID/version/configuration, parameter count, tensor dtype, weight format/version, tokenizer/codec identity and version, conditioning schema, preprocessing version, initialization seed/scheme, provenance, and training state.
@@ -139,10 +143,11 @@ Step 1 is **in progress**. The first metadata manifest contract and its unit tes
 - [x] Add an initial versioned, rights-aware dataset manifest schema and validation tests.
 - [x] Expose authenticated metadata validation and document the manifest request/response contract.
 - [x] Add bounded streaming audio upload with SHA-256 verification, content-addressed storage and durable item receipts.
+- [x] Persist validated manifests and bind each upload to its declared item digest and WAV metadata.
 - [ ] Select and prototype the neural audio representation, architecture and data contract.
 - [ ] Implement binary neural artifacts, initialization and supported import.
 - [ ] Implement real neural GPU training runtime and resumable jobs.
-- [ ] Connect upload receipts to validated manifest entries; add manifest-digest enforcement, audio decoding, resampling/channel normalization, and resumable preprocessing.
+- [ ] Add broader audio decoding, resampling/channel normalization, resumable preprocessing and full manifest-to-receipt corpus status reporting.
 - [ ] Implement neural inference, codec decoding and long-form generation.
 - [ ] Integrate the complete neural lifecycle into the UI.
 - [ ] Complete supported-hardware, end-to-end and listening validation.
