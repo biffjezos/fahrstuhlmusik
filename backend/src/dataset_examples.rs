@@ -180,34 +180,39 @@ mod tests {
     fn prepares_canonical_windows_and_normalized_conditioning() {
         let root = std::env::temp_dir().join(format!("sequence-examples-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
-        let source = root.join("source.wav");
-        let mut wav = WavWriter::create(&source, WavSpec { channels:1, sample_rate:22_050,
-            bits_per_sample:16, sample_format:SampleFormat::Int }).unwrap();
-        for n in 0..22_050 { wav.write_sample((n % 100) as i16).unwrap(); }
-        wav.finalize().unwrap();
-        let bytes = fs::read(&source).unwrap();
-        let digest = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-        let object_key = format!("objects/{}/{}", &digest[..2], digest);
-        fs::create_dir_all(root.join("objects").join(&digest[..2])).unwrap();
-        fs::copy(&source, root.join(object_key)).unwrap();
-        let mut manifest = DatasetManifest { manifest_version:DATASET_MANIFEST_VERSION,
-            dataset_id:"fixture-set".into(), description:"fixture".into(), items:vec![
-                item("train", digest.clone(), DatasetSplit::Train),
-                item("validation", "b".repeat(64), DatasetSplit::Validation),
-                item("test", "c".repeat(64), DatasetSplit::Test),
-            ] };
-        manifest.items[0].duration_ms = 1_000;
-        manifest.items[0].metadata.insert("artist_name".into(), "Fixture Artist".into());
-        // Exercise the pure metadata contract separately; preparation requires every source object.
-        let condition = conditioning(&manifest.items[0]).unwrap();
-        assert_eq!(condition.genre.as_deref(), Some("trip-hop"));
-        assert_eq!(condition.tempo_bpm, Some(92.0));
-        assert!(conditioning(&{ let mut bad = manifest.items[0].clone(); bad.metadata.insert("tempo_bpm".into(), "999".into()); bad }).is_err());
-        manifest.items.truncate(1);
-        // The manifest validator requires all splits, so use three items backed by the same
-        // verified bytes but distinct IDs/digests cannot satisfy split leakage rules; test
-        // the actual one-item preparation via the internal preparation helper's validation
-        // contract in a separate complete fixture below.
+        let mut items = Vec::new();
+        for (index, split) in [DatasetSplit::Train, DatasetSplit::Validation, DatasetSplit::Test].into_iter().enumerate() {
+            let source = root.join(format!("source-{index}.wav"));
+            let mut wav = WavWriter::create(&source, WavSpec { channels:1, sample_rate:22_050,
+                bits_per_sample:16, sample_format:SampleFormat::Int }).unwrap();
+            for n in 0..22_050 { wav.write_sample(((n + index as i32) % 100) as i16).unwrap(); }
+            wav.finalize().unwrap();
+            let bytes = fs::read(&source).unwrap();
+            let digest = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+            let object_key = format!("objects/{}/{}", &digest[..2], digest);
+            fs::create_dir_all(root.join("objects").join(&digest[..2])).unwrap();
+            fs::copy(&source, root.join(object_key)).unwrap();
+            items.push(item(&format!("item-{index}"), digest, split));
+        }
+        let manifest = DatasetManifest { manifest_version:DATASET_MANIFEST_VERSION,
+            dataset_id:"fixture-set".into(), description:"fixture".into(), items };
+        let prepared = prepare_examples(&root, &manifest).unwrap();
+        assert_eq!(prepared.item_count, 3);
+        assert_eq!(prepared.window_count, 3);
+        assert_eq!(prepared.examples[0].windows[0].frame_count, 22_050);
+        assert_eq!(prepared.examples[0].conditioning.genre.as_deref(), Some("trip-hop"));
+        assert_eq!(prepared.examples[0].conditioning.tempo_bpm, Some(92.0));
+        assert!(root.join(prepared.examples_path).exists());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejects_invalid_tempo_conditioning() {
+        let bad = {
+            let mut value = item("bad", "a".repeat(64), DatasetSplit::Train);
+            value.metadata.insert("tempo_bpm".into(), "999".into());
+            value
+        };
+        assert!(conditioning(&bad).is_err());
     }
 }
