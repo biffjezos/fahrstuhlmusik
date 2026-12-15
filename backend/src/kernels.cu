@@ -1,5 +1,3 @@
-#include <math.h>
-
 __device__ unsigned int hash_u32(unsigned int x) {
     x ^= x >> 16;
     x *= 0x7feb352d;
