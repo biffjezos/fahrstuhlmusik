@@ -34,7 +34,8 @@
       <li>In Datasets, select multiple MP3, M4A, WAV, FLAC, OGG, MP4 or M4V files.</li>
       <li>The browser decodes them locally, extracts audio tracks from video where supported, and the Rust/WASM preprocessor converts decoded PCM to WAV. The original video is not uploaded.</li>
       <li>The app lists the loaded files and generates the manifest automatically. You do not create or upload a manifest file yourself.</li>
-      <li>Review and edit the manifest JSON, including provenance, rights basis, artist IDs, metadata and splits. Confirm you have permission to train on the recordings.</li>
+      <li>Review and edit the manifest JSON, including provenance, rights basis, artist IDs, metadata and splits. Filenames in the form <code>Artist - Track.ext</code> are parsed automatically. If a filename does not identify its artist, edit <code>metadata.artist_id</code>; unknown files are grouped conservatively instead of being treated as different artists.</li>
+      <li>Confirm you have permission to train on the recordings.</li>
       <li>Click <strong>Validate manifest &amp; upload audio</strong>. The app computes hashes and uploads the converted WAV files.</li>
     </ol>
     <p class="small-muted">The dataset needs train, validation and test splits and at least three independent artist/audio groups. Keep an artist's recordings in one split. Unsupported browser codecs produce a local conversion error.</p>
