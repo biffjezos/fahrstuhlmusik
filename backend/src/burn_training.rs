@@ -15,6 +15,7 @@ use burn::{
         Embedding, EmbeddingConfig, Linear, LinearConfig, RmsNorm, RmsNormConfig,
         RotaryEncoding, RotaryEncodingConfig,
     },
+    optim::ModuleOptimizer,
     tensor::{
         activation::silu,
         module::attention,
