@@ -196,7 +196,7 @@ fn strip_album_variation(value: &str) -> Option<(&str, &str)> {
     for suffix in [" anniversary edition", " extended mix", " alternate version",
                    " remastered", " remix", " deluxe", " expanded", " live", " instrumental"] {
         if lower.ends_with(suffix) && value.len() > suffix.len() {
-            return Some((&value[..value.len() - suffix.len()], &value[value.len() - suffix.len()..]));
+            return Some((&value[..value.len() - suffix.len()], value[value.len() - suffix.len()..].trim()));
         }
     }
     None
