@@ -109,6 +109,7 @@ pub struct ModelImplementation {
 
 /// Small explicit registry. Implementations are added here only when their
 /// preprocessing/training/generation paths are actually wired and supported.
+#[derive(Clone)]
 pub struct ModelRegistry {
     implementations: BTreeMap<&'static str, ModelImplementation>,
 }
