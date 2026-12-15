@@ -27,3 +27,10 @@ ALLOWED_ORIGIN: <Your github domain eg. https://biffjezos.github.io> no /app_pat
 12) Upload Model
 13) Load Music, Hit Preprocess and Upload and train when done
 
+
+
+## Current model execution capabilities
+
+The backend currently registers one executable model runtime: **Spectral Analysis**. It trains the spectral mean and sampled frame-transition statistics using CUDA kernels and generates short WAV clips from those statistics, also using CUDA. The runtime registry separates HTTP orchestration from each model family's weight validation, training and generation implementation so future model families can be added behind the same contract.
+
+**This is an experimental statistical baseline, not a neural music generator and not a studio-quality song generator.** Full-Song is not currently executable. External pretrained checkpoints are accepted only when their model type and weight format are implemented and registered by this backend; arbitrary PyTorch, ONNX or other checkpoint files are not currently supported.
