@@ -21,6 +21,8 @@ RUN apt-get update \
         curl \
         ca-certificates \
         libvulkan1 \
+        python3 \
+        python3-pip \
     && rm -rf /var/lib/apt/lists/*
 
 # Install cloudflared for AMD64
@@ -31,6 +33,12 @@ RUN curl -fsSL \
     && cloudflared --version
 
 WORKDIR /app
+
+# The Rust binary resolves worker scripts relative to its compile-time
+# CARGO_MANIFEST_DIR (/src). Keep that path available in the runtime image.
+COPY --from=builder /src/python /src/python
+RUN python3 -m pip install --break-system-packages --no-cache-dir \
+    -r /src/python/requirements-codec.txt
 
 # Copy backend
 COPY --from=builder \
