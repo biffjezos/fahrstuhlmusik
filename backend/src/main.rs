@@ -6,6 +6,8 @@ mod audio_preprocess;
 mod audio_decode;
 mod dataset_examples;
 mod codec_evaluation;
+mod codec_runtime;
+mod generator_architecture;
 mod sequence_packing;
 
 use dataset_manifest::DatasetManifest;
@@ -720,6 +722,28 @@ async fn evaluate_dataset_codecs(
     }
 }
 
+async fn tokenize_dataset_with_codec(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(dataset_id): Path<String>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    let manifest = match dataset_ingest::load_manifest(&s.dataset_dir, &dataset_id).await {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_MANIFEST_NOT_FOUND", format!("{error:#}")),
+    };
+    let root = s.dataset_dir.clone();
+    match tokio::task::spawn_blocking(move || {
+        codec_runtime::tokenize_dataset(&root, &manifest)
+    }).await {
+        Ok(Ok(report)) => Json(report).into_response(),
+        Ok(Err(error)) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "CODEC_TOKENIZATION_FAILED", format!("{error:#}")),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "CODEC_TOKENIZATION_TASK_FAILED", format!("{error:#}")),
+    }
+}
+
 async fn prepare_dataset_examples(
     State(s): State<AppState>,
     headers: HeaderMap,
@@ -878,6 +902,12 @@ async fn finalize_dataset_upload(
         }
         Err(error) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "UPLOAD_FINALIZE_FAILED", format!("{error:#}")),
     }
+}
+
+async fn full_song_architecture() -> std::result::Result<Json<generator_architecture::ArchitectureReport>, Response> {
+    generator_architecture::architecture_report()
+        .map(Json)
+        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, "ARCHITECTURE_CONFIG_INVALID", error.to_string()))
 }
 
 async fn model_types() -> Json<Vec<model_registry::ModelTypeInfo>> {
@@ -1439,11 +1469,13 @@ async fn main() -> Result<()> {
     let app = Router::new()
         .route("/health", get(health))
         .route("/model-types", get(model_types))
+        .route("/models/full-song/architecture", get(full_song_architecture))
         .route("/datasets/validate", post(validate_dataset_manifest))
         .route("/datasets/:dataset_id/splits/assign", post(assign_dataset_splits))
         .route("/datasets/:dataset_id/metadata/parse-filenames", post(parse_dataset_filenames))
         .route("/datasets/:dataset_id/status", get(dataset_status))
         .route("/datasets/:dataset_id/examples/prepare", post(prepare_dataset_examples))
+        .route("/datasets/:dataset_id/codec-tokens/prepare", post(tokenize_dataset_with_codec))
         .route("/datasets/:dataset_id/codec-evaluation/run", post(evaluate_dataset_codecs))
         .route("/datasets/:dataset_id/items/:item_id/preprocess", post(preprocess_dataset_audio))
         .route("/datasets/:dataset_id/items/:item_id/audio", post(ingest_dataset_audio))

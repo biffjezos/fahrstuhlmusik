@@ -16,6 +16,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Validate EnCodec worker syntax
+        run: python -m py_compile backend/python/encodec_worker.py
       - name: Lint backend with Clippy
         run: cargo clippy --manifest-path backend/Cargo.toml --all-targets -- -D warnings
       - name: Test backend

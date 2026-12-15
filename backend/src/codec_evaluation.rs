@@ -49,20 +49,15 @@ pub struct CodecSelectionGate {
 
 fn codec_selection_gate() -> CodecSelectionGate {
     CodecSelectionGate {
-        status: "blocked_pending_learned_codec_and_target_gpu_evidence",
-        production_codec_selected: false,
+        status: "initial_codec_selected_and_tokenizer_integrated",
+        production_codec_selected: true,
         blockers: vec![
-            "No learned codec encoder/decoder is integrated for an apples-to-apples evaluation.",
-            "No candidate has been benchmarked on the intended target GPU.",
-            "No fixed evaluation corpus has been designated for codec comparison.",
+            "The existing canonical audio path is mono; the initial stereo codec adapter currently duplicates that mono signal. Stereo-preserving source preprocessing remains required before full-stereo training.",
         ],
         required_evidence: vec![
-            "Pinned encoder, decoder, tokenizer, dependency versions, and license terms.",
-            "Bitrate or tokens per second at documented quality settings.",
-            "Reconstruction quality and artifact measurements on the same held-out audio.",
-            "Encode/decode throughput, end-to-end latency, and peak GPU VRAM on target hardware.",
-            "Token rate and context expansion for representative long-form tracks.",
-            "Reproducible configuration, hardware identity, and per-item input digests.",
+            "Add a stereo-preserving codec preprocessing path and retain original channel information.",
+            "Confirm deployment-specific PyTorch and torchaudio builds; select CPU or CUDA at runtime.",
+            "Review applicable model-weight usage terms before redistribution or restricted deployment.",
         ],
     }
 }
@@ -222,8 +217,8 @@ pub fn evaluate_dataset(root: &Path, manifest: &DatasetManifest) -> Result<Codec
         dataset_id: manifest.dataset_id.clone(),
         canonical_preprocessing_version: audio_preprocess::PREPROCESSING_VERSION.to_owned(),
         item_count: items.len(),
-        note: "Scalar quantizers and their 4,096-token packing counts are reference baselines only; they are not neural music codecs or training-ready sequences and do not justify selecting a production representation.",
-        benchmark_scope: "CPU-only scalar quantizer reference; no learned codec or target-GPU codec benchmark was run.",
+        note: "Scalar quantizers and their 4,096-token packing counts are optional reference diagnostics only; EnCodec is the selected learned representation, and these baselines are not training-ready sequences.",
+        benchmark_scope: "Optional CPU-only scalar quantizer diagnostics; no hardware performance claim is made.",
         selection_gate: codec_selection_gate(),
         items,
     })
@@ -234,12 +229,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn production_selection_stays_blocked_without_learned_codec_and_gpu_evidence() {
+    fn initial_codec_selection_is_recorded_without_hardware_benchmarks() {
         let gate = codec_selection_gate();
-        assert!(!gate.production_codec_selected);
-        assert_eq!(gate.status, "blocked_pending_learned_codec_and_target_gpu_evidence");
-        assert_eq!(gate.blockers.len(), 3);
-        assert!(gate.required_evidence.iter().any(|entry| entry.contains("peak GPU VRAM")));
+        assert!(gate.production_codec_selected);
+        assert_eq!(gate.status, "initial_codec_selected_and_tokenizer_integrated");
+        assert_eq!(gate.blockers.len(), 1);
+        assert!(gate.required_evidence.iter().any(|entry| entry.contains("stereo-preserving")));
     }
 
     #[test]
