@@ -79,7 +79,7 @@ impl GeneratorConfig {
         if !(2..=48).contains(&self.layers)
             || !(128..=4_096).contains(&self.hidden_size)
             || self.attention_heads == 0
-            || self.hidden_size % self.attention_heads != 0
+            || !self.hidden_size.is_multiple_of(self.attention_heads)
             || self.feed_forward_size < self.hidden_size
             || self.feed_forward_size > self.hidden_size.saturating_mul(8)
         {
@@ -194,19 +194,25 @@ mod tests {
 
     #[test]
     fn rejects_codec_mismatch_and_invalid_attention_dimensions() {
-        let mut config = GeneratorConfig::default();
-        config.codebook_count = 8;
+        let config = GeneratorConfig {
+            codebook_count: 8,
+            ..GeneratorConfig::default()
+        };
         assert!(config.validate().is_err());
 
-        let mut config = GeneratorConfig::default();
-        config.hidden_size = 770;
+        let config = GeneratorConfig {
+            hidden_size: 770,
+            ..GeneratorConfig::default()
+        };
         assert!(config.validate().is_err());
     }
 
     #[test]
     fn rejects_context_shorter_than_generation_chunk() {
-        let mut config = GeneratorConfig::default();
-        config.context_frames = 100;
+        let config = GeneratorConfig {
+            context_frames: 100,
+            ..GeneratorConfig::default()
+        };
         assert!(config.validate().is_err());
     }
 }
