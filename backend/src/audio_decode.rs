@@ -116,7 +116,7 @@ mod tests {
         assert_eq!(info.frames, 1600);
         let decoded = WavReader::open(output).unwrap();
         assert_eq!(decoded.spec().sample_format, SampleFormat::Float);
-        assert_eq!(decoded.duration(), 3200);
+        assert_eq!(decoded.duration(), 1600);
         std::fs::remove_dir_all(root).unwrap();
     }
 }
