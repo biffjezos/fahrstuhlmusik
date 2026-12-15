@@ -138,7 +138,7 @@ pub enum FilenameKind {
 /// Extract descriptive training metadata from the common "artist - title" filename form.
 /// This deliberately does not create artist_id: display names are not stable identities.
 pub fn parse_filename_metadata(filename: &str, kind: FilenameKind) -> Result<HashMap<String, String>, String> {
-    let normalized = filename.trim().replace('\\\\', "/");
+    let normalized = filename.trim().replace('\\', "/");
     let basename = normalized.rsplit('/').next().unwrap_or(&normalized);
     let stem = basename.rsplit_once('.').filter(|(stem, ext)| !stem.is_empty() && !ext.is_empty())
         .map(|(stem, _)| stem).unwrap_or(basename).trim();
