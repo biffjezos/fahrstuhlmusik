@@ -1,3 +1,4 @@
+
 import init, { spectrogram } from "./pkg/audio_preprocessor.js";
 
 const $ = (id) => document.getElementById(id);
@@ -5,24 +6,30 @@ let wasmReady = false;
 let backend = sessionStorage.getItem("backendUrl") || "";
 let token = sessionStorage.getItem("backendToken") || "";
 let prepared = null;
+let updatedModel = null;
 
 $("backendUrl").value = backend;
 $("backendToken").value = token;
 
-function status(id, message, bad=false) {
+function status(id, message, bad = false) {
   $(id).textContent = message;
   $(id).className = `small mt-2 ${bad ? "text-danger" : "text-secondary"}`;
 }
-function headers(json=true) {
+
+function headers(json = true) {
   const h = {};
   if (json) h["Content-Type"] = "application/json";
   if (token) h.Authorization = `Bearer ${token}`;
   return h;
 }
+
 function updateTrainingControls() {
   $("train").disabled = !prepared;
-  $("train").textContent = prepared ? "Upload and train" : "Preprocess files first";
+  $("train").textContent = prepared
+    ? "Upload and train"
+    : "Preprocess files first";
 }
+
 async function ensureWasm() {
   if (!wasmReady) {
     await init();
@@ -30,63 +37,161 @@ async function ensureWasm() {
   }
 }
 
+function downloadModelFile(model) {
+  const blob = new Blob(
+    [JSON.stringify(model, null, 2)],
+    { type: "application/json" }
+  );
+
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+
+  link.href = url;
+  link.download = "trip-hop-model.json";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function fetchUpdatedModel() {
+  status("trainStatus", "Requesting the updated model from the backend...");
+
+  const response = await fetch(`${backend}/model`, {
+    method: "GET",
+    headers: headers(false)
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      `Could not retrieve updated model: HTTP ${response.status} ${await response.text()}`
+    );
+  }
+
+  const model = await response.json();
+  updatedModel = model;
+
+  status(
+    "modelStatus",
+    `Received updated model · version ${model.version} · ${model.frames_learned} frames learned.`
+  );
+
+  return model;
+}
+
 $("saveConnection").onclick = () => {
   backend = $("backendUrl").value.trim().replace(/\/+$/, "");
   token = $("backendToken").value;
+
   sessionStorage.setItem("backendUrl", backend);
   sessionStorage.setItem("backendToken", token);
-  $("downloadModel").href = backend ? `${backend}/model` : "#";
-  status("connectionStatus", backend
-    ? "Connection settings saved for this browser session."
-    : "No backend URL saved. Local preprocessing is still available.");
+
+  status(
+    "connectionStatus",
+    backend
+      ? "Connection settings saved for this browser session."
+      : "No backend URL saved. Local preprocessing is still available."
+  );
 };
+
 $("checkConnection").onclick = async () => {
-  if (!backend) return status("connectionStatus", "Enter and save a backend URL first.", true);
+  if (!backend) {
+    return status(
+      "connectionStatus",
+      "Enter and save a backend URL first.",
+      true
+    );
+  }
+
+  status("connectionStatus", "Checking backend availability...");
+
   try {
-    const r = await fetch(`${backend}/health`, {headers: headers(false)});
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const d = await r.json();
-    status("connectionStatus", `Backend online · CUDA device: ${d.cuda_device || "not detected"}`);
-  } catch (e) {
-    status("connectionStatus", `Connection failed: ${e.message}`, true);
+    const response = await fetch(`${backend}/health`, {
+      headers: headers(false)
+    });
+
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+    const data = await response.json();
+
+    status(
+      "connectionStatus",
+      `Backend online · CUDA device: ${data.cuda_device || "not detected"} · Model version: ${data.model_version}`
+    );
+  } catch (error) {
+    status(
+      "connectionStatus",
+      `Connection failed: ${error.message}`,
+      true
+    );
   }
 };
 
 function estimateMetadata(buffer, file, sampleRate) {
   const channel = buffer.getChannelData(0);
-  let energy = 0, crossings = 0, centroidProxy = 0;
+  let energy = 0;
+  let crossings = 0;
+  let centroidProxy = 0;
+
   const step = Math.max(1, Math.floor(channel.length / 100000));
   let prev = channel[0] || 0;
-  for (let i=0; i<channel.length; i+=step) {
+
+  for (let i = 0; i < channel.length; i += step) {
     const x = channel[i] || 0;
-    energy += x*x;
+    energy += x * x;
+
     if ((x >= 0) !== (prev >= 0)) crossings++;
-    centroidProxy += Math.abs(x-prev);
+
+    centroidProxy += Math.abs(x - prev);
     prev = x;
   }
-  const n = Math.max(1, Math.ceil(channel.length/step));
+
+  const n = Math.max(1, Math.ceil(channel.length / step));
+
   return {
-    filename: file.name, duration_seconds: buffer.duration, sample_rate: sampleRate,
-    channels: buffer.numberOfChannels, rms: Math.sqrt(energy/n),
-    zero_crossing_rate: crossings/n, spectral_change_proxy: centroidProxy/n,
+    filename: file.name,
+    duration_seconds: buffer.duration,
+    sample_rate: sampleRate,
+    channels: buffer.numberOfChannels,
+    rms: Math.sqrt(energy / n),
+    zero_crossing_rate: crossings / n,
+    spectral_change_proxy: centroidProxy / n,
     genre_profile: "trip-hop/dub/downtempo"
   };
 }
+
 async function decodeFile(file, context) {
   const data = await file.arrayBuffer();
   const decoded = await context.decodeAudioData(data.slice(0));
+
   const mono = new Float32Array(decoded.length);
-  for (let c=0; c<decoded.numberOfChannels; c++) {
-    const ch = decoded.getChannelData(c);
-    for (let i=0; i<ch.length; i++) mono[i] += ch[i] / decoded.numberOfChannels;
+
+  for (let c = 0; c < decoded.numberOfChannels; c++) {
+    const channel = decoded.getChannelData(c);
+
+    for (let i = 0; i < channel.length; i++) {
+      mono[i] += channel[i] / decoded.numberOfChannels;
+    }
   }
-  return {mono, metadata: estimateMetadata(decoded, file, decoded.sampleRate)};
+
+  return {
+    mono,
+    metadata: estimateMetadata(decoded, file, decoded.sampleRate)
+  };
 }
 
-// This step is deliberately local-only: it does not read or require backend settings.
+// Local-only preprocessing.
 $("preprocess").onclick = async () => {
   const files = [...$("musicFiles").files];
-  if (!files.length) return status("preprocessStatus", "Choose at least one audio file.", true);
+
+  if (!files.length) {
+    return status(
+      "preprocessStatus",
+      "Choose at least one audio file.",
+      true
+    );
+  }
 
   $("preprocess").disabled = true;
   $("train").disabled = true;
@@ -94,22 +199,31 @@ $("preprocess").onclick = async () => {
   prepared = null;
 
   let context;
+
   try {
     await ensureWasm();
     context = new AudioContext();
+
     const totalFrames = [];
     const metadata = [];
 
-    for (let i=0; i<files.length; i++) {
-      status("preprocessStatus", `Decoding and preprocessing ${files[i].name}…`);
-      const {mono, metadata: meta} = await decodeFile(files[i], context);
+    for (let i = 0; i < files.length; i++) {
+      status(
+        "preprocessStatus",
+        `Decoding and preprocessing ${files[i].name}...`
+      );
 
-      // 22.05 kHz target keeps the feature payload and model size modest.
+      const { mono, metadata: meta } =
+        await decodeFile(files[i], context);
+
       const targetRate = 22050;
       const ratio = context.sampleRate / targetRate;
       const length = Math.floor(mono.length / ratio);
       const resampled = new Float32Array(length);
-      for (let j=0; j<length; j++) resampled[j] = mono[Math.floor(j*ratio)] || 0;
+
+      for (let j = 0; j < length; j++) {
+        resampled[j] = mono[Math.floor(j * ratio)] || 0;
+      }
 
       const flat = spectrogram(resampled, 1024, 256, 4000);
       const bins = 513;
@@ -126,36 +240,52 @@ $("preprocess").onclick = async () => {
 
         totalFrames.push(row);
       }
+
       metadata.push(meta);
-      $("progress").style.width = `${Math.round((i+1)/files.length*100)}%`;
+
+      $("progress").style.width =
+        `${Math.round((i + 1) / files.length * 100)}%`;
     }
 
     if (totalFrames.length === 0) {
-      throw new Error("No spectral frames were generated. The audio may be too short.");
+      throw new Error(
+        "No spectral frames were generated. The audio may be too short."
+      );
     }
 
-    // Store the actual preprocessing result for the training step.
     prepared = {
       frames: totalFrames,
       metadata
     };
 
+    updatedModel = null;
+
     status(
       "preprocessStatus",
-      `Preprocessing complete · ${prepared.frames.length} spectral frames from ${metadata.length} file(s). No backend connection was used.`
+      `Preprocessing complete · ${prepared.frames.length} spectral frames from ${metadata.length} file(s).`
     );
+
     status(
       "trainStatus",
       backend
-        ? "Prepared data is ready to upload to the configured backend."
-        : "Prepared data is ready. Add a backend URL and token whenever you want to train."
+        ? "Prepared data is ready. You can now send it to the training backend."
+        : "Prepared data is ready. Configure the backend to start training."
     );
-  } catch (e) {
+  } catch (error) {
     prepared = null;
-    status("preprocessStatus", `Preprocessing failed: ${e.message}`, true);
+
+    status(
+      "preprocessStatus",
+      `Preprocessing failed: ${error.message}`,
+      true
+    );
+
     status("trainStatus", "No prepared data available.", true);
   } finally {
-    if (context && context.state !== "closed") await context.close();
+    if (context && context.state !== "closed") {
+      await context.close();
+    }
+
     $("preprocess").disabled = false;
     updateTrainingControls();
   }
@@ -163,13 +293,21 @@ $("preprocess").onclick = async () => {
 
 $("musicFiles").onchange = () => {
   prepared = null;
+  updatedModel = null;
+
   $("progress").style.width = "0%";
-  status("preprocessStatus", "Files changed. Preprocess them to prepare training data.");
+
+  status(
+    "preprocessStatus",
+    "Files changed. Preprocess them to prepare training data."
+  );
+
   status("trainStatus", "No prepared data available.");
+
   updateTrainingControls();
 };
 
-
+// Send prepared data to the backend in batches.
 $("train").onclick = async () => {
   if (!prepared) {
     return status("trainStatus", "Preprocess files first.", true);
@@ -184,6 +322,7 @@ $("train").onclick = async () => {
   const totalBatches = Math.ceil(totalFrames / batchSize);
 
   $("train").disabled = true;
+  updatedModel = null;
 
   let completedFrames = 0;
 
@@ -199,7 +338,7 @@ $("train").onclick = async () => {
 
       status(
         "trainStatus",
-        `Training batch ${batch + 1}/${totalBatches} · ${completedFrames}/${totalFrames} frames`
+        `Sending training request · batch ${batch + 1}/${totalBatches} · ${end - start} frames...`
       );
 
       const response = await fetch(`${backend}/train`, {
@@ -210,9 +349,14 @@ $("train").onclick = async () => {
 
       if (!response.ok) {
         throw new Error(
-          `Batch ${batch + 1} failed: ${await response.text()}`
+          `Training batch ${batch + 1} failed: HTTP ${response.status} ${await response.text()}`
         );
       }
+
+      status(
+        "trainStatus",
+        `Training response received · batch ${batch + 1}/${totalBatches}.`
+      );
 
       const result = await response.json();
 
@@ -220,20 +364,27 @@ $("train").onclick = async () => {
 
       status(
         "trainStatus",
-        `Training ${Math.round(completedFrames / totalFrames * 100)}% · ` +
-        `Model version ${result.version}`
+        `Training progress: ${Math.round(completedFrames / totalFrames * 100)}% · ` +
+        `${completedFrames}/${totalFrames} frames · model version ${result.version}.`
       );
     }
 
     status(
       "trainStatus",
-      `Training complete · ${completedFrames} frames uploaded in ${totalBatches} batches.`
+      `Training requests completed · ${completedFrames} frames sent.`
     );
 
+    // Explicitly retrieve the updated model after training.
+    const model = await fetchUpdatedModel();
+
+    status(
+      "trainStatus",
+      `Training complete · received model version ${model.version} with ${model.frames_learned} learned frames. You can now save it to a file.`
+    );
   } catch (error) {
     status(
       "trainStatus",
-      `Training interrupted after ${completedFrames} frames: ${error.message}`,
+      `Training or model retrieval failed after ${completedFrames} frames: ${error.message}`,
       true
     );
   } finally {
@@ -241,68 +392,135 @@ $("train").onclick = async () => {
   }
 };
 
-
 $("generate").onclick = async () => {
-  if (!backend) return status("generateStatus", "Save a backend URL first.", true);
+  if (!backend) {
+    return status(
+      "generateStatus",
+      "Save a backend URL first.",
+      true
+    );
+  }
+
   $("generate").disabled = true;
+
   try {
-    const r = await fetch(`${backend}/generate`, {
-      method: "POST", headers: headers(),
-      body: JSON.stringify({seconds: Number($("seconds").value), temperature: Number($("temperature").value)})
+    status("generateStatus", "Sending audio generation request...");
+
+    const response = await fetch(`${backend}/generate`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({
+        seconds: Number($("seconds").value),
+        temperature: Number($("temperature").value)
+      })
     });
-    if (!r.ok) throw new Error(await r.text());
-    const blob = await r.blob();
+
+    if (!response.ok) {
+      throw new Error(
+        `Generation failed: HTTP ${response.status} ${await response.text()}`
+      );
+    }
+
+    status("generateStatus", "Receiving generated audio...");
+
+    const blob = await response.blob();
     const url = URL.createObjectURL(blob);
+
     $("player").src = url;
     await $("player").play();
-    status("generateStatus", "Generated WAV audio.");
-  } catch (e) {
-    status("generateStatus", e.message, true);
+
+    status("generateStatus", "Generated WAV audio received and playing.");
+  } catch (error) {
+    status("generateStatus", error.message, true);
   } finally {
     $("generate").disabled = false;
   }
 };
 
+// Retrieve the latest server model and save it as a JSON file.
 $("saveModel").onclick = async () => {
   if (!backend) {
-    return status("modelStatus", "Connect the backend first.", true);
+    return status(
+      "modelStatus",
+      "Connect the backend first.",
+      true
+    );
   }
 
+  $("saveModel").disabled = true;
+
   try {
+    status("modelStatus", "Requesting the latest model from the backend...");
+
     const response = await fetch(`${backend}/model`, {
+      method: "GET",
       headers: headers(false)
     });
 
-    if (!response.ok) throw new Error(await response.text());
+    if (!response.ok) {
+      throw new Error(
+        `Model download failed: HTTP ${response.status} ${await response.text()}`
+      );
+    }
 
-    const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
+    updatedModel = await response.json();
 
-    link.href = url;
-    link.download = "trip-hop-model.json";
-    link.click();
+    status(
+      "modelStatus",
+      `Received model version ${updatedModel.version} · ${updatedModel.frames_learned} frames. Preparing file...`
+    );
 
-    URL.revokeObjectURL(url);
-    status("modelStatus", "Model saved successfully.");
-  } catch (e) {
-    status("modelStatus", e.message, true);
+    downloadModelFile(updatedModel);
+
+    status(
+      "modelStatus",
+      `Model saved to trip-hop-model.json · version ${updatedModel.version} · ${updatedModel.frames_learned} frames.`
+    );
+  } catch (error) {
+    status(
+      "modelStatus",
+      `Could not save model: ${error.message}`,
+      true
+    );
+  } finally {
+    $("saveModel").disabled = false;
   }
 };
 
+// Upload a model file to the backend.
 $("loadModel").onclick = async () => {
   if (!backend) {
-    return status("modelStatus", "Connect the backend first.", true);
+    return status(
+      "modelStatus",
+      "Connect the backend first.",
+      true
+    );
   }
 
   const file = $("modelFile").files[0];
 
   if (!file) {
-    return status("modelStatus", "Choose a model file first.", true);
+    return status(
+      "modelStatus",
+      "Choose a model file first.",
+      true
+    );
   }
 
+  $("loadModel").disabled = true;
+
   try {
+    status(
+      "modelStatus",
+      `Reading model file ${file.name}...`
+    );
+
     const model = JSON.parse(await file.text());
+
+    status(
+      "modelStatus",
+      "Sending model to the backend..."
+    );
 
     const response = await fetch(`${backend}/model`, {
       method: "POST",
@@ -310,18 +528,34 @@ $("loadModel").onclick = async () => {
       body: JSON.stringify(model)
     });
 
-    if (!response.ok) throw new Error(await response.text());
-
-    const result = await response.json();
+    if (!response.ok) {
+      throw new Error(
+        `Model upload failed: HTTP ${response.status} ${await response.text()}`
+      );
+    }
 
     status(
       "modelStatus",
-      `Model loaded · version ${result.version} · ${result.frames_learned} frames.`
+      "Model upload response received. Confirming updated model..."
     );
-  } catch (e) {
-    status("modelStatus", `Upload failed: ${e.message}`, true);
+
+    const result = await response.json();
+
+    updatedModel = await fetchUpdatedModel();
+
+    status(
+      "modelStatus",
+      `Model uploaded and confirmed · version ${result.version} · ${result.frames_learned} frames learned.`
+    );
+  } catch (error) {
+    status(
+      "modelStatus",
+      `Model upload failed: ${error.message}`,
+      true
+    );
+  } finally {
+    $("loadModel").disabled = false;
   }
 };
 
-if (backend) $("downloadModel").href = `${backend}/model`;
 updateTrainingControls();
