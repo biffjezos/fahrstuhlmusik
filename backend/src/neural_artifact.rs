@@ -6,7 +6,7 @@ use anyhow::{anyhow, Context, Result};
 use safetensors::{Dtype, SafeTensors, TensorView, serialize_to_file};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, fs, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
+use std::{collections::HashMap, fs, path::Path, sync::atomic::{AtomicU64, Ordering}};
 
 const FORMAT_VERSION: u32 = 1;
 const MAX_PARAMETERS: u64 = 130_000_000;
