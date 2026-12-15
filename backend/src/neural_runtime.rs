@@ -41,6 +41,57 @@ pub fn rms_norm(input: &Tensor, weights: &[f32], epsilon: f64) -> Result<Tensor>
 }
 
 
+
+/// Sum the four independent EnCodec codebook embeddings into frame states.
+/// Structural IDs (BOS/EOS/PAD) are mapped to zero vectors, never clamped
+/// into a learned codebook row.
+pub fn frame_embeddings(
+    input_ids: &[[u16; 4]],
+    embedding_weights: [&[f32]; 4],
+    hidden_size: usize,
+    device: &Device,
+) -> Result<Tensor> {
+    if input_ids.is_empty() || hidden_size == 0 {
+        return Err(anyhow!("Frame embedding input and hidden size must be non-empty."));
+    }
+    let sequence = input_ids.len();
+    let mut combined = Tensor::zeros((sequence, hidden_size), candle_core::DType::F32, device)?;
+    for book in 0..4 {
+        if embedding_weights[book].len() != 1024usize.checked_mul(hidden_size)
+            .ok_or_else(|| anyhow!("Embedding table dimensions overflow."))?
+        {
+            return Err(anyhow!("Each codebook embedding must have shape [1024, hidden_size]."));
+        }
+        let safe_ids: Vec<u32> = input_ids.iter()
+            .map(|frame| u32::from(frame[book].min(1023)))
+            .collect();
+        let mask: Vec<f32> = input_ids.iter()
+            .map(|frame| if frame[book] < 1024 { 1.0 } else { 0.0 })
+            .collect();
+        let table = Tensor::from_vec(
+            embedding_weights[book].to_vec(), (1024, hidden_size), device,
+        )?;
+        let indices = Tensor::from_vec(safe_ids, sequence, device)?;
+        let mask = Tensor::from_vec(mask, (sequence, 1), device)?;
+        let embedded = table.index_select(&indices, 0)?.broadcast_mul(&mask)?;
+        combined = combined.add(&embedded)?;
+    }
+    Ok(combined)
+}
+
+/// Project hidden states through the four independent 1,024-way codebook
+/// output heads. The returned vector is ordered by codebook index.
+pub fn four_codebook_logits(
+    hidden_states: &Tensor,
+    output_weights: [&[f32]; 4],
+) -> Result<Vec<Tensor>> {
+    let mut logits = Vec::with_capacity(4);
+    for weights in output_weights {
+        logits.push(linear(hidden_states, weights, 1024)?);
+    }
+    Ok(logits)
+}
+
 /// Apply the reference split-half RoPE convention to [heads, sequence, head_dim].
 fn apply_rope_heads(input: &Tensor) -> Result<Tensor> {
     let (heads, sequence, head_dim) = input.dims3()?;
@@ -191,6 +242,46 @@ mod tests {
         // Two output rows: [1, 0] and [0, 2].
         let output = linear(&input, &[1., 0., 0., 2.], 2)?;
         assert_eq!(output.to_vec2::<f32>()?, &[[1., 4.], [3., 8.]]);
+        Ok(())
+    }
+
+    #[test]
+    fn four_codebook_embeddings_sum_and_ignore_structural_tokens() -> Result<()> {
+        let mut tables: [Vec<f32>; 4] = std::array::from_fn(|book| {
+            let mut values = vec![0.0; 1024 * 2];
+            values[2] = (book + 1) as f32;
+            values[3] = 10.0 * (book + 1) as f32;
+            values
+        });
+        let weights = [
+            tables[0].as_slice(), tables[1].as_slice(),
+            tables[2].as_slice(), tables[3].as_slice(),
+        ];
+        let ids = [[1u16, 1, 1, 1], [1024, 1025, 1026, 1024]];
+        let embedded = frame_embeddings(&ids, weights, 2, &Device::Cpu)?;
+        let values = embedded.to_vec2::<f32>()?;
+        assert_eq!(values, vec![vec![10.0, 100.0], vec![0.0, 0.0]]);
+        tables[0].clear();
+        Ok(())
+    }
+
+    #[test]
+    fn four_output_heads_produce_independent_vocab_logits() -> Result<()> {
+        let hidden = Tensor::new(&[[1f32, 2.]], &Device::Cpu)?;
+        let heads: [Vec<f32>; 4] = std::array::from_fn(|book| {
+            let mut values = vec![0.0; 1024 * 2];
+            values[0] = (book + 1) as f32;
+            values[1] = 1.0;
+            values
+        });
+        let logits = four_codebook_logits(&hidden, [
+            &heads[0], &heads[1], &heads[2], &heads[3],
+        ])?;
+        assert_eq!(logits.len(), 4);
+        for (book, values) in logits.iter().enumerate() {
+            assert_eq!(values.dims(), &[1, 1024]);
+            assert_eq!(values.to_vec2::<f32>()?[0][0], (book + 1) as f32);
+        }
         Ok(())
     }
 
