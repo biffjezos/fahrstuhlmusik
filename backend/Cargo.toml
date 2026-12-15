@@ -23,7 +23,7 @@ cudarc = {
         "std",
         "driver",
         "nvrtc",
-        "cuda-13000",
+        "cuda-12090",
         "dynamic-loading"
     ]
 }
