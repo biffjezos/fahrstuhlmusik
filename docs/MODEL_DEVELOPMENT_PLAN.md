@@ -94,7 +94,7 @@ Task 4 is complete for the initial native FSTENSOR1 format and float32 parameter
 - [x] Add teacher-forced four-codebook cross-entropy training over ordered 2-second chunks, carrying detached learned memory state between chunks for each recording.
 - [x] Add AdamW updates, gradient clipping, train/validation split separation, per-chunk loss/progress, and finite-loss checks.
 - [x] Add CUDA/CPU device selection and CUDA free-memory preflight; serialize Full-Song GPU jobs with a single-owner guard.
-- [x] Add durable FSTENSOR1 weight checkpoints and safe NumPy optimizer-state checkpoints after each optimizer step; support resuming weights and optimizer moments.
+- [x] Add durable FSTENSOR1 weight checkpoints and safe NumPy optimizer-state checkpoints every 10 optimizer steps and at the final step (or cancellation); support resuming weights and optimizer moments.
 - [x] Add persistent job states, progress/status lookup, cancellation requests, structured failure reporting, and immutable completed model revisions.
 - [x] Add a CPU PyTorch integration test in CI that exercises loss reduction, durable checkpoints, optimizer-state resume, and cancellation.
 - [ ] Run a controlled PyTorch fixture on a supported CUDA deployment and verify loss reduction, checkpoint/resume equivalence, cancellation, and recovery after process restart.
