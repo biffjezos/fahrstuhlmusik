@@ -154,6 +154,9 @@ pub struct ArchitectureReport {
 
 pub fn architecture_report() -> Result<ArchitectureReport> {
     let config = GeneratorConfig::default();
+    let parameter_count = config.parameter_count()?;
+    let estimated_weight_bytes = config.weight_bytes()?;
+    let estimated_kv_cache_bytes_batch_1 = config.kv_cache_bytes(1)?;
     Ok(ArchitectureReport {
         architecture_id: ARCHITECTURE_ID,
         family: "causal decoder-only frame Transformer",
@@ -162,9 +165,9 @@ pub fn architecture_report() -> Result<ArchitectureReport> {
         long_form_strategy: "2-second autoregressive chunks; 30-second rolling frame context; 256 recurrent memory tokens updated at chunk boundaries",
         conditioning: "global track metadata plus optional time-aligned section controls injected into frame hidden states",
         prediction: "four categorical next-frame codebook losses, teacher-forced during training and sampled per frame at inference",
-        parameter_count: config.parameter_count()?,
-        estimated_weight_bytes: config.weight_bytes()?,
-        estimated_kv_cache_bytes_batch_1: config.kv_cache_bytes(1)?,
+        parameter_count,
+        estimated_weight_bytes,
+        estimated_kv_cache_bytes_batch_1,
         config,
         caveats: vec![
             "This is an architecture/configuration contract, not an implemented neural training or inference runtime.",
