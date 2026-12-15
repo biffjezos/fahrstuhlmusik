@@ -60,7 +60,15 @@ impl SequencePacker {
         Some(std::mem::take(&mut self.current))
     }
 
-    /// Reuse a completed chunk buffer to avoid allocating once per sequence.\n    pub fn recycle(&mut self, mut sequence: Vec<u32>) {\n        sequence.clear();\n        if self.current.is_empty() {\n            self.current = sequence;\n        }\n    }\n\n    pub fn summary(&self) -> PackingSummary {
+    /// Reuse a completed chunk buffer to avoid allocating once per sequence.
+    pub fn recycle(&mut self, mut sequence: Vec<u32>) {
+        sequence.clear();
+        if self.current.is_empty() {
+            self.current = sequence;
+        }
+    }
+
+    pub fn summary(&self) -> PackingSummary {
         PackingSummary {
             sequence_count: self.sequence_count,
             token_count: self.token_count,
