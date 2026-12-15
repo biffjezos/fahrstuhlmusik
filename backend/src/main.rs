@@ -12,6 +12,7 @@ mod sequence_packing;
 mod codec_training_data;
 mod neural_artifact;
 pub mod neural_runtime;
+pub mod burn_training;
 
 use dataset_manifest::DatasetManifest;
 
