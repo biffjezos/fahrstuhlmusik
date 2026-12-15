@@ -178,7 +178,7 @@ pub fn prepare(root: &Path, manifest: &crate::dataset_manifest::DatasetManifest,
             let mut input_ids = Vec::with_capacity(chunk.len() + 1);
             let mut labels = Vec::with_capacity(chunk.len() + 1);
             let mut loss_mask = vec![1u8; chunk.len() + 1];
-            let mut attention_mask = vec![1u8; chunk.len() + 1];
+            let attention_mask = vec![1u8; chunk.len() + 1];
             input_ids.push([BOS_TOKEN; CODEBOOKS]);
             input_ids.extend_from_slice(chunk);
             labels.extend_from_slice(chunk);
