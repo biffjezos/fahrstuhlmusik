@@ -53,7 +53,10 @@ async fn lock_upload(dir: &Path) -> Result<UploadLock> {
                 if let Ok(pid) = owner.parse::<u32>() {
                     if !Path::new("/proc").join(pid.to_string()).exists() {
                         let _ = fs::remove_file(&path).await;
-                        return lock_upload(dir).await;
+                        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&path).await?;
+                        file.write_all(std::process::id().to_string().as_bytes()).await?;
+                        file.sync_all().await?;
+                        return Ok(UploadLock(path));
                     }
                 }
             }
