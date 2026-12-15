@@ -88,6 +88,19 @@ Task 3 is complete as a validated codec-specific example format and packer. The 
 
 Task 4 is complete for the initial native FSTENSOR1 format and float32 parameter tensor. Endpoints: `POST /models/full-song/initialize`, `POST /models/full-song/import/:model_id` (raw FSTENSOR1 bytes), and `GET /models/full-song/:model_id/artifact`. The current artifact schema stores a single flat parameter tensor; named per-layer tensor layouts, float16/bfloat16 serialization, external PyTorch/safetensors import, and UI integration remain unsupported and must not be implied.
 
+### Milestone 1, Task 5 progress — implementation in progress: PyTorch training runtime
+
+- [x] Add a PyTorch functional causal frame Transformer matching the architecture parameter layout: four codebook embeddings/heads, RMSNorm, RoPE, causal attention, SwiGLU blocks, and recurrent memory tokens.
+- [x] Add teacher-forced four-codebook cross-entropy training over ordered 2-second chunks, carrying detached learned memory state between chunks for each recording.
+- [x] Add AdamW updates, gradient clipping, train/validation split separation, per-chunk loss/progress, and finite-loss checks.
+- [x] Add CUDA/CPU device selection and CUDA free-memory preflight; serialize Full-Song GPU jobs with a single-owner guard.
+- [x] Add durable FSTENSOR1 weight checkpoints and safe NumPy optimizer-state checkpoints after each optimizer step; support resuming weights and optimizer moments.
+- [x] Add persistent job states, progress/status lookup, cancellation requests, structured failure reporting, and immutable completed model revisions.
+- [ ] Run a controlled PyTorch fixture on a supported CUDA deployment and verify loss reduction, checkpoint/resume equivalence, cancellation, and recovery after process restart.
+- [ ] Add mixed-precision/gradient-accumulation policies and production-grade job scheduling/resource admission.
+
+Task 5 is not yet complete against its acceptance criteria. The code path is implemented, but this repository's CI only syntax-checks the Python worker and does not install PyTorch or execute a GPU training run. Do not treat successful Rust CI as proof that the worker has trained a model on CUDA. The runtime currently uses float32 and one chunk per optimizer step; deployment validation and resource tuning remain outstanding.
+
 ## Implemented foundation
 
 - Versioned dataset manifests, authenticated validation/persistence, WAV/FLAC/MP3/Ogg-Vorbis streaming ingestion, integrity verification, resumable uploads, and canonical mono 22.05 kHz preprocessing v2.
