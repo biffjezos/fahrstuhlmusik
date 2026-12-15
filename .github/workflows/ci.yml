@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Validate EnCodec worker syntax
+      - name: Validate Python codec worker syntax
         run: python -m py_compile backend/python/encodec_worker.py backend/python/neural_training_worker.py
       - name: Lint backend with Clippy
         run: cargo clippy --manifest-path backend/Cargo.toml --all-targets -- -D warnings
@@ -50,7 +50,7 @@ jobs:
         run: cargo clippy --manifest-path frontend/wasm/audio-preprocessor/Cargo.toml --target wasm32-unknown-unknown --all-targets -- -D warnings
 
   neural-training-cpu:
-    name: Full-Song PyTorch CPU integration
+    name: Full-Song training worker CPU integration
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -61,7 +61,7 @@ jobs:
       - name: Install CPU PyTorch test dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install numpy
+          python -m pip install numpy safetensors
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
       - name: Exercise Full-Song training, loss reduction, checkpoints, resume, and cancellation
         working-directory: backend/python
