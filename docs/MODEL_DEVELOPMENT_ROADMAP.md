@@ -184,7 +184,8 @@ Completed foundation:
 - [x] Filename-derived descriptive artist/track/album metadata parsing.
 - [x] Versioned codec-neutral sequence-example JSONL preparation with canonical audio references and normalized conditioning.
 - [x] Optional authenticated PCM8/μ-law8 reference evaluation with 4,096-token streaming packing statistics; these baselines do not gate codec selection.
-- [x] Initial EnCodec 48 kHz stereo 6 kbps integration: pinned Python worker, versioned FSCODEC1 code container, retained per-segment scales, Rust tokenization adapter/API, and CPU/CUDA device selection. Current mono canonical input is duplicated to stereo; preserving source stereo remains open.
+- [x] Initial EnCodec 48 kHz stereo 6 kbps integration: pinned Python worker, versioned FSCODEC1 code container, retained per-segment scales, Rust tokenization adapter/API, and CPU/CUDA device selection.
+- [x] Live runtime telemetry during encode/decode jobs, including operation/worker timings, audio and token throughput, process/device memory, and optional GPU utilization; aggregate dataset tokenization timing. Current mono canonical input is duplicated to stereo; preserving source stereo remains open.
 - [x] Bounded, order-preserving token sequence packer with buffer recycling and regression tests; integrated into baseline evaluation to report sequence/token counts. It remains a packing primitive, not a persisted codec-token dataset.
 - [x] Regression coverage and documentation for the above.
 
@@ -198,7 +199,7 @@ These are deferred project gates, not completed tasks or evidence that the corpu
 
 ## Next engineering milestone
 
-Milestone 1, Task 1 now has an initial codec implementation: Meta EnCodec 48 kHz stereo at 6 kbps, four 1,024-entry residual codebooks at 150 code frames per second, one-second segments with 1% overlap, and per-segment scale metadata. The Python worker is pinned to encodec 0.1.1; the Rust API invokes it and stores content-addressed FSCODEC1 token artifacts. CPU/CUDA selection is deployment-configurable. No hardware benchmarking is required or claimed. The known limitation is that current canonical audio is mono and is duplicated to stereo by the worker; stereo-preserving codec preprocessing remains open. Next, specify the generator architecture (Milestone 1, Task 2), while completing the stereo path as part of Task 3 data preparation. Rights clearance, stable artist identity, and human corpus review remain explicitly on hold.
+Milestone 1, Task 1 now has an initial codec implementation: Meta EnCodec 48 kHz stereo at 6 kbps, four 1,024-entry residual codebooks at 150 code frames per second, one-second segments with 1% overlap, and per-segment scale metadata. The Python worker is pinned to encodec 0.1.1; the Rust API invokes it and stores content-addressed FSCODEC1 token artifacts. CPU/CUDA selection is deployment-configurable. Ordinary encode/decode jobs now emit runtime telemetry (model-load and operation time, end-to-end worker time, audio duration, real-time factor, audio-seconds per wall-second, token throughput, peak process RSS, device identity, CUDA peak memory, and GPU utilization when available); dataset tokenization aggregates elapsed time. No comparative pre-run hardware benchmarking is required or claimed. The known limitation is that current canonical audio is mono and is duplicated to stereo by the worker; stereo-preserving codec preprocessing remains open. Next, specify the generator architecture (Milestone 1, Task 2), while completing the stereo path as part of Task 3 data preparation. Rights clearance, stable artist identity, and human corpus review remain explicitly on hold.
 
 ## Compute and quality policy
 
