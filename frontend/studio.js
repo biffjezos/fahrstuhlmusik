@@ -199,7 +199,7 @@ studio$("datasetAudioFiles")?.addEventListener("change", async (event) => {
       }))
     };
     studio$("datasetManifestEditor").value = JSON.stringify(manifest, null, 2);
-    studioStatus("datasetStatus", `Loaded ${convertedDatasetItems.length} file(s). Review the detected artist/title metadata and rights, then validate and upload.${splitWarning ? " Split setup needs attention: " + splitWarning : ""}`);
+    studioStatus("datasetStatus", `Loaded ${convertedDatasetItems.length} file(s). Review the detected artist/title metadata and rights, then validate and upload.${splitWarning ? " Split setup needs attention: " + splitWarning : ""}`);\n    if (studio$("dashboardDatasetCount")) studio$("dashboardDatasetCount").textContent = `${convertedDatasetItems.length} files`;\n    if (studio$("workflowDatasetInfo")) studio$("workflowDatasetInfo").textContent = `${convertedDatasetItems.length} file(s) loaded · ${splitWarning ? "split review needed" : "metadata ready"}.`;
     studioStatus("pipelineStatus", "The manifest is generated automatically in the editor. Review it before sending audio to the GPU server.");
   } catch (error) {
     convertedDatasetItems = [];
