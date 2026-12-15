@@ -140,6 +140,7 @@ The first Safetensors slice is implemented on this branch. Endpoints remain `POS
 - [x] Add Burn with its pure-Rust Flex backend enabled for CPU-side autodiff development and correctness fixtures.
 - [x] Add a trainable Burn SwiGLU feed-forward block and exercise an Adam optimizer step on CPU.
 - [x] Add a stacked Burn frame-Transformer prototype with four independent EnCodec embeddings/output heads, RMSNorm, causal attention, rotary positions, and SwiGLU; exercise a two-layer four-head Adam/autodiff step on CPU.
+- [x] Add a trainable Burn recurrent-memory bank and audio-conditioned memory-update Transformer block; test explicit memory input and updated-memory output.
 - [x] Add Candle tensor primitives for Full-Song dense projections, RMSNorm, and the SwiGLU residual feed-forward path, using the existing row-major parameter convention.
 - [x] Use Candle Transformers' `LogitsProcessor` for validated 1,024-way EnCodec codebook sampling.
 - [x] Add CPU reference tests for projection layout, RMSNorm, causal masking, codebook embeddings/heads, full-forward parameter layout, sampling, and Burn autodiff/Adam.
@@ -148,7 +149,7 @@ The first Safetensors slice is implemented on this branch. Endpoints remain `POS
 - [ ] Implement Burn-backed end-to-end training, optimizer/checkpoint state, cancellation/resume, and deterministic parity tests.
 - [x] Validate framework dependencies and primitives with repository CI (backend Clippy and tests pass on the current implementation).
 
-The single-sequence Candle forward path executes the Full-Song frame Transformer and recurrent-memory update against the canonical flat Safetensors parameter layout. Burn now also has a trainable, randomly initialized four-codebook Transformer prototype with causal attention and four output heads; it does not yet import the canonical flat Safetensors vector or include recurrent memory, metadata conditioning, or the production training/job lifecycle. The Python trainer remains active.
+The single-sequence Candle forward path executes the Full-Song frame Transformer and recurrent-memory update against the canonical flat Safetensors parameter layout. Burn now also has a trainable, randomly initialized four-codebook Transformer prototype with causal attention, four output heads, a learned memory bank, and an audio-conditioned recurrent-memory update. It does not yet import the canonical flat Safetensors vector; its rotary implementation has not yet been parity-checked against the reference split-half convention; and metadata conditioning, teacher-forced training loss, and the production training/job lifecycle remain outstanding. The Python trainer remains active.
 
 ### Milestone 1, Task 5 — Python trainer is transitional; Rust-native rewrite pending
 
@@ -157,7 +158,9 @@ The single-sequence Candle forward path executes the Full-Song frame Transformer
 - [x] Prototype CUDA/CPU selection, CUDA memory preflight, single-GPU-job ownership, persistent job states, cancellation, checkpointing, and resume.
 - [x] Add CPU integration coverage for loss reduction, checkpoint/resume across worker processes, and cancellation.
 - [x] Begin replacing the custom model artifact format with Safetensors, shared by Rust and the transitional Python worker.
-- [ ] Connect the Burn Transformer to the canonical flat Safetensors v1 layout (including exact reference split-half RoPE semantics), recurrent memory, metadata/section conditioning, and four-head teacher-forced cross-entropy.
+- [ ] Connect the Burn Transformer to the canonical flat Safetensors v1 layout and prove exact reference split-half RoPE parity.
+- [x] Add the trainable Burn recurrent-memory bank and chunk-level audio-conditioned memory-update block (prototype).
+- [ ] Add metadata/section conditioning and four-head teacher-forced cross-entropy.
 - [ ] Implement native Rust dataset batching and training orchestration around the Burn model, including per-recording rolling context and recurrent memory.
 - [ ] Implement and gradient-check reverse-mode automatic differentiation for every trainable operation, including causal attention and memory update.
 - [ ] Implement native Rust AdamW, gradient clipping, optimizer-state serialization, deterministic training, checkpoint/resume, and cancellation-safe job lifecycle.
