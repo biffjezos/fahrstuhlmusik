@@ -1,241 +1,146 @@
-# Model Architecture and Full-Song Generation Roadmap
+# Neural Full-Song Model Implementation Plan
 
 ## Goal
 
-Evolve Fahrstuhlmusik into a multi-model music-generation system. Preserve the existing spectral-statistics model as a working baseline, while adding a future model that can learn a related genre blend and generate complete, coherent songs with an intentional beginning, development, transitions, and ending.
+Extend Fahrstuhlmusik beyond its working Spectral Analysis baseline with a genuinely executable neural music model that can be initialized, imported in a supported format, trained on the server GPU, saved, reloaded, and used to generate complete musical tracks.
 
-The future Full-Song Model is a separate model type. It must not silently replace, reinterpret, or invalidate existing spectral model files.
+The target is convincing, coherent long-form music. "Studio quality" is an evaluation goal, not a guarantee implied by architecture size or parameter count. Existing Spectral Analysis artifacts and workflows must remain usable throughout.
 
-## Terminology
+## Current baseline — completed work
 
-- **Model type**: The implementation family and its algorithms (for example, `spectral_analysis` or the future `full_song`).
-- **Trained model**: A named, independently stored set of weights and metadata produced by training one model type on a particular collection.
-- **Training configuration**: Model-specific preprocessing and training parameters required to interpret the trained model.
-- **Training session**: One training run, with its own identity, progress, configuration, and output artifact.
+The following foundational work is already in `main` and is not repeated as future implementation steps:
 
-The UI must distinguish choosing a model type for a new training run from choosing a particular trained model for generation.
+- Versioned model artifact envelope and explicit model-type identifiers.
+- Backend model registry/runtime dispatch abstraction.
+- Spectral Analysis runtime for the existing CUDA-based statistical training and generation path.
+- Model library with filesystem-backed artifact storage and import/export/snapshot/activation operations for supported artifacts.
+- Model-type-aware API and UI contracts, including explicit unavailable status for Full-Song.
+- Spectral Analysis initializer page with seeded-random or zero initialization, configuration estimates, and downloadable artifact.
+- Generic model-specific training input/preprocessing payload boundaries and runtime-owned validation.
+- CI checks for Rust tests and frontend syntax.
 
-## Delivery principles
+**Important current limitation:** Spectral Analysis is the only registered executable runtime. Full-Song is reserved but unavailable. The initializer creates a small spectral-statistics artifact, not a neural network. The current CUDA kernels do not implement neural-network backpropagation, optimizer updates, neural inference, or codec decoding. Arbitrary PyTorch/ONNX checkpoints are not supported. User-supplied pretrained models can only be used after their architecture and artifact format have an explicit supported loader/runtime.
 
-1. Keep the existing Spectral Analysis implementation usable throughout the migration.
-2. Make model type explicit in every persisted model artifact and relevant train/generate API request.
-3. Route preprocessing, training, serialization, loading, and generation through the selected model type.
-4. Allow multiple trained models of the same or different types to coexist.
-5. Importing a model adds a new library entry; it must never silently overwrite an existing model.
-6. Validate imported files and reject unknown or incompatible model types with actionable UI errors.
-7. Commit each independently reviewable step. Keep pull requests focused and based on the preceding feature branch until earlier dependency PRs are merged.
-8. Do not describe the Full-Song Model as ready to train until its complete training, persistence, loading, and generation paths exist and have been tested.
+## Design constraints and decisions
+
+1. Keep Spectral Analysis backward-compatible and independently usable.
+2. Implement one integrated, metadata-conditioned generative model initially. Do not require a separate learned structure-planner model; conditioning and data validation may be ordinary application code.
+3. Choose an audio token/codec representation and model architecture based on measured dataset, GPU, VRAM, context-length and quality constraints. Do not lock in a parameter count before benchmarks.
+4. No bundled pretrained foundation model is currently selected or available. The first neural implementation must support random initialization and training from scratch. A later compatible user-supplied pretrained checkpoint may be supported only after its architecture, dependencies, tensor format and loader are implemented and tested.
+5. Keep artifact manifests human-readable and tensor weights in a safe, versioned binary format. Validate all uploads server-side; never trust client parameter counts or tensor metadata.
+6. Treat training, checkpointing, validation, model import, and generation as separate operations with progress, cancellation/error reporting where applicable, and durable recovery.
+7. Dataset rights and provenance are required. Do not train on recordings unless the project has documented permission or a suitable license.
+8. Do not advertise Full-Song as trainable or generative until the complete path is implemented and tested.
 
 ## Implementation plan
 
-### Step 1 — Typed model contract and registry foundation
+### Step 1 — Select the neural representation, architecture, and data contract
 
-- Define a versioned model-file envelope with `format_version`, unique `model_id`, `type`, human-readable `name`, model-specific training/preprocessing metadata, and model-specific weights or payload.
-- Define stable model type identifiers, initially `spectral_analysis`; reserve `full_song` for the future implementation.
-- Add a backend registry/factory that resolves a model type to its implementation.
-- Adapt the existing spectral implementation to the contract without changing the meaning of its learned weights.
-- Validate missing fields, unsupported format versions, and unknown model types.
-- Add serialization/deserialization tests and compatibility coverage for existing spectral artifacts.
+- Evaluate practical audio representations for long-form music generation, including compatible neural audio codecs/tokenizers and their decoding requirements. Select one supported representation for the first implementation rather than building several at once.
+- Define the first integrated neural generator: sequence modeling over the selected representation, metadata conditioning (for example genre, mood, tempo, key, instrumentation and duration), context strategy, positional/temporal handling, and long-form continuation.
+- Specify the architecture configuration schema and derive parameter counts from the actual architecture. Benchmark small configurations before choosing a larger target.
+- Define supported dtypes/precision modes, inference and training memory estimates, maximum context/sequence lengths, batch constraints, and minimum hardware requirements.
+- Define the dataset manifest and preprocessing contract: audio decoding, resampling/channel policy, codec tokenization, sequence packing, metadata normalization, rights/provenance, duplicate detection, and train/validation/test splits by recording and preferably artist.
+- Establish an evaluation protocol for musical coherence, diversity, conditioning adherence, artifacts, and complete-song structure. Include human listening evaluation; automated metrics alone are insufficient.
+- Record architecture and representation decisions, licenses/dependencies, reproducible preprocessing versions, and benchmark results in project documentation.
 
-**Acceptance criteria:** Existing Spectral Analysis training and generation still work; saved spectral models declare `type: "spectral_analysis"`; backend dispatch is explicit; unsupported types fail clearly; no Full-Song implementation is advertised as available.
+**Acceptance criteria:** A documented first neural model and representation are selected; a small end-to-end data preparation prototype produces validated training examples; resource estimates are backed by measurements on target hardware; dataset rights and split rules are explicit.
 
-### Step 2 — Model library and non-destructive import/export
+### Step 2 — Implement neural artifacts and model initialization/import
 
-- Introduce persistent server-side storage for multiple trained model artifacts.
-- Give every stored model a unique identity independent of its display name and model type.
-- Add list, inspect, import, export, and select operations.
-- Import validates the envelope and adds a new entry.
-- Handle ID collisions safely: generate a new ID or ask for explicit replacement; never overwrite silently.
-- Show name, type, training configuration, creation time, and dataset/source description where available.
-- Add model-library UI with clear empty, loading, error, and success states.
+- Extend the artifact contract for neural models with architecture ID/version/configuration, parameter count, tensor dtype, weight format/version, tokenizer/codec identity and version, conditioning schema, preprocessing version, initialization seed/scheme, provenance, and training state.
+- Store large tensor weights in a safe binary checkpoint format rather than JSON. Define integrity checks, size limits, path safety, atomic writes, and compatibility/migration behavior.
+- Implement architecture-derived parameter counting and realistic storage/training/inference memory estimates. Backend validation must recompute critical values.
+- Add Full-Song initialization to the Initialize Model page only after the backend can create and validate that architecture. Support documented seeded random initialization; do not offer all-zero initialization as a neural default.
+- Support upload/import only for the registered architecture and exact supported tensor/codec contract. Reject arbitrary or incompatible PyTorch/ONNX/model files with actionable errors; do not silently convert or accept them.
+- Make initialization and upload safe for large models: stream or chunk files, show progress, handle cancellation/failure, and avoid constructing large tensors in browser memory.
+- Preserve the existing Spectral Analysis artifact format and import/export behavior.
 
-**Acceptance criteria:** Multiple Spectral Analysis models coexist; importing a second model does not alter the first; export/import preserves type and metadata; generation selects a specific trained model, not merely a model type.
+**Acceptance criteria:** A neural model can be initialized reproducibly, downloaded, uploaded, validated and reloaded with identical architecture/configuration/tensors. Invalid, corrupted, oversized, incompatible and unsupported artifacts are rejected without damaging existing library entries.
 
-### Step 3 — Model-type-aware UI and API contracts
+### Step 3 — Implement the neural GPU training runtime
 
-- Add a model-type selector for starting a training session and a separate trained-model selector for generation.
-- Expose model-type capabilities and required preprocessing configuration from the backend.
-- Include model type and training-session identity in training requests.
-- Include the selected trained-model identity in generation requests.
-- Separate common settings from model-specific settings.
-- Present reserved/unavailable model types as unavailable rather than selectable.
+- Add a dedicated Full-Song runtime implementation behind the existing runtime/registry abstraction. It must own architecture construction, tensor loading, training-input validation, training, checkpoint serialization, and training-state reporting.
+- Implement real forward and backward passes and optimizer updates on the GPU. Use a maintained deep-learning backend/framework where practical rather than expanding the current spectral CUDA kernels into a bespoke general-purpose neural framework.
+- Support mixed precision only where the hardware/backend supports it, gradient accumulation, memory-aware batching, gradient clipping, optimizer/scheduler configuration, deterministic seed handling where feasible, and validation intervals.
+- Implement training session lifecycle: queued/running/validating/checkpointing/completed/failed/cancelled states, progress counters, loss/validation metrics, structured errors, cancellation, and recovery after process interruption.
+- Save periodic durable checkpoints atomically and allow resume from the latest valid checkpoint. Preserve the imported/initialized starting artifact and save training outputs as new revisions.
+- Add resource preflight checks for VRAM, disk space, sequence length and batch size. Fail early with actionable guidance rather than crashing the service or silently shrinking the model.
+- Ensure long jobs do not block API responsiveness. Use a job/worker model with bounded queues and explicit GPU ownership/concurrency policy.
+- Keep Spectral Analysis training routed to its existing runtime and test that it remains unaffected.
 
-**Acceptance criteria:** Client preprocessing and backend training agree on model type; backend validates request/session/artifact consistency; existing spectral workflow remains accessible.
+**Acceptance criteria:** On supported CUDA hardware, a small neural configuration completes a real optimizer step, reduces training loss on a controlled fixture, validates, checkpoints, resumes, and reloads. Job progress/cancellation/failure states work, and Spectral Analysis regression tests pass.
 
-### Step 4 — Model-specific preprocessing and training sessions
+### Step 4 — Build the production data ingestion and preprocessing pipeline
 
-- Move preprocessing configuration behind model-type-specific definitions.
-- Keep current spectral preprocessing inside the Spectral Analysis implementation.
-- Define training-session lifecycle: creation, progress, cancellation/error state, and final artifact registration.
-- Validate each batch against its session's model type and configuration.
-- Define resource limits and backpressure for large batches; do not rely solely on a very large HTTP body limit.
-- Test batching, session isolation, invalid configuration, interrupted runs, and finalization.
+- Accept supported audio sources and decode them with explicit format, duration, sample-rate, channel and corruption validation.
+- Implement the selected codec/tokenizer pipeline with version-pinned dependencies and reproducible settings.
+- Support streaming/chunked uploads and preprocessing so large recordings/corpora do not require one enormous browser allocation or HTTP request.
+- Store source metadata, rights/provenance, preprocessing version, token counts, and per-item processing status.
+- Implement dataset manifests, resumable preprocessing, bounded queues/backpressure, caching, and safe cleanup of temporary data.
+- Enforce leakage-resistant train/validation/test splits and provide dataset summaries before training.
+- Provide actionable diagnostics for unsupported audio, missing metadata, invalid licenses/rights declarations, tokenization failures and resource limits.
 
-**Acceptance criteria:** Each model type receives its expected representation; sessions cannot mix batches or weights; each completed run registers a new model without replacing another.
+**Acceptance criteria:** A user can prepare a documented corpus through the application; preprocessing is reproducible and resumable; training receives correctly shaped token sequences and metadata; dataset splits and provenance are inspectable.
 
-### Step 5 — Full-Song Model design and implementation
+### Step 5 — Implement neural inference, decoding, and long-form generation
 
-- Specify a sequence/temporal architecture suited to the available training data and compute budget.
-- Learn both local musical continuity and long-range structure; short-window plausibility alone is insufficient.
-- Represent song-level progression: opening, development, transitions, variation, and ending.
-- Define genre-mix conditioning and dataset preparation requirements.
-- Implement model-specific preprocessing, training, checkpointing, serialization, loading, and generation.
-- Add reproducible tests where practical and quality-evaluation procedures for long-form audio.
-- Document architecture and resource requirements; avoid promising duration or quality before benchmarks.
+- Implement inference for the registered neural architecture using the same model/codec versions as training.
+- Implement conditioning input validation and mapping for genre, mood, tempo, key, instrumentation, duration and supported prompt fields.
+- Implement robust long-form generation using a tested context/continuation strategy. Handle boundaries, overlap/continuity, sampling controls, deterministic seeds, and graceful stop conditions.
+- Decode generated tokens through the selected neural codec into playable audio; validate sample rate, channels, duration, clipping and file integrity.
+- Support generation progress, cancellation, structured errors, and resource preflight. Avoid holding unnecessary full-song intermediate tensors in GPU memory.
+- Save generated audio and generation metadata (model ID/revision, seed, conditioning, settings, codec version) as downloadable outputs.
+- Add safeguards against incompatible model/codec combinations and ensure generation uses the explicitly selected trained model rather than an implicit active model.
 
-**Acceptance criteria:** A user can train and save a `full_song` model from a documented dataset format; reload it from its artifact; and generate complete long-form output. Evaluation examples demonstrate intentional beginnings, sustained development, coherent transitions, and endings. Existing spectral models remain usable.
+**Acceptance criteria:** A trained neural artifact can be loaded after service restart and generate a complete playable track. Repeated seeded runs are reproducible to the documented extent. Long-form continuation does not exhibit unacceptable discontinuities in the evaluation set.
 
-### Step 6 — Full-Song user experience and visual polish
+### Step 6 — Integrate the complete model lifecycle into the UI
 
-- Add clear model cards showing model type, trained-model name, dataset/genre description, and status.
-- Provide distinct training and generation workflows with progress and actionable errors.
-- Make selected model and capabilities obvious before generation.
-- Improve visual hierarchy, spacing, responsive behavior, and accessible control states.
-- Use project-owned artwork or newly created, appropriately licensed visual assets where they improve the experience; keep controls and important information as real UI, not baked into images.
-- Include useful empty states and explain model-specific settings in plain language.
+- Extend the initializer with Full-Song only when Steps 1–2 are executable. Expose supported architecture settings, derived parameter count, disk size and VRAM estimates, initialization mode, and warnings.
+- Extend model library cards/details with architecture, revision, parameter count, dtype, codec/tokenizer, training state, provenance and compatibility status.
+- Add upload/preflight progress and clear errors for unsupported formats or insufficient resources.
+- Under Training material, let users select an exact neural model revision, prepare a dataset, configure supported training options, and start/resume/cancel jobs.
+- Show live job state, progress, training/validation metrics, checkpoint time, resource use when available, and failure/recovery actions.
+- Add neural generation controls tied to a specific trained model, with supported conditioning, duration and sampling settings; show progress and generated audio playback/download.
+- Keep Spectral Analysis controls separate and unchanged where possible. Clearly distinguish model type, model artifact/revision, training session, and generated output.
+- Ensure keyboard accessibility, responsive layouts, useful empty states, and clear explanations of resource-intensive actions.
 
-**Acceptance criteria:** Users can identify which model type they are training and which trained model they are generating with; the UI communicates unsupported, incomplete, or resource-intensive operations before starting; core workflows work on narrow and wide screens and with keyboard navigation.
+**Acceptance criteria:** A user can complete initialize/import → upload → dataset preparation → train/resume → select trained revision → generate → play/download without using undocumented API calls. Unsupported states are clearly communicated.
 
-### Step 7 — Release readiness
+### Step 7 — Validate, benchmark, and release
 
-- Run frontend lint/syntax checks and all available frontend tests.
-- Run Rust formatting, tests, and build checks.
-- Run CUDA compilation and GPU tests where supported; document unavailable hardware checks.
-- Test import/export, ID collision behavior, multi-model coexistence, and backward compatibility.
-- Perform an end-to-end train → save → reload → generate test for each model type.
-- Verify Full-Song generation creates a complete output and reports progress/failures correctly.
-- Open a non-draft PR for the Full-Song Model only when its implementation is genuinely trainable end to end and checks/results are recorded.
+- Add unit and integration tests for architecture configuration, parameter counting, artifact integrity, tensor shape/dtype validation, codec compatibility, preprocessing, training sessions, checkpoints, resume, inference and generation.
+- Add regression tests for existing Spectral Analysis artifacts, training and generation.
+- Run Rust/backend tests, frontend checks, dependency/security checks, and build/container checks.
+- Run CUDA tests on documented supported hardware; record GPU model, VRAM, driver/runtime, precision, throughput, peak memory and failure behavior.
+- Benchmark training throughput and inference latency across representative sequence lengths and batch sizes. Use measurements to set supported defaults and hardware warnings.
+- Run end-to-end initialize/import → preprocess → train → checkpoint → restart/reload → generate → decode tests.
+- Evaluate complete generated tracks with blinded listening sessions and documented criteria for musical coherence, transitions, endings, artifacts, diversity and conditioning adherence.
+- Open a release PR only when all required acceptance criteria are met. If hardware or quality evaluation remains incomplete, keep the work explicitly marked as draft/experimental and state what remains unverified.
 
-## Proposed typed model envelope
+**Acceptance criteria:** CI passes; supported-hardware end-to-end tests pass; resource requirements are documented from measurements; generated full-length examples pass technical checks and documented listening evaluation; no unsupported quality claims are made.
 
-Illustrative outer contract only; internal weights remain model-type-specific:
+## Compute and quality policy
 
-```json
-{
-  "format_version": 1,
-  "model_id": "unique-model-identifier",
-  "type": "spectral_analysis",
-  "name": "Trip-Hop Spectral Model",
-  "created_at": "2026-01-01T00:00:00Z",
-  "training": {
-    "sample_rate": 22050,
-    "fft_size": 1024,
-    "hop_size": 256
-  },
-  "weights": {}
-}
-```
+- Do not impose an arbitrary small parameter ceiling merely to shorten training. Select capacity based on the architecture, data, context length, target quality, VRAM and measured throughput.
+- A 5 TFLOPS peak rating alone cannot determine feasibility. Record the exact GPU, VRAM, memory bandwidth, supported precision, driver/runtime and sustained model-specific throughput before committing to a training schedule.
+- Use mixed precision, accumulation, checkpointing, activation recomputation, efficient attention and sequence chunking where appropriate, but do not silently change architecture capacity or context length to make a run fit.
+- A 500-hour corpus is useful for experimentation but does not guarantee that a large model trained from scratch will produce convincing music. Dataset diversity, rights, metadata quality and effective token count matter.
+- Parameter count and loss are not substitutes for complete-track listening evaluation. "Studio quality" remains a target, never a guaranteed property.
 
-The future `full_song` artifact will use the same outer envelope but its own training metadata and payload schema. Increment the format version when an incompatible envelope-level change is made.
+## Scope clarification: user-supplied pretrained models
 
-## Pull-request and readiness policy
-
-- Land the roadmap and foundational changes in small commits.
-- Keep dependent PRs based on the preceding feature branch while prerequisite PRs remain unmerged; retarget after dependencies land.
-- Do not merge automatically.
-- Open the Full-Song Model PR as ready for review only after Step 7 checks are complete. If code exists but required training or hardware validation is unavailable, use a draft PR and state exactly what remains unverified.
+There is no bundled pretrained foundation model in the current application. The first neural runtime is planned to support random initialization and training from scratch. Users may bring their own pretrained model only after Fahrstuhlmusik implements and documents a compatible architecture loader, tensor format, codec/tokenizer dependencies and validation contract. Until then, arbitrary external checkpoints are not executable.
 
 ## Current status
 
-- [x] Roadmap recorded in the repository.
-- [ ] Typed model envelope and registry (implementation present; build/test validation pending).
-- [ ] Multi-model storage and non-destructive import/export (implementation present; build/test validation pending).
-- [x] Model-type-aware UI and API (implementation committed on `feature/model-type-aware-api`; validation pending).
-- [ ] Model-specific preprocessing and training sessions.
-- [ ] Full-Song Model implementation.
-- [ ] End-to-end training and generation validation.
-- [ ] Ready-for-review Full-Song Model PR.
-
-
-## Compute budget and model-capacity policy
-
-The backend is expected to have a minimum GPU budget of approximately 2–3 TFLOPS, with likely deployments around 7–12 TFLOPS. Training jobs may run for hours, and that duration is acceptable within the project's budget.
-
-- Do not impose an arbitrary small parameter-count or model-size ceiling merely to shorten training.
-- Select the Full-Song Model's capacity based on the requirements for studio-quality long-form music, dataset scale/diversity, temporal context, memory footprint, and measured training/inference throughput.
-- Plan for long-running jobs from the start: resumable checkpoints, periodic durable saves, progress reporting, failure recovery, and explicit GPU-memory estimates.
-- Benchmark on the minimum supported GPU as well as a likely 7–12 TFLOPS deployment. Use gradient accumulation, chunking, mixed precision, or other memory strategies where appropriate without silently reducing the intended model capacity.
-- TFLOPS alone does not determine model size or audio quality. GPU architecture, VRAM, memory bandwidth, precision, kernel efficiency, data pipeline, and sequence length also matter. Confirm actual hardware specifications before committing to a concrete parameter count.
-- Treat quality evaluation on complete generated songs as a release criterion; parameter count by itself is not evidence of studio quality.
-
-
-## Step 2 implementation notes
-
-The current model-library feature branch adds a filesystem-backed artifact library under `DATA_DIR/models`, with one versioned JSON artifact per model ID. The API supports listing lightweight metadata, importing a new artifact, exporting an artifact by ID, saving a named snapshot of the active trained model, activating a stored spectral model, and deleting an inactive model. Imports are create-only and return a conflict for an existing ID; path-like IDs are rejected. The selected model ID is persisted in the compatibility active-model file and restored on restart. Legacy `/model` endpoints remain available.
-
-The frontend now includes model-library listing, import/export, save-as-new snapshots, activation, and deletion. The Full-Song model remains unavailable until its implementation exists. Rust/CUDA build and runtime checks are still pending; these changes must not be treated as validated until those checks run.
-
-
-## Step 3 implementation notes
-
-The model-type-aware feature branch adds a backend capability catalog that reports the executable Spectral Analysis type and the reserved Full-Song type as unavailable. Capabilities include Spectral Analysis preprocessing defaults. Training clients create a typed training session before uploading batches; every batch carries both the selected model type and session ID, and the backend checks that the session, active trained-model identity, and spectral frame dimensions agree. Generation requests identify the selected trained model ID, which the backend verifies against the active model. The UI now has separate model-type and trained-model selectors; unavailable types are shown disabled with an explanation. Common batch/generation settings are separated from Spectral Analysis-specific preprocessing settings.
-
-The current spectral synthesis kernel supports 22.05 kHz output and derives its hop size as FFT size / 4. The API therefore rejects preprocessing configurations it cannot honor instead of silently training incompatible representations. Step 3 code has been committed. Automated Rust unit tests and frontend syntax checks are wired into CI; CUDA runtime validation remains a deployment/GPU-host check. Training-session lifecycle management and durable per-session progress remain Step 4 work.
-
-
-## Next delivery plan — Full-Song model initialization and training workflow
-
-This plan extends the existing Steps 1–7. It describes the next three implementation steps for the user-facing workflow and the executable Full-Song model path. The target is a metadata-conditioned, long-form music generator capable of learning song-level progression and local musical detail in one generative model. This is an engineering target, not a guarantee of studio quality; quality must be demonstrated by listening tests and repeatable evaluation.
-
-### Step 1 — Specify the Full-Song architecture, weights format, and resource contract
-
-- Design and implement the Full-Song generator and its audio representation for training from random initialization. No pretrained foundation model is currently part of the project, so pretrained checkpoint selection, download, and fine-tuning are explicitly out of scope until a compatible model is selected and integrated in a later phase. Choose the architecture using dataset scale, target song duration, GPU VRAM, sustained throughput, and long-context requirements; do not assume a particular parameter count before benchmarking.
-- Treat the generator as one integrated model that learns musical continuity and long-range song structure. User conditioning (genre, mood, tempo, key, instruments, duration and optional text prompt) is represented as model inputs; it is not a separately trained planner. A lightweight software layer may validate and encode conditioning values, but must not hand-author the composition.
-- Support random initialization for the implemented architecture. Use a documented seeded initializer and record the seed and initialization scheme in the artifact manifest. Never describe a randomly initialized checkpoint as musically capable before it has been trained. Do not expose a pretrained initialization mode until the project actually integrates and validates a compatible foundation model.
-- Do not use all-zero weights as a normal initialization option: zero initialization can prevent symmetric neural-network layers from learning distinct features. Use the architecture's documented random initialization scheme and record its seed.
-- Define a versioned, portable artifact manifest containing model family/type, architecture configuration, parameter count, tensor dtype, initialization scheme and seed, codec/tokenizer identity (when applicable), conditioning schema, preprocessing configuration, format version and training state. Keep optional provenance fields extensible for user-supplied pretrained checkpoints imported in the future. Store large tensor weights in a binary tensor/checkpoint format rather than JSON; keep the manifest human-readable.
-- Establish supported parameter/configuration ranges only after checking the chosen model implementation, VRAM requirements, context length, precision and measured throughput. Parameter count is computed from the actual architecture configuration, not a client-side guess or hard-coded multiplier. The browser may display an estimate, while the backend independently validates the configuration and reported count.
-- Document dataset requirements and metadata schema: recording identity, rights/license, sample rate, genre/subgenre, BPM, meter, key/harmony where known, instrumentation, mood, duration and optional section boundaries/labels. Split train/validation/test data by recording and preferably artist to reduce leakage. Do not assume metadata labels alone teach musical structure; complete audio and long-context training examples are essential.
-- Define long-form generation strategy (context management, continuation, section-level progression, overlap/crossfade or codec-native chunking) and evaluation for complete tracks. Do not promise multi-minute coherent output until tested.
-
-**Acceptance criteria:** An architecture decision record names the generator and audio representation to be implemented from random initialization, documents hardware requirements, defines artifact/metadata schemas, and includes reproducible parameter-count and memory-estimation methods. No pretrained mode is advertised.
-
-### Step 2 — Build the model initializer page and downloadable model artifacts
-
-- Add an **Initialize Model** entry/page with model-type selection. Keep Spectral Analysis available and add Full-Song only when its initializer implementation can create a valid artifact. Explain unavailable capabilities instead of presenting nonfunctional choices.
-- Show model-specific settings conditionally. For Full-Song, expose only settings supported by the selected architecture (for example model size/configuration, context length, precision/dtype, codec/tokenizer, conditioning options, and initialization mode). Provide defaults and advanced/custom settings with validation and resource warnings.
-- Recalculate and display parameter count, estimated weight-file size, and estimated minimum/working GPU memory whenever architecture settings change. Clearly distinguish parameter storage size from total training VRAM.
-- Provide **Initialize Model** for the implemented model types. Initialize weights using the architecture's documented seeded random initializer and record the seed. A pretrained mode is not included in this delivery. Users may import their own pretrained artifacts only when they match a supported model type, architecture, tensor format and dependency contract; do not claim that arbitrary external checkpoints are compatible.
-- Package the result as a downloadable artifact: manifest plus binary weights and any required tokenizer/codec configuration or explicit references to those dependencies. Ensure the artifact can be validated before download and re-imported without losing architecture or provenance metadata.
-- Add safe size limits, progress, cancellation/error reporting, and clear warnings for very large downloads or configurations that exceed known hardware limits. Do not attempt to allocate billion-parameter tensors in browser memory; heavy initialization should run in an appropriate worker/server-side or streamed artifact builder. The client can calculate/display estimates and trigger the operation, but cannot realistically instantiate and serialize a multi-billion-parameter model in a normal browser tab.
-
-**Acceptance criteria:** A user can select an implemented model type, configure valid defaults/custom settings, see an architecture-derived parameter count and resource estimate, initialize random weights, and download a portable artifact. The downloaded artifact passes validation and retains its exact configuration and initialization metadata. Full-Song is selectable only after its initializer and artifact implementation exist.
-
-### Step 3 — Import, select, preprocess and train the selected model on the server GPU
-
-- Extend the existing model library to store supported model artifacts and their binary checkpoint files safely. Users may upload models they have already trained, including their own pretrained models, but the backend must validate the manifest, supported architecture, tensor names/shapes/dtypes, codec/tokenizer compatibility and resource requirements before accepting or activating them. 'Upload any model' means any model matching a registered supported contract, not arbitrary opaque checkpoints. Preserve multiple models of both types; importing must never silently overwrite an existing model.
-- On the Training page (currently `index`), allow the user to select and upload the downloaded model artifact. Show upload progress and register it in the server-side model library. The server must treat the uploaded artifact as the source of truth; do not trust client-reported parameter counts or configuration.
-- Under **Training material**, populate a trained-model selector from the server library. Selecting a model determines the model-specific preprocessing and training controls. Keep the model-type selector for new training/session configuration distinct from the selector for a specific uploaded/trained model.
-- Implement Full-Song-specific source ingestion and preprocessing on the client or server as appropriate for the selected codec and data pipeline. Preserve source metadata and rights/provenance. Validate audio formats, duration, sample rate, channel handling, tokenization and sequence lengths; support batching/streaming so large corpora do not require one enormous request or browser-memory allocation.
-- Create a training session tied to the exact selected model ID, model type, artifact revision and preprocessing configuration. Reject batches for a different model/session or incompatible representation.
-- Implement actual GPU training for the selected Full-Song architecture, including mixed precision where supported, gradient accumulation, memory-aware batching, resumable checkpoints, periodic durable saves, progress reporting, cancellation, failure recovery and clear CUDA/device errors. Imported user models may be continued/fine-tuned only when their registered architecture explicitly supports loading and training; report their origin and training state in the UI and logs.
-- Save checkpoints and completed models back into the model library as new revisions/artifacts without corrupting the imported starting checkpoint. Expose training status, validation metrics and generation readiness.
-- Keep Spectral Analysis behavior and existing model files backward-compatible. Do not mark Full-Song training/generation supported until its real implementation is wired end to end.
-
-**Acceptance criteria:** A user can initialize/download a model, upload it to the server, select that exact model under Training material, preprocess and submit compatible source material, run GPU training/fine-tuning with visible progress and durable checkpoints, and reload the resulting artifact. Multiple model types and model IDs coexist. An end-to-end train → checkpoint → reload → generate test passes for Full-Song on supported hardware; any untested GPU/runtime limitation is explicitly reported.
-
-### Important scope and feasibility notes
-
-- "Studio-quality" is a target to evaluate, not a property conferred by a parameter count. Release claims require convincing complete-song examples, listening evaluation, and documented limitations.
-- The 500-hour corpus is an experimentation resource, not a guarantee that a large model can learn convincing music from scratch. Since no foundation model is currently integrated, the first Full-Song implementation must be scoped and benchmarked as a from-scratch training system; future foundation-model support is a separate decision.
-- A 5 TFLOPS peak rating is insufficient to determine feasibility. Before choosing model size or enabling training, measure GPU model, VRAM, memory bandwidth, supported precision and sustained training throughput. A model may fit for inference but not for training.
-- Model initialization, upload, training and generation are separate operations and should report their own progress and errors. The initializer must not claim that a model has been trained merely because its weights have been created or downloaded.
-
-
-### Scope clarification — no bundled foundation model
-
-The current delivery does not download, bundle, or select a pretrained foundation model. The initializer creates randomly initialized weights for implemented architectures. The model-library import path may accept user-trained or user-pretrained checkpoints only when they conform to a registered, versioned artifact contract and the backend has a loader for that architecture. Unsupported third-party formats must be rejected with a clear compatibility error rather than stored as if they were trainable.
-
-## PR #6 implementation notes — model initializer
-
-- Added a standalone Initialize Model page for the currently executable Spectral Analysis model. It supports zero or seeded small-random initialization, exposes FFT configuration, calculates the actual spectral mean-vector parameter count and raw float32 storage size, and downloads a versioned artifact compatible with the existing model-library import endpoint.
-- Full-Song remains explicitly disabled in the initializer. This is intentional: no Full-Song architecture, tensor/checkpoint format, model implementation or training backend exists yet. Enabling a dropdown option before those pieces exist would create artifacts the server cannot validate or train.
-- The initializer runs in the browser only for this small spectral artifact. It does not allocate or serialize large neural-network tensors in browser memory.
-- Users can import compatible model artifacts they have already pretrained using the existing Model library import workflow. The current backend only validates and executes Spectral Analysis artifacts; arbitrary external neural checkpoints are not yet supported.
-
-
-## Model execution runtime abstraction
-
-The backend now dispatches training and generation through a model-runtime registry rather than calling Spectral Analysis directly from the HTTP handlers. Each runtime owns its opaque weight validation, training operation, generation operation and output sample rate. The currently registered executable runtime is Spectral Analysis only. Adding another model family requires a runtime implementation and a corresponding artifact/preprocessing contract; Full-Song remains unavailable until those components and its actual GPU implementation exist.
-
-The runtime abstraction is an extension point, not a claim that arbitrary external checkpoint formats can already be executed. Uploaded models must still use a model type and weight schema registered by this backend.
+- [x] Typed artifact envelope and model registry/runtime extension point.
+- [x] Spectral Analysis runtime, model library, initializer, and model-type-aware UI/API.
+- [ ] Select and prototype the neural audio representation, architecture and data contract.
+- [ ] Implement binary neural artifacts, initialization and supported import.
+- [ ] Implement real neural GPU training runtime and resumable jobs.
+- [ ] Implement reproducible dataset ingestion and preprocessing.
+- [ ] Implement neural inference, codec decoding and long-form generation.
+- [ ] Integrate the complete neural lifecycle into the UI.
+- [ ] Complete supported-hardware, end-to-end and listening validation.
