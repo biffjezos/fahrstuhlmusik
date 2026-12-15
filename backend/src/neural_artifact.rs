@@ -1,17 +1,18 @@
-//! Safe, versioned Full-Song neural weight artifacts.
-//!
-//! The FSTENSOR1 container is a JSON manifest followed by a little-endian
-//! float32 parameter tensor. It never deserializes executable/pickle content.
+//! Full-Song weights stored in the interoperable Hugging Face Safetensors format.
+//! Architecture metadata is stored in Safetensors' string metadata map; tensor
+//! payloads are validated against the Rust architecture contract before use.
 use crate::generator_architecture::{GeneratorConfig, Precision};
 use anyhow::{anyhow, Context, Result};
+use safetensors::{Dtype, SafeTensors, TensorView, serialize_to_file};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{fs::{self, File}, io::{Read, Write, BufReader, BufWriter}, path::Path, sync::atomic::{AtomicU64, Ordering}};
+use std::{collections::HashMap, fs, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
 
-const MAGIC: &[u8; 8] = b"FSTENSR1";
 const FORMAT_VERSION: u32 = 1;
-const MAX_HEADER: usize = 1024 * 1024;
-const MAX_PARAMETERS: u64 = 1_000_000_000;
+const MAX_PARAMETERS: u64 = 130_000_000;
+const MAX_ARTIFACT_BYTES: u64 = 512 * 1024 * 1024;
+const TENSOR_NAME: &str = "flat_parameters_v1";
+const MANIFEST_KEY: &str = "fahrstuhl_manifest";
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -48,20 +49,17 @@ fn safe_id(value: &str) -> bool {
     !value.is_empty() && value.len() <= 96
         && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
-fn digest_file(path: &Path) -> Result<String> {
-    let mut file = File::open(path)?;
-    let mut hash = Sha256::new();
-    let mut buffer = [0u8; 1024 * 1024];
-    loop { let n = file.read(&mut buffer)?; if n == 0 { break; } hash.update(&buffer[..n]); }
-    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+fn digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
+fn digest_file(path: &Path) -> Result<String> { Ok(digest(&fs::read(path)?)) }
 fn next_random(state: &mut u64) -> u64 {
     *state ^= *state >> 12; *state ^= *state << 25; *state ^= *state >> 27;
     state.wrapping_mul(0x2545_f491_4f6c_dd1d)
 }
-fn write_payload(path: &Path, config: &GeneratorConfig, parameters: u64, seed: u64) -> Result<()> {
-    let file = File::options().write(true).create_new(true).open(path)?;
-    let mut writer = BufWriter::with_capacity(1024 * 1024, file);
+fn initialized_payload(config: &GeneratorConfig, parameters: u64, seed: u64) -> Result<Vec<u8>> {
+    let capacity = usize::try_from(parameters.checked_mul(4).ok_or_else(|| anyhow!("Tensor size overflow."))?)
+        .context("Tensor does not fit address space.")?;
     let scale = (2.0f32 / config.hidden_size.max(1) as f32).sqrt();
     let d = u64::from(config.hidden_size);
     let f = u64::from(config.feed_forward_size);
@@ -71,125 +69,108 @@ fn write_payload(path: &Path, config: &GeneratorConfig, parameters: u64, seed: u
     let memory_start = embeddings + u64::from(config.layers) * block_size;
     let memory_block_start = memory_start + u64::from(config.memory_tokens) * d;
     let mut state = seed.max(1);
-    let mut buffer = Vec::with_capacity(256 * 1024);
+    let mut buffer = Vec::with_capacity(capacity);
     for index in 0..parameters {
         let layers_end = embeddings + u64::from(config.layers) * block_size;
         let is_norm = if (embeddings..layers_end).contains(&index) {
             (index - embeddings) % block_size >= matrix_parameters
         } else if index >= memory_block_start {
             (index - memory_block_start) >= matrix_parameters
-        } else {
-            false
-        };
+        } else { false };
         let value = if is_norm { 1.0 } else {
             let bits = (next_random(&mut state) >> 40) as u32;
-            let unit = bits as f32 / 16_777_215.0;
-            (unit * 2.0 - 1.0) * scale
+            (bits as f32 / 16_777_215.0 * 2.0 - 1.0) * scale
         };
         buffer.extend_from_slice(&value.to_le_bytes());
-        if buffer.len() >= 256 * 1024 { writer.write_all(&buffer)?; buffer.clear(); }
     }
-    if !buffer.is_empty() { writer.write_all(&buffer)?; }
-    writer.flush()?; writer.get_ref().sync_all()?;
-    Ok(())
+    Ok(buffer)
 }
 
 pub fn initialize(root: &Path, model_id: &str, config: GeneratorConfig, seed: u64) -> Result<ArtifactReceipt> {
     if !safe_id(model_id) { return Err(anyhow!("Model ID must contain only ASCII letters, digits, '-' or '_' and be at most 96 characters.")); }
     config.validate()?;
-    if config.precision != Precision::Float32 { return Err(anyhow!("FSTENSOR1 currently stores float32 weights only; select float32 precision.")); }
+    if config.precision != Precision::Float32 { return Err(anyhow!("Safetensors Full-Song initialization currently stores float32 weights only.")); }
     let parameter_count = config.parameter_count()?;
-    if parameter_count == 0 || parameter_count > MAX_PARAMETERS { return Err(anyhow!("Parameter count exceeds the safe artifact limit.")); }
+    if parameter_count == 0 || parameter_count > MAX_PARAMETERS { return Err(anyhow!("Parameter count exceeds the bounded Safetensors artifact limit.")); }
+    let payload = initialized_payload(&config, parameter_count, seed)?;
+    let payload_sha256 = digest(&payload);
     let directory = root.join("models").join("full-song").join(model_id);
     fs::create_dir_all(&directory)?;
     let nonce = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let payload_temp = directory.join(format!(".payload-{}-{nonce}.tmp", std::process::id()));
-    let artifact_temp = directory.join(format!(".artifact-{}-{nonce}.tmp", std::process::id()));
-    let result = (|| {
-        write_payload(&payload_temp, &config, parameter_count, seed)?;
-        let payload_sha256 = digest_file(&payload_temp)?;
-        let payload_bytes = parameter_count.checked_mul(4).ok_or_else(|| anyhow!("Payload size overflow."))?;
-        let manifest = NeuralArtifactManifest {
-            format: "fahrstuhl-fstensor".to_owned(), format_version: FORMAT_VERSION,
-            model_id: model_id.to_owned(), architecture_id: config.architecture_id.clone(),
-            codec_id: config.codec_id.clone(), codec_format_version: config.codec_format_version,
-            tensor_name: "flat_parameters_v1".to_owned(), tensor_dtype: "float32_le".to_owned(),
-            tensor_shape: vec![parameter_count], parameter_count, payload_bytes, payload_sha256,
-            initialization: InitializationInfo { scheme: "seeded-xorshift64star-uniform-v1".to_owned(), seed },
-            config,
-        };
-        let header = serde_json::to_vec(&manifest)?;
-        if header.is_empty() || header.len() > MAX_HEADER { return Err(anyhow!("Artifact manifest exceeds header size limit.")); }
-        let output = File::options().write(true).create_new(true).open(&artifact_temp)?;
-        let mut writer = BufWriter::new(output);
-        writer.write_all(MAGIC)?;
-        writer.write_all(&(header.len() as u32).to_le_bytes())?;
-        writer.write_all(&header)?;
-        let mut input = BufReader::new(File::open(&payload_temp)?);
-        std::io::copy(&mut input, &mut writer)?;
-        writer.flush()?; writer.get_ref().sync_all()?; drop(writer);
-        let destination = directory.join("weights.fst");
-        fs::rename(&artifact_temp, &destination)?;
-        let _ = fs::remove_file(&payload_temp);
+    let temporary = directory.join(format!(".artifact-{}-{nonce}.safetensors.tmp", std::process::id()));
+    let destination = directory.join("weights.safetensors");
+    let manifest = NeuralArtifactManifest {
+        format: "safetensors".to_owned(), format_version: FORMAT_VERSION,
+        model_id: model_id.to_owned(), architecture_id: config.architecture_id.clone(),
+        codec_id: config.codec_id.clone(), codec_format_version: config.codec_format_version,
+        tensor_name: TENSOR_NAME.to_owned(), tensor_dtype: "F32".to_owned(),
+        tensor_shape: vec![parameter_count], parameter_count, payload_bytes: (payload.len()) as u64,
+        payload_sha256, initialization: InitializationInfo {
+            scheme: "seeded-xorshift64star-uniform-v1".to_owned(), seed
+        }, config,
+    };
+    let metadata_json = serde_json::to_string(&manifest)?;
+    let mut metadata = HashMap::new();
+    metadata.insert(MANIFEST_KEY.to_owned(), metadata_json);
+    let shape = vec![usize::try_from(parameter_count)?];
+    let tensor = TensorView::new(Dtype::F32, shape, &payload)?;
+    let result = (|| -> Result<ArtifactReceipt> {
+        serialize_to_file(vec![(TENSOR_NAME, tensor)], Some(metadata), &temporary)
+            .context("Could not serialize Safetensors model weights")?;
+        let size = fs::metadata(&temporary)?.len();
+        if size > MAX_ARTIFACT_BYTES { return Err(anyhow!("Safetensors artifact exceeds the configured size limit.")); }
+        fs::rename(&temporary, &destination)?;
         let artifact_bytes = fs::metadata(&destination)?.len();
         let artifact_sha256 = digest_file(&destination)?;
         Ok(ArtifactReceipt { manifest, artifact_path: destination.to_string_lossy().into_owned(), artifact_bytes, artifact_sha256 })
     })();
-    if result.is_err() { let _ = fs::remove_file(&payload_temp); let _ = fs::remove_file(&artifact_temp); }
+    if result.is_err() { let _ = fs::remove_file(&temporary); }
     result
 }
 
 pub fn validate(path: &Path, expected_model_id: Option<&str>) -> Result<NeuralArtifactManifest> {
-    let mut reader = BufReader::new(File::open(path).with_context(|| format!("Cannot open artifact {}", path.display()))?);
-    let mut magic = [0u8; 8]; reader.read_exact(&mut magic)?;
-    if &magic != MAGIC { return Err(anyhow!("Invalid FSTENSOR1 magic.")); }
-    let mut length = [0u8; 4]; reader.read_exact(&mut length)?;
-    let header_len = u32::from_le_bytes(length) as usize;
-    if header_len == 0 || header_len > MAX_HEADER { return Err(anyhow!("Invalid artifact header length.")); }
-    let mut header = vec![0u8; header_len]; reader.read_exact(&mut header)?;
-    let manifest: NeuralArtifactManifest = serde_json::from_slice(&header)?;
-    if manifest.format != "fahrstuhl-fstensor" || manifest.format_version != FORMAT_VERSION
+    let size = fs::metadata(path).with_context(|| format!("Cannot stat artifact {}", path.display()))?.len();
+    if size == 0 || size > MAX_ARTIFACT_BYTES { return Err(anyhow!("Safetensors artifact size is outside the permitted range.")); }
+    let bytes = fs::read(path).with_context(|| format!("Cannot read artifact {}", path.display()))?;
+    let tensors = SafeTensors::deserialize(&bytes).context("Invalid Safetensors container")?;
+    let metadata = tensors.metadata().as_ref()
+        .and_then(|values| values.get(MANIFEST_KEY))
+        .ok_or_else(|| anyhow!("Safetensors metadata does not contain the Full-Song manifest."))?;
+    let manifest: NeuralArtifactManifest = serde_json::from_str(metadata)?;
+    if manifest.format != "safetensors" || manifest.format_version != FORMAT_VERSION
         || manifest.architecture_id != crate::generator_architecture::ARCHITECTURE_ID
         || manifest.codec_id != crate::codec_runtime::CODEC_ID || manifest.codec_format_version != 1
-        || manifest.tensor_dtype != "float32_le" || manifest.tensor_name != "flat_parameters_v1"
+        || manifest.tensor_dtype != "F32" || manifest.tensor_name != TENSOR_NAME
         || manifest.parameter_count == 0 || manifest.parameter_count > MAX_PARAMETERS
         || manifest.tensor_shape != vec![manifest.parameter_count]
         || manifest.payload_bytes != manifest.parameter_count * 4
         || manifest.config.parameter_count()? != manifest.parameter_count
         || manifest.config.precision != Precision::Float32
         || expected_model_id.is_some_and(|id| id != manifest.model_id) {
-        return Err(anyhow!("Artifact manifest is incompatible with the supported Full-Song architecture."));
+        return Err(anyhow!("Safetensors manifest is incompatible with the supported Full-Song architecture."));
     }
-    let mut hash = Sha256::new();
-    let mut remaining = manifest.payload_bytes;
-    let mut buffer = [0u8; 1024 * 1024];
-    while remaining > 0 {
-        let wanted = remaining.min(buffer.len() as u64) as usize;
-        reader.read_exact(&mut buffer[..wanted])?;
-        hash.update(&buffer[..wanted]);
-        remaining -= wanted as u64;
+    if tensors.len() != 1 || !tensors.names().contains(&TENSOR_NAME) {
+        return Err(anyhow!("Safetensors must contain exactly the expected Full-Song parameter tensor."));
     }
-    let actual: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    if actual != manifest.payload_sha256 { return Err(anyhow!("Artifact tensor payload SHA-256 mismatch.")); }
-    let mut trailing = [0u8; 1];
-    if reader.read(&mut trailing)? != 0 { return Err(anyhow!("Unexpected trailing bytes after tensor payload.")); }
+    let tensor = tensors.tensor(TENSOR_NAME)?;
+    if tensor.dtype() != Dtype::F32 || tensor.shape() != [usize::try_from(manifest.parameter_count)?] {
+        return Err(anyhow!("Safetensors tensor dtype or shape does not match the manifest."));
+    }
+    if digest(tensor.data()) != manifest.payload_sha256 {
+        return Err(anyhow!("Safetensors parameter tensor SHA-256 mismatch."));
+    }
     Ok(manifest)
 }
-
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::generator_architecture::ARCHITECTURE_ID;
-
     fn small_config() -> GeneratorConfig {
-        GeneratorConfig {
-            layers: 2, hidden_size: 128, attention_heads: 8,
+        GeneratorConfig { layers: 2, hidden_size: 128, attention_heads: 8,
             feed_forward_size: 256, context_frames: 300, chunk_frames: 300,
-            memory_tokens: 8, ..GeneratorConfig::default()
-        }
+            memory_tokens: 8, ..GeneratorConfig::default() }
     }
-
     #[test]
     fn seeded_initialization_is_reproducible_and_validates() {
         let root = std::env::temp_dir().join(format!("full-song-artifact-{}", std::process::id()));
@@ -202,7 +183,6 @@ mod tests {
         assert_eq!(first.artifact_sha256, second.artifact_sha256);
         let _ = fs::remove_dir_all(root);
     }
-
     #[test]
     fn rejects_wrong_identity_and_corrupt_payload() {
         let root = std::env::temp_dir().join(format!("full-song-artifact-corrupt-{}", std::process::id()));
