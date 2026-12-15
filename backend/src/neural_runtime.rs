@@ -293,8 +293,11 @@ pub fn sample_codebook(
     {
         return Err(anyhow!("Sampling temperature or top-p is outside its supported range."));
     }
+    // Match the common CLI convention: zero temperature requests greedy
+    // decoding and is represented as `None` in Candle's sampling API.
+    let effective_temperature = temperature.filter(|value| *value > 0.0);
     let mut processor = candle_transformers::generation::LogitsProcessor::new(
-        seed, temperature, top_p,
+        seed, effective_temperature, top_p,
     );
     let token = processor.sample(logits)?;
     u16::try_from(token).map_err(|_| anyhow!("Sampled codebook index exceeds u16."))
