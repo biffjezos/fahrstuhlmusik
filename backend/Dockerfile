@@ -1,4 +1,3 @@
-
 # syntax=docker/dockerfile:1
 
 # --- Builder stage ---
@@ -8,6 +7,7 @@ WORKDIR /src
 
 COPY Cargo.* ./
 COPY src ./src
+# Worker scripts are resolved relative to CARGO_MANIFEST_DIR at runtime.
 COPY python ./python
 
 RUN cargo generate-lockfile \
@@ -16,15 +16,29 @@ RUN cargo generate-lockfile \
 
 # --- Runtime stage ---
 FROM --platform=linux/amd64 nvidia/cuda:12.9.2-devel-ubuntu22.04
+
+ARG PYTORCH_INDEX_URL=https://download.pytorch.org/whl/cu128
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         bash \
         curl \
         ca-certificates \
         libvulkan1 \
+        libgomp1 \
         python3 \
-        python3-pip \
+        python3-venv \
     && rm -rf /var/lib/apt/lists/*
+
+# Install a self-contained Python environment for the transitional EnCodec
+# and Full-Song workers. Override PYTORCH_INDEX_URL for a different supported
+# CPU/CUDA wheel channel when building a deployment image.
+RUN python3 -m venv /opt/venv \
+    && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
+    && /opt/venv/bin/pip install --no-cache-dir torch torchaudio --index-url "${PYTORCH_INDEX_URL}" \
+    && /opt/venv/bin/pip install --no-cache-dir -r /src/python/requirements-codec.txt
+
+ENV PATH="/opt/venv/bin:${PATH}"
 
 # Install cloudflared for AMD64
 RUN curl -fsSL \
@@ -35,27 +49,23 @@ RUN curl -fsSL \
 
 WORKDIR /app
 
-# The Rust binary resolves worker scripts relative to its compile-time
-# CARGO_MANIFEST_DIR (/src). Keep that path available in the runtime image.
-COPY --from=builder /src/python /src/python
-RUN python3 -m pip install --break-system-packages --no-cache-dir \
-    -r /src/python/requirements-codec.txt
-
-# Copy backend
+# Copy backend binary and the Python workers at the exact paths used by
+# env!("CARGO_MANIFEST_DIR") in the compiled backend.
 COPY --from=builder \
     /src/target/release/trip-hop-backend \
     /app/trip-hop-backend
+COPY --from=builder /src/python /src/python
 
-# Copy and normalize entrypoint
+# Normalize the entrypoint line endings and permissions.
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
     && chmod 755 /usr/local/bin/docker-entrypoint.sh
 
 ENV PORT=8080 \
-    DATA_DIR=/app/data
+    DATA_DIR=/app/data \
+    CODEC_PYTHON=python3
 
 EXPOSE 8080
 
-# Explicitly invoke Bash instead of relying on the shebang
 ENTRYPOINT ["/bin/bash", "/usr/local/bin/docker-entrypoint.sh"]
