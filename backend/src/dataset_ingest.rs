@@ -260,7 +260,16 @@ mod tests {
         let bytes=fs::read(&wav_path).await.unwrap();
         let digest=hex_digest(&Sha256::digest(&bytes));
         let item=fixture_item(digest);
-        let receipt=ingest(Body::from(bytes.clone()),&root,"fixture-set",&item).await.unwrap();
+        let manifest=DatasetManifest { manifest_version:DATASET_MANIFEST_VERSION,dataset_id:"fixture-set".into(),
+            description:"synthetic WAV ingestion test".into(),items:vec![
+                item.clone(),
+                DatasetItem { item_id:"validation".into(),audio_sha256:"b".repeat(64),split:DatasetSplit::Validation,..item.clone() },
+                DatasetItem { item_id:"test".into(),audio_sha256:"c".repeat(64),split:DatasetSplit::Test,..item.clone() }
+            ] };
+        // Upload and status APIs require a previously validated, persisted manifest.
+        save_manifest(&root,&manifest).await.unwrap();
+        let declared=load_manifest_item(&root,"fixture-set","wav-fixture").await.unwrap();
+        let receipt=ingest(Body::from(bytes.clone()),&root,"fixture-set",&declared).await.unwrap();
         assert_eq!(receipt.bytes,bytes.len() as u64);
         assert!(root.join(&receipt.object_key).exists());
         let receipt_path=root.join("records/fixture-set/wav-fixture.json");
