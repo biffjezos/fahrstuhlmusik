@@ -43,10 +43,7 @@ impl SequencePacker {
         self.token_count += 1;
         if self.current.len() == self.max_sequence_tokens {
             self.sequence_count += 1;
-            Some(std::mem::replace(
-                &mut self.current,
-                Vec::with_capacity(self.max_sequence_tokens),
-            ))
+            Some(std::mem::take(&mut self.current))
         } else {
             None
         }
@@ -60,13 +57,10 @@ impl SequencePacker {
         }
         self.sequence_count += 1;
         self.final_sequence_tokens = self.current.len();
-        Some(std::mem::replace(
-            &mut self.current,
-            Vec::with_capacity(self.max_sequence_tokens),
-        ))
+        Some(std::mem::take(&mut self.current))
     }
 
-    pub fn summary(&self) -> PackingSummary {
+    /// Reuse a completed chunk buffer to avoid allocating once per sequence.\n    pub fn recycle(&mut self, mut sequence: Vec<u32>) {\n        sequence.clear();\n        if self.current.is_empty() {\n            self.current = sequence;\n        }\n    }\n\n    pub fn summary(&self) -> PackingSummary {
         PackingSummary {
             sequence_count: self.sequence_count,
             token_count: self.token_count,
