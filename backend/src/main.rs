@@ -175,6 +175,10 @@ impl GpuEngine {
         let bins = model.bins;
 
         let frame_count = frames.len();
+        if model.frames_learned > i32::MAX as usize
+            || frame_count > i32::MAX as usize - model.frames_learned {
+            return Err(anyhow!("The cumulative training frame count exceeds the CUDA kernel's supported integer range."));
+        }
 
         let flat: Vec<f32> = frames
             .iter()
@@ -346,6 +350,78 @@ impl GpuEngine {
     }
 }
 
+
+/// Model-specific execution contract. Each model family owns its weight schema,
+/// validation, training and generation implementation; HTTP handlers only
+/// dispatch through this interface. New model families can be added without
+/// adding model-specific branches to the request handlers.
+trait ModelRuntime: Send + Sync {
+    fn model_type(&self) -> ModelType;
+    fn sample_rate(&self) -> u32;
+    fn validate_weights(&self, weights: &serde_json::Value) -> Result<()>;
+    fn train(&self, gpu: &GpuEngine, weights: &mut serde_json::Value, frames: &[Vec<f32>]) -> Result<()>;
+    fn generate(&self, gpu: &GpuEngine, weights: &serde_json::Value, seconds: f32, temperature: f32) -> Result<Vec<f32>>;
+}
+
+struct SpectralAnalysisRuntime;
+
+impl ModelRuntime for SpectralAnalysisRuntime {
+    fn model_type(&self) -> ModelType { ModelType::SpectralAnalysis }
+    fn sample_rate(&self) -> u32 { 22050 }
+
+    fn validate_weights(&self, weights: &serde_json::Value) -> Result<()> {
+        let model: Model = serde_json::from_value(weights.clone())?;
+        if !valid_spectral_model(&model) {
+            return Err(anyhow!("Invalid Spectral Analysis weights."));
+        }
+        Ok(())
+    }
+
+    fn train(&self, gpu: &GpuEngine, weights: &mut serde_json::Value, frames: &[Vec<f32>]) -> Result<()> {
+        let mut model: Model = serde_json::from_value(weights.clone())?;
+        if !valid_spectral_model(&model) {
+            return Err(anyhow!("Invalid Spectral Analysis weights."));
+        }
+        gpu.train(&mut model, frames)?;
+        *weights = serde_json::to_value(model)?;
+        Ok(())
+    }
+
+    fn generate(&self, gpu: &GpuEngine, weights: &serde_json::Value, seconds: f32, temperature: f32) -> Result<Vec<f32>> {
+        let model: Model = serde_json::from_value(weights.clone())?;
+        if !valid_spectral_model(&model) {
+            return Err(anyhow!("Invalid Spectral Analysis weights."));
+        }
+        if model.frames_learned == 0 {
+            return Err(anyhow!("Train the model before generating audio."));
+        }
+        gpu.generate(&model, seconds, temperature)
+    }
+}
+
+#[derive(Clone)]
+struct ModelRuntimeRegistry {
+    runtimes: HashMap<ModelType, Arc<dyn ModelRuntime>>,
+}
+
+impl Default for ModelRuntimeRegistry {
+    fn default() -> Self {
+        let spectral: Arc<dyn ModelRuntime> = Arc::new(SpectralAnalysisRuntime);
+        Self { runtimes: HashMap::from([(spectral.model_type(), spectral)]) }
+    }
+}
+
+impl ModelRuntimeRegistry {
+    fn resolve(&self, model_type: ModelType) -> Result<Arc<dyn ModelRuntime>> {
+        self.runtimes.get(&model_type).cloned()
+            .ok_or_else(|| anyhow!("Model type '{}' has no registered execution runtime.", model_type.as_str()))
+    }
+
+    fn supports(&self, model_type: ModelType) -> bool {
+        self.runtimes.contains_key(&model_type)
+    }
+}
+
 #[derive(Clone)]
 struct AppState {
     model: Arc<RwLock<Model>>,
@@ -353,6 +429,7 @@ struct AppState {
     token: Option<String>,
     path: PathBuf,
     registry: Arc<ModelRegistry>,
+    runtimes: Arc<ModelRuntimeRegistry>,
     library: ModelLibrary,
     active_model_id: Arc<RwLock<String>>,
     training_sessions: Arc<RwLock<HashMap<String, TrainingSession>>>,
@@ -386,6 +463,9 @@ async fn create_training_session(
     };
     if let Err(error) = s.registry.resolve(request.model_type) {
         return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_TYPE_UNAVAILABLE", error);
+    }
+    if let Err(error) = s.runtimes.resolve(request.model_type) {
+        return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_RUNTIME_UNAVAILABLE", format!("{error:#}"));
     }
     if let Err(error) = request.preprocessing.validate() {
         return api_error(StatusCode::BAD_REQUEST, "INVALID_PREPROCESSING", format!("{error:#}"));
@@ -422,7 +502,13 @@ fn model_artifact(model: &Model, model_id: &str) -> Result<ModelArtifact> {
         model_type: ModelType::SpectralAnalysis,
         name: "Spectral Analysis".into(),
         created_at: None,
-        training: TrainingMetadata::default(),
+        training: TrainingMetadata {
+            sample_rate: Some(22050),
+            fft_size: Some(((model.bins - 1) * 2) as u32),
+            hop_size: Some(((model.bins - 1) / 2) as u32),
+            dataset_description: None,
+            parameters: Default::default(),
+        },
         weights: serde_json::to_value(model)?,
     })
 }
@@ -731,10 +817,23 @@ async fn train(
         };
     }
 
-    // The actual numerical training runs exclusively on CUDA.
-    if let Err(e) = s.gpu.train(&mut model, &req.frames) {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "CUDA_TRAINING_FAILED", format!("CUDA training failed: {e:#}"));
+    // Dispatch through the registered model runtime. The handler does not
+    // know the model's internal weight schema or training implementation.
+    let runtime = match s.runtimes.resolve(req.model_type) {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_RUNTIME_UNAVAILABLE", format!("{error:#}")),
+    };
+    let mut weights = match serde_json::to_value(&*model) {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "MODEL_SERIALIZATION_FAILED", format!("{error:#}")),
+    };
+    if let Err(e) = runtime.train(&s.gpu, &mut weights, &req.frames) {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "MODEL_TRAINING_FAILED", format!("{} training failed: {e:#}", req.model_type.as_str()));
     }
+    *model = match serde_json::from_value(weights) {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "MODEL_DESERIALIZATION_FAILED", format!("{error:#}")),
+    };
 
     let version = model.version;
     let frames_learned = req.frames.len();
@@ -795,41 +894,40 @@ async fn generate(
         return StatusCode::UNAUTHORIZED.into_response();
     }
 
-    if let Err(error) = s.registry.resolve(ModelType::SpectralAnalysis) {
-        return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_TYPE_UNAVAILABLE", error);
-    }
     let active_id = s.active_model_id.read().await.clone();
-    let model = if req.model_id == active_id {
-        s.model.read().await.clone()
+    let (model_type, weights) = if req.model_id == active_id {
+        let model = s.model.read().await.clone();
+        (ModelType::SpectralAnalysis, match serde_json::to_value(model) {
+            Ok(value) => value,
+            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "MODEL_SERIALIZATION_FAILED", format!("{error:#}")),
+        })
     } else {
         let artifact = match s.library.get(&req.model_id, &s.registry) {
             Ok(value) => value,
             Err(error) => return api_error(StatusCode::NOT_FOUND, "MODEL_NOT_FOUND", format!("{error:#}")),
         };
-        if artifact.model_type != ModelType::SpectralAnalysis {
-            return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_TYPE_UNAVAILABLE", "The selected trained model type cannot generate audio on this backend.");
-        }
-        match serde_json::from_value::<Model>(artifact.weights) {
-            Ok(value) if valid_spectral_model(&value) => value,
-            _ => return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_WEIGHTS", "The selected model contains invalid Spectral Analysis weights."),
-        }
+        (artifact.model_type, artifact.weights)
     };
 
-    if model.frames_learned == 0 {
-        return api_error(StatusCode::CONFLICT, "MODEL_NOT_TRAINED", "Train the model first");
+    let runtime = match s.runtimes.resolve(model_type) {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_RUNTIME_UNAVAILABLE", format!("{error:#}")),
+    };
+    if let Err(error) = runtime.validate_weights(&weights) {
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_WEIGHTS", format!("{error:#}"));
     }
 
     let seconds = req.seconds.unwrap_or(12.0).clamp(2.0, 60.0);
     let temperature = req.temperature.unwrap_or(0.8).clamp(0.1, 2.0);
 
-    let audio = match s.gpu.generate(&model, seconds, temperature) {
+    let audio = match runtime.generate(&s.gpu, &weights, seconds, temperature) {
         Ok(audio) => audio,
         Err(e) => {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "CUDA_GENERATION_FAILED", format!("CUDA generation failed: {e:#}"));
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "MODEL_GENERATION_FAILED", format!("{} generation failed: {e:#}", model_type.as_str()));
         }
     };
 
-    let wav = match write_wav(&audio, 22050) {
+    let wav = match write_wav(&audio, runtime.sample_rate()) {
         Ok(wav) => wav,
         Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "WAV_ENCODING_FAILED", format!("WAV encoding failed: {e:#}")),
     };
@@ -881,6 +979,7 @@ async fn main() -> Result<()> {
         token: std::env::var("API_TOKEN").ok(),
         path,
         registry: Arc::new(ModelRegistry::default()),
+        runtimes: Arc::new(ModelRuntimeRegistry::default()),
         library: ModelLibrary::new(&data_dir),
         active_model_id: Arc::new(RwLock::new(active_model_id)),
         training_sessions: Arc::new(RwLock::new(HashMap::new())),
@@ -947,6 +1046,33 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
+
+
+#[cfg(test)]
+mod model_runtime_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn runtime_registry_exposes_every_executable_model_type() {
+        let runtimes = ModelRuntimeRegistry::default();
+        assert!(runtimes.supports(ModelType::SpectralAnalysis));
+        assert!(!runtimes.supports(ModelType::FullSong));
+        assert_eq!(runtimes.resolve(ModelType::SpectralAnalysis).unwrap().sample_rate(), 22050);
+        assert!(runtimes.resolve(ModelType::FullSong).is_err());
+    }
+
+    #[test]
+    fn spectral_runtime_validates_opaque_weight_payloads() {
+        let runtime = SpectralAnalysisRuntime;
+        let valid = json!({
+            "version": 0, "bins": 3, "mean": [0.0, 0.1, 0.2],
+            "transitions": [], "frames_learned": 0
+        });
+        assert!(runtime.validate_weights(&valid).is_ok());
+        assert!(runtime.validate_weights(&json!({"unexpected": true})).is_err());
+    }
+}
 
 #[cfg(test)]
 mod preprocessing_config_tests {
