@@ -134,6 +134,12 @@ mod tests {
         let decoded = WavReader::open(output).unwrap();
         assert_eq!(decoded.spec().sample_format, SampleFormat::Float);
         assert_eq!(decoded.duration(), 1600);
+        let mut decoded = decoded;
+        let samples = decoded.samples::<f32>().collect::<std::result::Result<Vec<_>, _>>().unwrap();
+        assert_eq!(samples.len(), 3200);
+        assert!(samples[0] > 0.0);
+        assert!(samples[1] < 0.0);
+        assert_ne!(samples[0], samples[1], "left and right channels must remain distinct");
         std::fs::remove_dir_all(root).unwrap();
     }
 }
