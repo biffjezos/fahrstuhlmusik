@@ -1,6 +1,6 @@
 # Full-Song Generator Architecture v1
 
-Status: **specified; neural training and inference are not implemented**.
+Status: **architecture specified; experimental PyTorch training worker implemented; CUDA acceptance validation and inference/decoding remain outstanding**.
 
 This document defines the first generator architecture against the selected EnCodec token contract. It is intentionally device-independent: dimensions and precision are configuration values, and the report endpoint exposes estimates without claiming a particular machine can run them.
 
@@ -15,7 +15,7 @@ Use a causal decoder-only frame Transformer with a shared temporal trunk and fou
 - **Long-form generation:** generate in 300-frame (2-second) chunks. Each chunk attends to a rolling 4,500-frame (30-second) acoustic context plus 256 recurrent memory tokens. A learned memory-update block compresses chunk information into the memory state at chunk boundaries so the model can retain arrangement context beyond the local acoustic window. The same state is carried across the complete track.
 - **Sampling:** sample each codebook head at each frame using configurable temperature/top-k/top-p controls; decode the resulting ordered frame stream through the exact EnCodec codec/version recorded in the artifact.
 
-The recurrent memory state is model state, not a second codec or an independent audio token stream. Training examples must preserve song order and chunk boundaries so memory updates can be teacher-forced consistently. Task 3 will define the exact memory targets, chunk masks, padding, BOS/EOS behavior, and conditioning alignment before any training runtime is built.
+The recurrent memory state is model state, not a second codec or an independent audio token stream. Training examples preserve song order and 300-frame chunk boundaries, define BOS/EOS sentinels, next-frame labels, loss/attention masks, padding ID, and conditioning alignment. The terminal EOS sentinel is masked from the 1,024-way codebook loss. No latent memory targets are fabricated: the PyTorch training worker computes audio-conditioned memory updates and carries detached memory state across consecutive chunks. The worker is experimental; CUDA loss-reduction, restart recovery, and inference/codec decoding remain unverified or unimplemented.
 
 ## Reference configuration
 
