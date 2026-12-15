@@ -677,7 +677,7 @@ $("loadModel").onclick = async () => {
   } catch (error) {
     status(
       "modelStatus",
-      `Model upload failed: ${error.message}`,
+      `Model upload failed: ${error.message}${/HTTP 400/.test(error.message) ? " · This endpoint accepts Spectral Analysis JSON models only. Import Full-Song .safetensors files with the Full-Song artifact importer on the Training page." : ""}`,
       true
     );
   } finally {
