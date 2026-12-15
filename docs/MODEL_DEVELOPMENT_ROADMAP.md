@@ -13,7 +13,7 @@ The target is convincing, coherent long-form music. "Studio quality" is an evalu
 ## Design constraints and decisions
 
 1. Keep Spectral Analysis backward-compatible and independently usable.
-2. Implement one integrated, metadata-conditioned generative model initially. Do not require a separate learned structure-planner model; conditioning and data validation may be ordinary application code.
+2. Keep a distinct music-planning interface in the architecture (tempo, meter, harmony, motifs, instrumentation, energy, sections and duration). The first planner may be deterministic/application-level or integrated into the generator; add a separately learned planner only when listening tests show it improves coherence or controllability.
 3. Choose an audio token/codec representation and model architecture based on measured dataset, GPU, VRAM, context-length and quality constraints. Do not lock in a parameter count before benchmarks.
 4. No bundled pretrained foundation model is currently selected or available. The first neural implementation must support random initialization and training from scratch. A later compatible user-supplied pretrained checkpoint may be supported only after its architecture, dependencies, tensor format and loader are implemented and tested.
 5. Keep artifact manifests human-readable and tensor weights in a safe, versioned binary format. Validate all uploads server-side; never trust client parameter counts or tensor metadata.
@@ -25,7 +25,7 @@ The target is convincing, coherent long-form music. "Studio quality" is an evalu
 
 ### Step 1 — Select the neural representation, architecture, and data contract
 
-**Progress (2026-12-15):** A first versioned dataset-manifest contract now exists in `backend/src/dataset_manifest.rs`. It validates item identity, SHA-256 content hashes, duration/sample-rate/channel bounds, required provenance and rights-basis declarations, and train/validation/test splits; it rejects identical audio content crossing split boundaries. Unit tests cover the contract. This is metadata validation only: it does not decode or tokenize audio, verify a license, or establish that a user has legal rights. The manifest is not yet exposed as an API or wired into preprocessing/training.
+**Progress (2026-12-15):** A versioned dataset-manifest contract exists in `backend/src/dataset_manifest.rs`, with unit tests for required fields, hash shape, duplicate IDs, cross-split duplicate content, and required splits. The authenticated `POST /datasets/validate` endpoint now validates submitted manifests and returns corpus/split summaries. The request contract is documented in `docs/DATASET_MANIFEST.md`. These checks validate declarations only: the server does not yet ingest audio, recompute hashes, decode/tokenize files, or verify license claims. The manifest is not wired into preprocessing or training.
 
 **Still open:** The neural audio representation, codec/tokenizer, model architecture, conditioning schema, and target-hardware benchmark have not been selected. Do not treat this step as complete.
 
@@ -38,6 +38,8 @@ The target is convincing, coherent long-form music. "Studio quality" is an evalu
 - Record architecture and representation decisions, licenses/dependencies, reproducible preprocessing versions, and benchmark results in project documentation.
 
 **Acceptance criteria:** A documented first neural model and representation are selected; a small end-to-end data preparation prototype produces validated training examples; resource estimates are backed by measurements on target hardware; dataset rights and split rules are explicit.
+
+**Next engineering increment:** Implement server-side audio ingestion with streaming/chunked transfer, actual SHA-256 verification, decode/resample/channel normalization, durable source metadata, and resumable preprocessing. Then benchmark candidate codec/tokenizers and generator architectures on the same small, rights-cleared evaluation set before selecting the foundation model.
 
 ### Step 2 — Implement neural artifacts and model initialization/import
 
@@ -131,6 +133,7 @@ There is no bundled pretrained foundation model in the current application. The 
 Step 1 is **in progress**. The first metadata manifest contract and its unit tests are committed on the working branch, but no neural codec, model architecture, tokenizer, or end-to-end audio prototype has been selected or benchmarked.
 
 - [x] Add an initial versioned, rights-aware dataset manifest schema and validation tests.
+- [x] Expose authenticated metadata validation and document the manifest request/response contract.
 - [ ] Select and prototype the neural audio representation, architecture and data contract.
 - [ ] Implement binary neural artifacts, initialization and supported import.
 - [ ] Implement real neural GPU training runtime and resumable jobs.
