@@ -177,6 +177,9 @@ fn validate_worker_summary(summary: &WorkerSummary, spec: &CodecSpec) -> Result<
         || summary.tokens_per_second <= 0.0
         || !summary.runtime.operation_seconds.is_finite()
         || summary.runtime.operation_seconds <= 0.0
+        || !summary.runtime.audio_duration_seconds.is_finite()
+        || summary.runtime.audio_duration_seconds <= 0.0
+        || summary.runtime.peak_process_rss_bytes == 0
         || !summary.runtime.worker_total_seconds.is_finite()
         || summary.runtime.worker_total_seconds <= 0.0
         || !summary.runtime.realtime_factor.is_finite()
