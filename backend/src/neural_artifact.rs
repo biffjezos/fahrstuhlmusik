@@ -157,3 +157,45 @@ pub fn validate(path: &Path, expected_model_id: Option<&str>) -> Result<NeuralAr
     if reader.read(&mut trailing)? != 0 { return Err(anyhow!("Unexpected trailing bytes after tensor payload.")); }
     Ok(manifest)
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::generator_architecture::ARCHITECTURE_ID;
+
+    fn small_config() -> GeneratorConfig {
+        GeneratorConfig {
+            layers: 2, hidden_size: 128, attention_heads: 8,
+            feed_forward_size: 256, context_frames: 300, chunk_frames: 300,
+            memory_tokens: 8, ..GeneratorConfig::default()
+        }
+    }
+
+    #[test]
+    fn seeded_initialization_is_reproducible_and_validates() {
+        let root = std::env::temp_dir().join(format!("full-song-artifact-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let first = initialize(&root, "seeded-test", small_config(), 42).unwrap();
+        let checked = validate(Path::new(&first.artifact_path), Some("seeded-test")).unwrap();
+        assert_eq!(checked.architecture_id, ARCHITECTURE_ID);
+        assert_eq!(checked.parameter_count, first.manifest.parameter_count);
+        let second = initialize(&root, "seeded-test", small_config(), 42).unwrap();
+        assert_eq!(first.artifact_sha256, second.artifact_sha256);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rejects_wrong_identity_and_corrupt_payload() {
+        let root = std::env::temp_dir().join(format!("full-song-artifact-corrupt-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let receipt = initialize(&root, "corrupt-test", small_config(), 7).unwrap();
+        assert!(validate(Path::new(&receipt.artifact_path), Some("other-id")).is_err());
+        let mut bytes = fs::read(&receipt.artifact_path).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 0x01;
+        fs::write(&receipt.artifact_path, bytes).unwrap();
+        assert!(validate(Path::new(&receipt.artifact_path), Some("corrupt-test")).is_err());
+        let _ = fs::remove_dir_all(root);
+    }
+}
