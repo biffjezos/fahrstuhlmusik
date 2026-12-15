@@ -299,3 +299,35 @@ neural codec tokens, learned embeddings, or model-ready training tensors. They
 provide a stable data/conditioning contract while codec/tokenizer selection is
 pending. Do not feed these descriptors directly to a neural model. The JSONL
 index is regenerated atomically when preparation is repeated.
+
+
+## Codec candidate baseline evaluation v1
+
+After sequence examples have been prepared and all source items are ingested, run
+the authenticated reference evaluation:
+
+`POST /datasets/<dataset-id>/codec-evaluation/run`
+
+The endpoint verifies each manifest source through the existing canonical
+preprocessing path, then measures two deterministic 8-bit waveform baselines
+against the canonical mono 22.05 kHz signed-16-bit audio:
+
+- `linear-pcm8-baseline-v1`: uniform 8-bit scalar quantization.
+- `mu-law8-baseline-v1`: logarithmic 8-bit scalar companding.
+
+Per item and candidate, the report includes nominal bitrate, encoded byte count,
+signal-to-noise ratio (when defined), RMS and peak reconstruction error, and
+CPU encode/decode throughput. The report records source/canonical digests and
+the canonical preprocessing version so measurements can be traced to inputs.
+The operation runs in a blocking worker and does not modify source or canonical
+audio objects.
+
+**Selection boundary:** these are deliberately simple scalar quantizer
+baselines, not neural audio codecs, learned tokenizers, or suitable production
+music representations. They establish a reproducible lower-level reference
+for bitrate/distortion/throughput; they do not measure GPU codec performance,
+long-context token efficiency, perceptual music quality, or decode quality of a
+learned codec. Do not select a production codec or train a Full-Song model from
+these results. A learned codec comparison still requires a pinned candidate,
+its decoder, target-GPU measurements, and an evaluation corpus approved for
+that use. Human corpus review and rights clearance remain on hold as directed.
