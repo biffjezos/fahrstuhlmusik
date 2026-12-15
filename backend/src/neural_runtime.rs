@@ -77,7 +77,7 @@ pub fn frame_embeddings(
         let indices = Tensor::from_vec(safe_ids, sequence, device)?;
         let mask = Tensor::from_vec(mask, (sequence, 1), device)?;
         let embedded = table.index_select(&indices, 0)?.broadcast_mul(&mask)?;
-        combined = combined.add(&embedded)?;
+        combined = combined.broadcast_add(&embedded)?;
     }
     Ok(combined)
 }
