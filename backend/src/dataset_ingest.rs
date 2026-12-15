@@ -134,6 +134,22 @@ pub async fn ingest(body: Body, root: &Path, dataset_id: &str, item: &DatasetIte
         dataset_id: dataset_id.to_owned(), item_id: item.item_id.clone(), audio_sha256: digest,
         bytes: total, object_key, sample_rate: item.sample_rate, channels: item.channels, duration_ms,
     };
+
+    // Persist the dataset-to-object association atomically. The object itself is
+    // content-addressed, so a failed receipt write can be safely retried.
+    let records_dir = root.join("records").join(dataset_id);
+    fs::create_dir_all(&records_dir).await?;
+    let receipt_temp = temporary_path(&records_dir);
+    let mut receipt_file = fs::OpenOptions::new()
+        .write(true).create_new(true).open(&receipt_temp).await?;
+    receipt_file.write_all(&serde_json::to_vec_pretty(&receipt)?).await?;
+    receipt_file.flush().await?;
+    receipt_file.sync_all().await?;
+    drop(receipt_file);
+    if let Err(error) = fs::rename(&receipt_temp, records_dir.join(format!("{}.json", item.item_id))).await {
+        let _ = fs::remove_file(&receipt_temp).await;
+        return Err(error.into());
+    }
     Ok(receipt)
 }
 
@@ -170,6 +186,10 @@ mod tests {
         let receipt=ingest(Body::from(bytes.clone()),&root,"fixture-set",&item).await.unwrap();
         assert_eq!(receipt.bytes,bytes.len() as u64);
         assert!(root.join(&receipt.object_key).exists());
+        let receipt_path=root.join("records/fixture-set/wav-fixture.json");
+        let stored: IngestReceipt=serde_json::from_slice(&fs::read(receipt_path).await.unwrap()).unwrap();
+        assert_eq!(stored.audio_sha256,receipt.audio_sha256);
+        assert_eq!(stored.object_key,receipt.object_key);
         let bad=DatasetItem { audio_sha256:"0".repeat(64), ..item.clone() };
         assert!(ingest(Body::from(bytes),&root,"fixture-set",&bad).await.is_err());
         let _=fs::remove_dir_all(root).await;
