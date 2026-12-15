@@ -248,6 +248,8 @@ def main():
     model = FrameTransformer(initial, config, device)
     optimizer = torch.optim.AdamW([model.flat], lr=args.learning_rate)
     optimizer_path = args.job_dir / "optimizer-state.npz"
+    if args.resume and not optimizer_path.is_file():
+        raise ValueError("Cannot resume without the matching optimizer-state checkpoint.")
     step = restore_optimizer(optimizer_path, optimizer, device) if args.resume else 0
     best_validation = None
     started = time.perf_counter()
