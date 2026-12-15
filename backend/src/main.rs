@@ -732,12 +732,12 @@ async fn models_import(State(s): State<AppState>, headers: HeaderMap,
     if *s.active_model_id.read().await == artifact.model_id {
         return api_error(StatusCode::CONFLICT, "MODEL_ID_IS_ACTIVE", "Import with a new model ID; the active model identity cannot be replaced by import.");
     }
-    if artifact.model_type == ModelType::SpectralAnalysis {
-        let model: Model = match serde_json::from_value(artifact.weights.clone()) {
-            Ok(m) if valid_spectral_model(&m) => m,
-            _ => return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_WEIGHTS", "Spectral model weights are invalid.")
-        };
-        let _ = model;
+    let runtime = match s.runtimes.resolve(artifact.model_type) {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_RUNTIME_UNAVAILABLE", format!("{error:#}")),
+    };
+    if let Err(error) = runtime.validate_weights(&artifact.weights) {
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_WEIGHTS", format!("{error:#}"));
     }
     match s.library.import_new(&artifact, &s.registry) {
         Ok(()) => (StatusCode::CREATED, Json(serde_json::json!({"ok":true,"model_id":artifact.model_id}))).into_response(),
