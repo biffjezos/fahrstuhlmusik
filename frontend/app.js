@@ -63,6 +63,10 @@ async function fetchUpdatedModel() {
     headers: headers(false)
   });
 
+  if (response.status === 401) {
+    throw new Error("HTTP 401 Unauthorized — the client token does not match the backend API_TOKEN.");
+  }
+
   if (!response.ok) {
     throw new Error(
       `Could not retrieve updated model: HTTP ${response.status} ${await response.text()}`
@@ -82,7 +86,10 @@ async function fetchUpdatedModel() {
 
 $("saveConnection").onclick = () => {
   backend = $("backendUrl").value.trim().replace(/\/+$/, "");
-  token = $("backendToken").value;
+  token = $("backendToken").value.trim();
+
+  $("backendUrl").value = backend;
+  $("backendToken").value = token;
 
   sessionStorage.setItem("backendUrl", backend);
   sessionStorage.setItem("backendToken", token);
@@ -104,20 +111,27 @@ $("checkConnection").onclick = async () => {
     );
   }
 
-  status("connectionStatus", "Checking backend availability...");
+  status("connectionStatus", "Checking backend authentication...");
 
   try {
-    const response = await fetch(`${backend}/health`, {
+    const response = await fetch(`${backend}/model`, {
+      method: "GET",
       headers: headers(false)
     });
 
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (response.status === 401) {
+      throw new Error("HTTP 401 Unauthorized — the saved client token does not match the backend API_TOKEN.");
+    }
 
-    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+    }
+
+    const model = await response.json();
 
     status(
       "connectionStatus",
-      `Backend online · CUDA device: ${data.cuda_device || "not detected"} · Model version: ${data.model_version}`
+      `Backend connected and authenticated · model version ${model.version} · ${model.frames_learned} frames.`
     );
   } catch (error) {
     status(
@@ -181,7 +195,6 @@ async function decodeFile(file, context) {
   };
 }
 
-// Local-only preprocessing.
 $("preprocess").onclick = async () => {
   const files = [...$("musicFiles").files];
 
@@ -307,7 +320,6 @@ $("musicFiles").onchange = () => {
   updateTrainingControls();
 };
 
-// Send prepared data to the backend in batches.
 $("train").onclick = async () => {
   if (!prepared) {
     return status("trainStatus", "Preprocess files first.", true);
@@ -347,6 +359,10 @@ $("train").onclick = async () => {
         body: JSON.stringify(payload)
       });
 
+      if (response.status === 401) {
+        throw new Error("HTTP 401 Unauthorized — client token does not match backend API_TOKEN.");
+      }
+
       if (!response.ok) {
         throw new Error(
           `Training batch ${batch + 1} failed: HTTP ${response.status} ${await response.text()}`
@@ -374,7 +390,6 @@ $("train").onclick = async () => {
       `Training requests completed · ${completedFrames} frames sent.`
     );
 
-    // Explicitly retrieve the updated model after training.
     const model = await fetchUpdatedModel();
 
     status(
@@ -415,6 +430,10 @@ $("generate").onclick = async () => {
       })
     });
 
+    if (response.status === 401) {
+      throw new Error("HTTP 401 Unauthorized — client token does not match backend API_TOKEN.");
+    }
+
     if (!response.ok) {
       throw new Error(
         `Generation failed: HTTP ${response.status} ${await response.text()}`
@@ -437,7 +456,6 @@ $("generate").onclick = async () => {
   }
 };
 
-// Retrieve the latest server model and save it as a JSON file.
 $("saveModel").onclick = async () => {
   if (!backend) {
     return status(
@@ -456,6 +474,10 @@ $("saveModel").onclick = async () => {
       method: "GET",
       headers: headers(false)
     });
+
+    if (response.status === 401) {
+      throw new Error("HTTP 401 Unauthorized — client token does not match backend API_TOKEN.");
+    }
 
     if (!response.ok) {
       throw new Error(
@@ -487,7 +509,6 @@ $("saveModel").onclick = async () => {
   }
 };
 
-// Upload a model file to the backend.
 $("loadModel").onclick = async () => {
   if (!backend) {
     return status(
@@ -527,6 +548,10 @@ $("loadModel").onclick = async () => {
       headers: headers(),
       body: JSON.stringify(model)
     });
+
+    if (response.status === 401) {
+      throw new Error("HTTP 401 Unauthorized — client token does not match backend API_TOKEN.");
+    }
 
     if (!response.ok) {
       throw new Error(
