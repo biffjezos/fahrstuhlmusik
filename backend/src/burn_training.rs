@@ -13,7 +13,6 @@ use burn::{
         Embedding, EmbeddingConfig, Linear, LinearConfig, RmsNorm, RmsNormConfig,
         RotaryEncoding, RotaryEncodingConfig,
     },
-    optim::{AdamConfig, GradientsParams},
     tensor::{
         activation::silu,
         module::attention,
@@ -172,6 +171,7 @@ impl BurnFrameTransformer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use burn::optim::{AdamConfig, GradientsParams};
 
     fn tiny_inputs(device: &Device) -> [Tensor<2, Int>; 4] {
         [
@@ -209,7 +209,7 @@ mod tests {
         let logits = model.forward(tiny_inputs(&device));
         assert!(logits.iter().all(|head| head.dims() == [1, 3, 1024]));
         let loss = logits.iter()
-            .map(|head| head.powf_scalar(2.0).mean())
+            .map(|head| head.clone().powf_scalar(2.0).mean())
             .reduce(|left, right| left + right)
             .expect("four codebook heads");
         let gradients = GradientsParams::from_grads(loss.backward(), &model);
