@@ -144,6 +144,7 @@ studio$("datasetAudioFiles")?.addEventListener("change", async (event) => {
   const files = [...(event.target.files || [])];
   convertedDatasetItems = [];
   studioManifest = null;
+  tokenizationReport = null;
   studio$("datasetManifestEditor").value = "";
   renderConvertedFiles();
   if (!files.length) return;
@@ -172,7 +173,12 @@ studio$("datasetAudioFiles")?.addEventListener("change", async (event) => {
     const datasetId = studio$("fullSongDatasetId").value.trim() || `dataset-${crypto.randomUUID()}`;
     studio$("fullSongDatasetId").value = datasetId;
     datasetSplitSeed = datasetId;
-    await assignInitialSplits(convertedDatasetItems, datasetId);
+    let splitWarning = "";
+    try { await assignInitialSplits(convertedDatasetItems, datasetId); }
+    catch (error) {
+      splitWarning = error.message;
+      for (const item of convertedDatasetItems) item.split = "train";
+    }
     renderConvertedFiles();
     const rights = studio$("datasetRightsBasis").value.trim();
     const manifest = {
@@ -187,7 +193,7 @@ studio$("datasetAudioFiles")?.addEventListener("change", async (event) => {
       }))
     };
     studio$("datasetManifestEditor").value = JSON.stringify(manifest, null, 2);
-    studioStatus("datasetStatus", `Loaded ${convertedDatasetItems.length} file(s). Video audio tracks were decoded locally; every item is now represented as WAV. Review rights and metadata, then validate and upload.`);
+    studioStatus("datasetStatus", `Loaded ${convertedDatasetItems.length} file(s). Video audio tracks were decoded locally; every item is now represented as WAV. Review rights and metadata, then validate and upload.${splitWarning ? " Split setup needs attention: " + splitWarning : ""}`);
     studioStatus("pipelineStatus", "The manifest is generated automatically in the editor. Review it before sending audio to the GPU server.");
   } catch (error) {
     convertedDatasetItems = [];
