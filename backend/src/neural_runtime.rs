@@ -247,7 +247,7 @@ mod tests {
 
     #[test]
     fn four_codebook_embeddings_sum_and_ignore_structural_tokens() -> Result<()> {
-        let mut tables: [Vec<f32>; 4] = std::array::from_fn(|book| {
+        let tables: [Vec<f32>; 4] = std::array::from_fn(|book| {
             let mut values = vec![0.0; 1024 * 2];
             values[2] = (book + 1) as f32;
             values[3] = 10.0 * (book + 1) as f32;
@@ -261,7 +261,6 @@ mod tests {
         let embedded = frame_embeddings(&ids, weights, 2, &Device::Cpu)?;
         let values = embedded.to_vec2::<f32>()?;
         assert_eq!(values, vec![vec![10.0, 100.0], vec![0.0, 0.0]]);
-        tables[0].clear();
         Ok(())
     }
 
@@ -271,7 +270,7 @@ mod tests {
         let heads: [Vec<f32>; 4] = std::array::from_fn(|book| {
             let mut values = vec![0.0; 1024 * 2];
             values[0] = (book + 1) as f32;
-            values[1] = 1.0;
+            values[1] = 0.0;
             values
         });
         let logits = four_codebook_logits(&hidden, [
