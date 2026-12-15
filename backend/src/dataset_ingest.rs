@@ -40,9 +40,27 @@ impl Drop for UploadLock {
 
 async fn lock_upload(dir: &Path) -> Result<UploadLock> {
     let path = dir.join(".lock");
-    fs::OpenOptions::new().write(true).create_new(true).open(&path).await
-        .map_err(|e| anyhow!("Upload session is busy or locked: {e}"))?;
-    Ok(UploadLock(path))
+    match fs::OpenOptions::new().write(true).create_new(true).open(&path).await {
+        Ok(mut file) => {
+            file.write_all(std::process::id().to_string().as_bytes()).await?;
+            file.sync_all().await?;
+            Ok(UploadLock(path))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            // Recover abandoned locks after a process restart. On Linux, a
+            // live owner has a /proc entry; empty/unknown locks remain busy.
+            if let Ok(owner) = fs::read_to_string(&path).await {
+                if let Ok(pid) = owner.parse::<u32>() {
+                    if !Path::new("/proc").join(pid.to_string()).exists() {
+                        let _ = fs::remove_file(&path).await;
+                        return lock_upload(dir).await;
+                    }
+                }
+            }
+            Err(anyhow!("Upload session is busy or locked."))
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn upload_dir(root: &Path, dataset_id: &str, item_id: &str, upload_id: &str) -> Result<PathBuf> {
@@ -465,6 +483,34 @@ mod tests {
         writer.finalize().unwrap();
         let item = fixture_item("a".repeat(64));
         assert!(validate_wav(&path, &item).unwrap_err().to_string().contains("non-finite"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test] async fn resumable_upload_appends_at_offsets_and_finalizes_through_ingest() {
+        let root = std::env::temp_dir().join(format!("fahrstuhlmusik-resume-{}-{}",std::process::id(),TEMP_COUNTER.fetch_add(1,Ordering::Relaxed)));
+        fs::create_dir_all(&root).await.unwrap();
+        let wav_path = root.join("source.wav");
+        let spec = hound::WavSpec { channels:1, sample_rate:8000, bits_per_sample:16, sample_format:hound::SampleFormat::Int };
+        let mut writer = hound::WavWriter::create(&wav_path, spec).unwrap();
+        for index in 0..8000 { writer.write_sample((index % 127) as i16).unwrap(); }
+        writer.finalize().unwrap();
+        let source = fs::read(&wav_path).await.unwrap();
+        let digest = hex_digest(&Sha256::digest(&source));
+        let item = fixture_item(digest);
+        let session = create_upload_session(&root, "fixture-set", &item).await.unwrap();
+        let first = Bytes::copy_from_slice(&source[..128]);
+        let progress = append_upload_chunk(&root, "fixture-set", &item.item_id, &session.upload_id, 0, first).await.unwrap();
+        assert_eq!(progress.offset, 128);
+        assert!(append_upload_chunk(&root, "fixture-set", &item.item_id, &session.upload_id, 0, Bytes::from_static(b"wrong offset")).await.is_err());
+        let progress = upload_progress(&root, "fixture-set", &item.item_id, &session.upload_id).await.unwrap();
+        assert_eq!(progress.offset, 128);
+        let rest = Bytes::copy_from_slice(&source[128..]);
+        let progress = append_upload_chunk(&root, "fixture-set", &item.item_id, &session.upload_id, 128, rest).await.unwrap();
+        assert_eq!(progress.offset, source.len() as u64);
+        let receipt = finalize_upload(&root, "fixture-set", &item.item_id, &session.upload_id, &item).await.unwrap();
+        assert_eq!(receipt.bytes, source.len() as u64);
+        assert_eq!(receipt.audio_sha256, digest);
+        assert!(upload_progress(&root, "fixture-set", &item.item_id, &session.upload_id).await.is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 
