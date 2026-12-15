@@ -182,7 +182,7 @@ and independently verifies its SHA-256 before processing. It returns a
 `CanonicalAudioReceipt` containing the source digest, derivative digest,
 preprocessing version, frame count, duration, byte count and immutable object
 key. The derivative is stored separately under
-`DATA_DIR/datasets/canonical/mono-22050-sinc32-v1/objects`; the original
+`DATA_DIR/datasets/canonical/mono-22050-sinc32-v2/objects`; the original
 source object and its receipt are never rewritten.
 
 Version `mono-22050-sinc32-v2` applies these fixed rules:
@@ -281,7 +281,7 @@ authenticated endpoint:
 `POST /datasets/<dataset-id>/examples/prepare`
 
 The endpoint canonicalizes each verified source using
-`mono-22050-sinc32-v1` (or reuses its deterministic content-addressed
+`mono-22050-sinc32-v2` (or reuses its deterministic content-addressed
  derivative), then writes a versioned JSONL index at
 `DATA_DIR/datasets/examples/<dataset-id>/sequence-examples-v1.jsonl`. The
 response includes the prepared examples and item/window counts. Preparation is
