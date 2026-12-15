@@ -156,33 +156,35 @@ Known limits of this foundation:
 
 ## Authoritative status checklist
 
-The implementation plan has seven major steps. Steps 1 and 4 are in progress/partially implemented; Steps 2, 3, 5, 6, and 7 have not started. The following list is the authoritative set of remaining active engineering tasks.
+The milestone-oriented implementation plan has nine active tasks grouped into three delivery milestones. This list is the authoritative execution order.
 
 **9 active tasks remain, reordered into three delivery milestones:**
 
 **Milestone 1 — Build a trainable model**
-1. **Select the audio representation and neural codec/tokenizer.** Integrate learned codec candidates and benchmark rate/quality, encode/decode throughput and latency, target-GPU VRAM, long-form token/context cost, and licensing. Scalar PCM8/μ-law8 baselines are references only; the codec-evaluation response now exposes a blocked selection gate and enumerates missing evidence.
-2. **Specify the generator architecture.** Define conditioning, context/temporal strategy, long-form continuation, configuration schema, parameter counts, dtype/precision, VRAM and throughput requirements.
-3. **Complete codec-specific tokenization and training-data packing.** Persist versioned token sequences and packed model examples with codec identity, boundary tokens, masks, conditioning, split isolation, and validation.
+1. **Select and integrate the audio representation and neural codec/tokenizer.** The initial representation is now Meta EnCodec 48 kHz stereo at 6 kbps, with a pinned token layout and a deployment-selectable CPU/CUDA worker. Hardware benchmarking is not a selection gate. The current mono canonical path is a known temporary limitation because the adapter duplicates mono to stereo.
+2. **Specify the generator architecture.** Define conditioning, context/temporal strategy, long-form continuation, configuration schema, parameter counts, dtype/precision, and resource preflight without hard-coding one machine's GPU.
+3. **Complete codec-specific tokenization and training-data packing.** Preserve source channels; persist versioned token sequences and packed model examples with codec identity, segment boundaries, BOS/EOS policy, masks, conditioning, split isolation, and validation.
 4. **Implement versioned neural artifacts and initialization/import.** Add architecture/config manifests, safe binary tensor storage, integrity/compatibility checks, seeded random initialization, and explicitly supported import.
-5. **Implement the real neural GPU training runtime.** Add forward/backward passes, optimizer updates, resource preflight, job lifecycle, progress/cancellation, durable checkpoints, and resume/recovery.
+5. **Implement the real neural GPU training runtime.** Add forward/backward passes, optimizer updates, runtime device selection and resource preflight, job lifecycle, progress/cancellation, durable checkpoints, and resume/recovery.
 
-**Milestone 2 — Make the model usable and measurable**
+**Milestone 2 — Make the model usable and validate it**
 6. **Implement neural inference and long-form generation.** Add model/codec-compatible conditioning, continuation, sampling controls, decoding, output validation, and durable generated outputs.
-7. **Complete technical validation, hardware benchmarking, and release readiness.** Add end-to-end tests, supported-CUDA measurements, regression/security/build checks, and document unverified quality claims.
+7. **Complete end-to-end technical and quality validation.** Add lifecycle, regression, recovery, complete-track coherence, artifacts, diversity, and conditioning-adherence checks. Hardware-specific profiling can wait until deployment machines/configurations are known; it is not a development gate.
 
 **Milestone 3 — Production operations and app integration**
 8. **Complete scalable preprocessing orchestration.** Add resumable/chunked processing, bounded queues/backpressure, caching, per-item processing status, and safe expiry/garbage collection of abandoned uploads and temporary data.
 9. **Integrate the neural lifecycle into the UI.** Support initialization/import, dataset preparation, training/resume/cancel, model revision selection, generation, and playback/download while preserving Spectral Analysis.
 
-Milestone 1 is the current priority. Its first task is in progress: the existing CPU scalar-baseline endpoint now reports an explicit codec-selection gate, but learned-codec candidate integration and target-GPU evidence are still required.
+Milestone 1 is in progress. Task 1 has an initial learned codec integration; Task 2 (generator architecture specification) is next. Stereo-preserving codec preprocessing remains an open dependency to complete as part of codec-specific data preparation.
+
 Completed foundation:
 - [x] Versioned dataset manifest, authenticated validation/persistence, source WAV ingestion, digest verification, receipts, and corpus integrity/status.
 - [x] Resumable source upload protocol v1 and deterministic canonical WAV preprocessing v1.
 - [x] Leakage checks and deterministic group-aware split assignment.
 - [x] Filename-derived descriptive artist/track/album metadata parsing.
 - [x] Versioned codec-neutral sequence-example JSONL preparation with canonical audio references and normalized conditioning.
-- [x] Authenticated PCM8/μ-law8 baseline evaluation with bitrate, distortion, throughput, and 4,096-token streaming packing statistics.
+- [x] Optional authenticated PCM8/μ-law8 reference evaluation with 4,096-token streaming packing statistics; these baselines do not gate codec selection.
+- [x] Initial EnCodec 48 kHz stereo 6 kbps integration: pinned Python worker, versioned FSCODEC1 code container, retained per-segment scales, Rust tokenization adapter/API, and CPU/CUDA device selection. Current mono canonical input is duplicated to stereo; preserving source stereo remains open.
 - [x] Bounded, order-preserving token sequence packer with buffer recycling and regression tests; integrated into baseline evaluation to report sequence/token counts. It remains a packing primitive, not a persisted codec-token dataset.
 - [x] Regression coverage and documentation for the above.
 
@@ -190,18 +192,18 @@ Completed foundation:
 
 - [ ] Rights clearance and provenance review — on hold by user decision; not verified by the application.
 - [ ] Reliable artist identity resolution — on hold; filename-derived artist_name is descriptive only and does not populate artist_id.
-- [ ] Human corpus/split review and benchmarking — on hold; automated assignments and metrics remain unreviewed.
+- [ ] Human corpus/split review and listening-quality review — on hold; automated assignments and metrics remain unreviewed.
 
 These are deferred project gates, not completed tasks or evidence that the corpus is suitable for production training.
 
 ## Next engineering milestone
 
-The reordered execution plan has three milestones: (1) build a trainable model, (2) make it usable and measurable, and (3) production operations and app integration. The immediate priority is Milestone 1, Task 1: select the audio representation and neural codec/tokenizer using learned-codec candidates, reproducible quality/rate measurements, and target-GPU throughput/latency/VRAM. The PCM8/μ-law8 endpoint remains a CPU reference baseline; its response now exposes a blocked selection gate and the evidence required before any production choice. Do not treat the current corpus as rights-cleared. Rights clearance, stable artist identity, and human corpus review remain explicitly on hold; they are deferred project gates, not completed tasks.
+Milestone 1, Task 1 now has an initial codec implementation: Meta EnCodec 48 kHz stereo at 6 kbps, four 1,024-entry residual codebooks at 150 code frames per second, one-second segments with 1% overlap, and per-segment scale metadata. The Python worker is pinned to encodec 0.1.1; the Rust API invokes it and stores content-addressed FSCODEC1 token artifacts. CPU/CUDA selection is deployment-configurable. No hardware benchmarking is required or claimed. The known limitation is that current canonical audio is mono and is duplicated to stereo by the worker; stereo-preserving codec preprocessing remains open. Next, specify the generator architecture (Milestone 1, Task 2), while completing the stereo path as part of Task 3 data preparation. Rights clearance, stable artist identity, and human corpus review remain explicitly on hold.
 
 ## Compute and quality policy
 
 - Do not impose an arbitrary small parameter ceiling merely to shorten training. Select capacity based on architecture, data, context length, target quality, VRAM, and measured throughput.
-- Peak TFLOPS alone cannot determine feasibility. Record the exact GPU, VRAM, memory bandwidth, supported precision, driver/runtime, and sustained model-specific throughput before committing to a training schedule.
+- Keep architecture and token formats portable across machines. Resolve available devices and memory at runtime; hardware-specific profiling can be added when concrete deployment configurations are selected.
 - Use mixed precision, accumulation, checkpointing, activation recomputation, efficient attention, and sequence chunking where appropriate, but do not silently change architecture capacity or context length to make a run fit.
 - A 500-hour corpus is useful for experimentation but does not guarantee convincing music from a large model trained from scratch. Dataset diversity, rights, metadata quality, and effective token count matter.
 - Parameter count and loss are not substitutes for complete-track listening evaluation. “Studio quality” remains a target, never a guaranteed property.
