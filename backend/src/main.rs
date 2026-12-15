@@ -1100,9 +1100,9 @@ mod model_runtime_tests {
             "sample_rate": 22050, "fft_size": 256, "hop_size": 64, "max_frequency": 4000
         });
         assert!(runtime.validate_preprocessing(&preprocessing).is_ok());
-        let frames = json!([[0.0; 129], [0.1; 129]]);
+        let frames = json!([vec![0.0; 129], vec![0.1; 129]]);
         assert_eq!(runtime.validate_training_input(&frames, &preprocessing).unwrap(), 2);
-        let invalid = json!([[0.0; 128], [0.1; 128]]);
+        let invalid = json!([vec![0.0; 128], vec![0.1; 128]]);
         assert!(runtime.validate_training_input(&invalid, &preprocessing).is_err());
     }
 }
