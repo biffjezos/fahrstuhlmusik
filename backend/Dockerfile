@@ -14,7 +14,7 @@ RUN cargo generate-lockfile \
     && file target/release/trip-hop-backend
 
 # --- Runtime stage ---
-FROM --platform=linux/amd64 nvidia/cuda:13.0.0-devel-ubuntu22.04
+FROM --platform=linux/amd64 nvidia/cuda:12.9.2-devel-ubuntu22.04
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         bash \
