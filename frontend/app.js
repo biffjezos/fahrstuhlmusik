@@ -194,20 +194,26 @@ $("checkConnection").onclick = async () => {
   status("connectionStatus", "Checking backend authentication...");
 
   try {
+    const healthResponse = await fetch(`${backend}/health`, {
+      method: "GET",
+      headers: headers(false)
+    });
+    if (!healthResponse.ok) throw await responseError(healthResponse, "Backend health check failed");
+    const health = await healthResponse.json();
+    if (health.cuda_required && health.cuda_device !== "CUDA device 0") {
+      throw new Error("Backend health response does not confirm the required CUDA device.");
+    }
+
     const response = await fetch(`${backend}/model`, {
       method: "GET",
       headers: headers(false)
     });
-
-    if (!response.ok) {
-    throw await responseError(response, "Backend request failed");
-  }
-
+    if (!response.ok) throw await responseError(response, "Backend authentication check failed");
     const model = await response.json();
 
     status(
       "connectionStatus",
-      `Backend connected and authenticated · model version ${model.version} · ${model.frames_learned} frames.`
+      `Backend healthy and authenticated · CUDA required · model version ${model.version} · ${model.frames_learned} frames.`
     );
   } catch (error) {
     status(
@@ -580,27 +586,25 @@ $("saveModel").onclick = async () => {
   try {
     status("modelStatus", "Requesting the latest model from the backend...");
 
-    const response = await fetch(`${backend}/model`, {
+    const response = await fetch(`${backend}/model/artifact`, {
       method: "GET",
       headers: headers(false)
     });
+    if (!response.ok) throw await responseError(response, "Backend artifact request failed");
 
-    if (!response.ok) {
-    throw await responseError(response, "Backend request failed");
-  }
-
-    updatedModel = await response.json();
+    const artifact = await response.json();
+    updatedModel = artifact.weights || artifact;
+    const version = updatedModel.version;
+    const frames = updatedModel.frames_learned;
 
     status(
       "modelStatus",
-      `Received model version ${updatedModel.version} · ${updatedModel.frames_learned} frames. Preparing file...`
+      `Received model artifact · version ${version} · ${frames} frames. Preparing file...`
     );
-
-    downloadModelFile(updatedModel);
-
+    downloadModelFile(artifact);
     status(
       "modelStatus",
-      `Model saved to trip-hop-model.json · version ${updatedModel.version} · ${updatedModel.frames_learned} frames.`
+      `Model artifact saved to trip-hop-model.json · version ${version} · ${frames} frames.`
     );
   } catch (error) {
     status(
