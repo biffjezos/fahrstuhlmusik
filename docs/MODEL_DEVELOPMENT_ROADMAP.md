@@ -225,3 +225,10 @@ This plan extends the existing Steps 1–7. It describes the next three implemen
 ### Scope clarification — no bundled foundation model
 
 The current delivery does not download, bundle, or select a pretrained foundation model. The initializer creates randomly initialized weights for implemented architectures. The model-library import path may accept user-trained or user-pretrained checkpoints only when they conform to a registered, versioned artifact contract and the backend has a loader for that architecture. Unsupported third-party formats must be rejected with a clear compatibility error rather than stored as if they were trainable.
+
+## PR #6 implementation notes — model initializer
+
+- Added a standalone Initialize Model page for the currently executable Spectral Analysis model. It supports zero or seeded small-random initialization, exposes FFT configuration, calculates the actual spectral mean-vector parameter count and raw float32 storage size, and downloads a versioned artifact compatible with the existing model-library import endpoint.
+- Full-Song remains explicitly disabled in the initializer. This is intentional: no Full-Song architecture, tensor/checkpoint format, model implementation or training backend exists yet. Enabling a dropdown option before those pieces exist would create artifacts the server cannot validate or train.
+- The initializer runs in the browser only for this small spectral artifact. It does not allocate or serialize large neural-network tensors in browser memory.
+- Users can import compatible model artifacts they have already pretrained using the existing Model library import workflow. The current backend only validates and executes Spectral Analysis artifacts; arbitrary external neural checkpoints are not yet supported.
