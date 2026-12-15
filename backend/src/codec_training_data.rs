@@ -104,12 +104,13 @@ fn parse_container(path: &Path) -> Result<(ContainerHeader, Vec<Vec<[u16; CODEBO
         let count = segment.frame_count.checked_mul(CODEBOOKS).and_then(|v| v.checked_mul(2))
             .ok_or_else(|| anyhow!("Token payload size overflow."))?;
         let mut payload = vec![0u8; count]; reader.read_exact(&mut payload)?;
-        let mut cursor = 0;
         let mut frames = Vec::with_capacity(segment.frame_count);
-        for _ in 0..segment.frame_count {
+        // FSCODEC1 payloads are serialized as [codebook, frame] C-order arrays.
+        for frame_index in 0..segment.frame_count {
             let mut frame = [0u16; CODEBOOKS];
-            for value in &mut frame {
-                *value = u16::from_le_bytes([payload[cursor], payload[cursor + 1]]); cursor += 2;
+            for (book, value) in frame.iter_mut().enumerate() {
+                let cursor = (book * segment.frame_count + frame_index) * 2;
+                *value = u16::from_le_bytes([payload[cursor], payload[cursor + 1]]);
                 if *value >= CODEBOOK_SIZE { return Err(anyhow!("Codebook index exceeds vocabulary.")); }
             }
             frames.push(frame);
