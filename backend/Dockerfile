@@ -1,4 +1,3 @@
-
 # syntax=docker/dockerfile:1
 
 # --- Builder stage ---
@@ -8,6 +7,8 @@ WORKDIR /src
 
 COPY Cargo.* ./
 COPY src ./src
+# Worker scripts are resolved relative to CARGO_MANIFEST_DIR at runtime.
+COPY python ./python
 
 RUN cargo generate-lockfile \
     && cargo build --release --locked --features cuda \
@@ -15,38 +16,41 @@ RUN cargo generate-lockfile \
 
 # --- Runtime stage ---
 FROM --platform=linux/amd64 nvidia/cuda:12.9.2-devel-ubuntu22.04
+
+ARG PYTORCH_INDEX_URL=https://download.pytorch.org/whl/cu128
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        bash \
-        curl \
-        ca-certificates \
-        libvulkan1 \
+        bash curl ca-certificates libvulkan1 libgomp1 python3 python3-venv \
     && rm -rf /var/lib/apt/lists/*
 
-# Install cloudflared for AMD64
-RUN curl -fsSL \
-        -o /usr/local/bin/cloudflared \
+COPY --from=builder /src/python /src/python
+
+# Install the pinned worker environment inside the GPU runtime image.
+RUN python3 -m venv /opt/venv \
+    && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
+    && /opt/venv/bin/pip install --no-cache-dir torch torchaudio --index-url "${PYTORCH_INDEX_URL}" \
+    && /opt/venv/bin/pip install --no-cache-dir -r /src/python/requirements-codec.txt \
+    && /opt/venv/bin/python -c "import numpy, safetensors, torch, torchaudio, encodec" \
+    && /opt/venv/bin/python -m py_compile /src/python/encodec_worker.py /src/python/neural_training_worker.py
+
+ENV PATH="/opt/venv/bin:${PATH}" \
+    PORT=8080 \
+    DATA_DIR=/app/data \
+    CODEC_PYTHON=/opt/venv/bin/python
+
+RUN curl -fsSL -o /usr/local/bin/cloudflared \
         "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64" \
     && chmod +x /usr/local/bin/cloudflared \
     && cloudflared --version
 
 WORKDIR /app
 
-# Copy backend
-COPY --from=builder \
-    /src/target/release/trip-hop-backend \
-    /app/trip-hop-backend
-
-# Copy and normalize entrypoint
+COPY --from=builder /src/target/release/trip-hop-backend /app/trip-hop-backend
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
     && chmod 755 /usr/local/bin/docker-entrypoint.sh
 
-ENV PORT=8080 \
-    DATA_DIR=/app/data
-
 EXPOSE 8080
-
-# Explicitly invoke Bash instead of relying on the shebang
 ENTRYPOINT ["/bin/bash", "/usr/local/bin/docker-entrypoint.sh"]
