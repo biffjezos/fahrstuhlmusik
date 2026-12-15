@@ -80,6 +80,7 @@ impl GeneratorConfig {
             || !(128..=4_096).contains(&self.hidden_size)
             || self.attention_heads == 0
             || !self.hidden_size.is_multiple_of(self.attention_heads)
+            || !(self.hidden_size / self.attention_heads).is_multiple_of(2)
             || self.feed_forward_size < self.hidden_size
             || self.feed_forward_size > self.hidden_size.saturating_mul(8)
         {
