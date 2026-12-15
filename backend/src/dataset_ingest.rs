@@ -182,8 +182,8 @@ pub async fn finalize_upload(root: &Path, dataset_id: &str, item_id: &str, uploa
     let stream = futures_util::stream::try_unfold(file, |mut file| async move {
         let mut buffer = vec![0u8; 64 * 1024];
         let read = file.read(&mut buffer).await?;
-        if read == 0 { Ok(None) }
-        else { buffer.truncate(read); Ok(Some((Bytes::from(buffer), file))) }
+        if read == 0 { Ok::<Option<(Bytes, fs::File)>, std::io::Error>(None) }
+        else { buffer.truncate(read); Ok::<Option<(Bytes, fs::File)>, std::io::Error>(Some((Bytes::from(buffer), file))) }
     });
     let receipt = ingest(Body::from_stream(stream), root, dataset_id, item).await?;
     fs::remove_dir_all(&dir).await?;
@@ -499,7 +499,7 @@ mod tests {
         writer.finalize().unwrap();
         let source = fs::read(&wav_path).await.unwrap();
         let digest = hex_digest(&Sha256::digest(&source));
-        let item = fixture_item(digest);
+        let item = fixture_item(digest.clone());
         let session = create_upload_session(&root, "fixture-set", &item).await.unwrap();
         let first = Bytes::copy_from_slice(&source[..128]);
         let progress = append_upload_chunk(&root, "fixture-set", &item.item_id, &session.upload_id, 0, first).await.unwrap();
