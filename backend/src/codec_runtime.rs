@@ -79,6 +79,21 @@ impl CodecSpec {
     }
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct RuntimeMetrics {
+    pub device_type: String,
+    pub device_name: String,
+    pub model_load_seconds: f64,
+    pub operation_seconds: f64,
+    pub worker_total_seconds: f64,
+    pub audio_duration_seconds: f64,
+    pub realtime_factor: f64,
+    pub audio_seconds_per_wall_second: f64,
+    pub peak_process_rss_bytes: u64,
+    pub peak_cuda_allocated_bytes: Option<u64>,
+    pub peak_cuda_reserved_bytes: Option<u64>,
+}
+
 #[derive(Debug, Deserialize)]
 struct WorkerSummary {
     codec_id: String,
@@ -91,6 +106,8 @@ struct WorkerSummary {
     segment_count: usize,
     token_frame_count: u64,
     original_sample_count: u64,
+    runtime: RuntimeMetrics,
+    tokens_per_second: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -105,6 +122,8 @@ pub struct TokenizedAudioReceipt {
     pub token_sha256: String,
     pub token_object_key: String,
     pub bytes: u64,
+    pub tokens_per_second: f64,
+    pub runtime: RuntimeMetrics,
 }
 
 #[derive(Debug, Serialize)]
@@ -113,6 +132,8 @@ pub struct CodecTokenizationReport {
     pub codec: CodecSpec,
     pub item_count: usize,
     pub total_token_frames: u64,
+    pub total_audio_duration_seconds: f64,
+    pub total_encode_seconds: f64,
     pub items: Vec<TokenizedAudioReceipt>,
     pub note: &'static str,
 }
@@ -150,6 +171,14 @@ fn validate_worker_summary(summary: &WorkerSummary, spec: &CodecSpec) -> Result<
         || summary.segment_count == 0
         || summary.token_frame_count == 0
         || summary.original_sample_count == 0
+        || !summary.tokens_per_second.is_finite()
+        || summary.tokens_per_second <= 0.0
+        || !summary.runtime.operation_seconds.is_finite()
+        || summary.runtime.operation_seconds <= 0.0
+        || !summary.runtime.worker_total_seconds.is_finite()
+        || summary.runtime.worker_total_seconds <= 0.0
+        || !summary.runtime.realtime_factor.is_finite()
+        || summary.runtime.realtime_factor <= 0.0
     {
         return Err(anyhow!("EnCodec worker returned metadata incompatible with the selected codec specification."));
     }
@@ -239,6 +268,8 @@ fn tokenize_item(
         token_sha256: token_digest,
         token_object_key: object_key,
         bytes,
+        tokens_per_second: summary.tokens_per_second,
+        runtime: summary.runtime,
     })
 }
 
@@ -250,17 +281,19 @@ pub fn tokenize_dataset(root: &Path, manifest: &DatasetManifest) -> Result<Codec
     spec.validate()?;
     let mut items = Vec::with_capacity(manifest.items.len());
     let mut total_token_frames = 0u64;
+    let mut total_audio_duration_seconds = 0.0f64;
+    let mut total_encode_seconds = 0.0f64;
 
     for item in &manifest.items {
         let canonical = audio_preprocess::preprocess_object(
             root,
+            &manifest.dataset_id,
             &item.item_id,
             &item.audio_sha256,
         ).with_context(|| format!("Canonical preprocessing failed for item '{}'.", item.item_id))?;
         let canonical_path = root.join(&canonical.object_key);
         let receipt = tokenize_item(
             root,
-            &manifest.dataset_id,
             &item.item_id,
             &canonical.source_sha256,
             &canonical.audio_sha256,
@@ -268,6 +301,8 @@ pub fn tokenize_dataset(root: &Path, manifest: &DatasetManifest) -> Result<Codec
             &spec,
         ).with_context(|| format!("EnCodec tokenization failed for item '{}'.", item.item_id))?;
         total_token_frames = total_token_frames.saturating_add(receipt.token_frame_count);
+        total_audio_duration_seconds += receipt.runtime.audio_duration_seconds;
+        total_encode_seconds += receipt.runtime.operation_seconds;
         items.push(receipt);
     }
 
@@ -276,8 +311,10 @@ pub fn tokenize_dataset(root: &Path, manifest: &DatasetManifest) -> Result<Codec
         codec: spec,
         item_count: items.len(),
         total_token_frames,
+        total_audio_duration_seconds,
+        total_encode_seconds,
         items,
-        note: "EnCodec 48 kHz stereo music codec at 6 kbps. Device selection is deployment-configurable through CODEC_DEVICE; no hardware benchmark or hardware-specific performance claim is made. Current canonical preprocessing is mono, so the worker duplicates that channel to stereo; preserving source stereo is a follow-up preprocessing change.",
+        note: "Runtime measurements are collected on the actual selected host/device and are informational, not codec-selection gates. Current canonical preprocessing is mono, so the worker duplicates that channel to stereo; preserving source stereo is a follow-up preprocessing change.",
     })
 }
 
@@ -315,6 +352,20 @@ mod tests {
             segment_count: 1,
             token_frame_count: 150,
             original_sample_count: 48_000,
+            runtime: RuntimeMetrics {
+                device_type: "cpu".to_owned(),
+                device_name: "CPU".to_owned(),
+                model_load_seconds: 0.1,
+                operation_seconds: 1.0,
+                worker_total_seconds: 1.2,
+                audio_duration_seconds: 1.0,
+                realtime_factor: 1.0,
+                audio_seconds_per_wall_second: 0.8,
+                peak_process_rss_bytes: 1024,
+                peak_cuda_allocated_bytes: None,
+                peak_cuda_reserved_bytes: None,
+            },
+            tokens_per_second: 150.0,
         };
         assert!(validate_worker_summary(&summary, &spec).is_ok());
         let mut invalid = summary;
