@@ -51,9 +51,9 @@ These are the model-critical tasks. Complete them in order where dependencies re
 - [x] Make device selection deployment-configurable through `CODEC_DEVICE=auto|cpu|cuda` and Python selection configurable through `CODEC_PYTHON`.
 - [x] Instrument actual encode/decode jobs with model-load and operation time, end-to-end worker time, audio duration, real-time factor, audio-seconds per wall-second, token throughput, peak process RSS, device identity, CUDA peak allocated/reserved memory, and GPU utilization when available; aggregate per-dataset wall time and encode time.
 - [x] Keep PCM8/μ-law8 as optional scalar reference baselines only; they do not gate codec selection.
-- [ ] Add a stereo-preserving codec preprocessing path. Current canonical preprocessing is mono, so the first worker duplicates mono to stereo; this is a known temporary limitation before full-stereo training.
+- [x] Preserve source stereo for EnCodec tokenization by decoding the verified source object directly; stereo left/right channels remain distinct, mono is duplicated, and multichannel inputs above stereo are rejected for explicit conversion.
 
-No comparative hardware benchmark is required or claimed. Runtime telemetry is collected during ordinary jobs on the actual selected host/device and is informational, not a codec-selection gate. The initial codec and token layout are fixed so downstream architecture and training-data work can proceed consistently across machines.
+Task 1 is complete: the selected codec, versioned token layout, decoder input policy, Rust/Python runtime adapter, device selection, and live job telemetry are implemented. The separate canonical dataset-example pipeline remains mono by design; EnCodec tokenization uses the verified source directly to preserve stereo. No comparative pre-run hardware benchmark is required; runtime telemetry is collected during ordinary jobs.
 
 ## Implemented foundation
 
