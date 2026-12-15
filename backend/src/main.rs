@@ -69,7 +69,7 @@ struct GpuEngine {
 
 impl GpuEngine {
     fn new() -> Result<Self> {
-        // CUDA 13.0+ is required. NVRTC is loaded from the installed CUDA toolkit.
+        // CUDA max 12.9.2 is required. NVRTC is loaded from the installed CUDA toolkit.
         // CUDA is mandatory. Startup fails if no device is available.
         let context = CudaContext::new(0)
             .map_err(|e| anyhow!("CUDA initialization failed: {e}"))?;
