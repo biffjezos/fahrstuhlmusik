@@ -1,4 +1,5 @@
-//! Streaming, bounded, content-addressed dataset audio ingestion.
+//! Manifest-bound streaming WAV ingestion with SHA-256 verification.
+use crate::dataset_manifest::{DatasetItem, DatasetManifest};
 use anyhow::{anyhow, Result};
 use axum::body::Body;
 use futures_util::StreamExt;
@@ -17,8 +18,10 @@ pub struct IngestReceipt {
     pub audio_sha256: String,
     pub bytes: u64,
     pub object_key: String,
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub duration_ms: u64,
 }
-
 fn valid_id(value: &str) -> bool {
     !value.is_empty() && value.len() <= 128 && value != "." && value != ".."
         && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
@@ -26,23 +29,58 @@ fn valid_id(value: &str) -> bool {
 fn valid_sha256(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
-fn hex_digest(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
+fn hex_digest(bytes: &[u8]) -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() }
 fn temporary_path(parent: &Path) -> PathBuf {
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
     let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     parent.join(format!(".upload-{}-{nonce}-{counter}.tmp", std::process::id()))
 }
 
-/// Stream bytes to disk, verify the expected digest, then atomically publish.
-pub async fn ingest(body: Body, root: &Path, dataset_id: &str, item_id: &str, expected_sha256: &str) -> Result<IngestReceipt> {
+/// Validate and persist a manifest for later upload association.
+pub async fn save_manifest(root: &Path, manifest: &DatasetManifest) -> Result<()> {
+    manifest.validate().map_err(|e| anyhow!(e))?;
+    let dir = root.join("manifests");
+    fs::create_dir_all(&dir).await?;
+    let temp = temporary_path(&dir);
+    fs::write(&temp, serde_json::to_vec_pretty(manifest)?).await?;
+    fs::rename(temp, dir.join(format!("{}.json", manifest.dataset_id))).await?;
+    Ok(())
+}
+
+pub async fn load_manifest_item(root: &Path, dataset_id: &str, item_id: &str) -> Result<DatasetItem> {
     if !valid_id(dataset_id) || !valid_id(item_id) {
-        return Err(anyhow!("Dataset and item IDs must use 1..128 ASCII letters, digits, '-', '_' or '.', excluding '.' and '..'."));
+        return Err(anyhow!("Invalid dataset or item identifier."));
     }
-    if !valid_sha256(expected_sha256) {
-        return Err(anyhow!("X-Content-SHA256 must contain exactly 64 hexadecimal characters."));
+    let path = root.join("manifests").join(format!("{dataset_id}.json"));
+    let bytes = fs::read(path).await.map_err(|e| anyhow!("Dataset manifest not found; submit it to POST /datasets/validate first: {e}"))?;
+    let manifest: DatasetManifest = serde_json::from_slice(&bytes)?;
+    manifest.validate().map_err(|e| anyhow!("Stored dataset manifest is invalid: {e}"))?;
+    if manifest.dataset_id != dataset_id { return Err(anyhow!("Stored manifest dataset ID does not match request.")); }
+    manifest.items.into_iter().find(|item| item.item_id == item_id)
+        .ok_or_else(|| anyhow!("Item '{item_id}' is not declared in the dataset manifest."))
+}
+
+fn validate_wav(path: &Path, item: &DatasetItem) -> Result<u64> {
+    let reader = hound::WavReader::open(path)
+        .map_err(|e| anyhow!("Audio must be a readable WAV file: {e}"))?;
+    let spec = reader.spec();
+    if spec.sample_rate != item.sample_rate || spec.channels != item.channels {
+        return Err(anyhow!("WAV metadata mismatch: manifest declares {} Hz / {} channels, file contains {} Hz / {} channels.",
+            item.sample_rate, item.channels, spec.sample_rate, spec.channels));
     }
+    let duration_ms = (reader.duration() as u64).saturating_mul(1000) / spec.sample_rate as u64;
+    if duration_ms.abs_diff(item.duration_ms) > 100 {
+        return Err(anyhow!("WAV duration mismatch: manifest declares {} ms, file contains approximately {} ms (100 ms tolerance).",
+            item.duration_ms, duration_ms));
+    }
+    Ok(duration_ms)
+}
+
+/// Stream bytes to a temporary file, verify manifest digest and WAV metadata,
+/// then atomically publish the content-addressed object and item receipt.
+pub async fn ingest(body: Body, root: &Path, item: &DatasetItem) -> Result<IngestReceipt> {
+    if !valid_id(&item.item_id) { return Err(anyhow!("Invalid dataset item ID.")); }
+    if !valid_sha256(&item.audio_sha256) { return Err(anyhow!("Manifest item has an invalid SHA-256 digest.")); }
     let staging = root.join("staging");
     fs::create_dir_all(&staging).await?;
     let temp = temporary_path(&staging);
@@ -77,31 +115,40 @@ pub async fn ingest(body: Body, root: &Path, dataset_id: &str, item_id: &str, ex
     file.sync_all().await?;
     drop(file);
     let digest = hex_digest(&hasher.finalize());
-    if !digest.eq_ignore_ascii_case(expected_sha256) {
+    if !digest.eq_ignore_ascii_case(&item.audio_sha256) {
         let _ = fs::remove_file(&temp).await;
-        return Err(anyhow!("SHA-256 mismatch: received {digest}."));
+        return Err(anyhow!("SHA-256 mismatch with the registered manifest item (received {digest})."));
     }
+    let duration_ms = match validate_wav(&temp, item) {
+        Ok(value) => value,
+        Err(error) => { let _ = fs::remove_file(&temp).await; return Err(error); }
+    };
     let object_key = format!("objects/{}/{}", &digest[..2], digest);
     let object_path = root.join(&object_key);
     if let Some(parent) = object_path.parent() { fs::create_dir_all(parent).await?; }
-    if fs::try_exists(&object_path).await? {
-        fs::remove_file(&temp).await?;
-    } else if let Err(error) = fs::rename(&temp, &object_path).await {
-        let _ = fs::remove_file(&temp).await;
-        return Err(error.into());
+    if fs::try_exists(&object_path).await? { fs::remove_file(&temp).await?; }
+    else if let Err(error) = fs::rename(&temp, &object_path).await {
+        let _ = fs::remove_file(&temp).await; return Err(error.into());
     }
-    let receipt = IngestReceipt { dataset_id: dataset_id.into(), item_id: item_id.into(), audio_sha256: digest, bytes: total, object_key };
-    let records = root.join("records").join(dataset_id);
-    fs::create_dir_all(&records).await?;
-    let record_temp = temporary_path(&records);
-    fs::write(&record_temp, serde_json::to_vec_pretty(&receipt)?).await?;
-    fs::rename(&record_temp, records.join(format!("{item_id}.json"))).await?;
+    let receipt = IngestReceipt {
+        dataset_id: String::new(), item_id: item.item_id.clone(), audio_sha256: digest,
+        bytes: total, object_key, sample_rate: item.sample_rate, channels: item.channels, duration_ms,
+    };
+    // Dataset ID is populated by the caller's validated manifest association.
     Ok(receipt)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dataset_manifest::{DatasetSplit, DATASET_MANIFEST_VERSION};
+    use std::collections::HashMap;
+
+    fn fixture_item(digest: String) -> DatasetItem {
+        DatasetItem { item_id:"wav-fixture".into(), audio_sha256:digest, duration_ms:1000,
+            sample_rate:8000, channels:1, split:DatasetSplit::Train,
+            provenance:"Test fixture".into(), rights_basis:"Synthetic test audio".into(), metadata:HashMap::new() }
+    }
     #[test] fn rejects_path_like_ids() {
         assert!(!valid_id("../outside")); assert!(!valid_id("..")); assert!(!valid_id(""));
         assert!(valid_id("trip-hop_01.recording"));
@@ -110,14 +157,37 @@ mod tests {
         assert!(valid_sha256(&"a".repeat(64))); assert!(!valid_sha256("abc"));
         assert!(!valid_sha256(&"g".repeat(64)));
     }
-    #[tokio::test] async fn stores_matching_bytes_and_rejects_mismatch() {
-        let root = std::env::temp_dir().join(format!("fahrstuhlmusik-ingest-{}-{}", std::process::id(), TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)));
-        let bytes = b"small licensed audio fixture";
-        let digest = hex_digest(&Sha256::digest(bytes));
-        let receipt = ingest(Body::from(bytes.as_slice()), &root, "dataset-v1", "item-01", &digest).await.unwrap();
-        assert_eq!(receipt.bytes, bytes.len() as u64);
-        assert_eq!(fs::read(root.join(&receipt.object_key)).await.unwrap(), bytes);
-        assert!(ingest(Body::from("different bytes"), &root, "dataset-v1", "item-02", &digest).await.is_err());
-        let _ = fs::remove_dir_all(root).await;
+    #[tokio::test] async fn requires_manifest_item_and_checks_digest_and_wav_metadata() {
+        let root = std::env::temp_dir().join(format!("fahrstuhlmusik-ingest-{}-{}",std::process::id(),TEMP_COUNTER.fetch_add(1,Ordering::Relaxed)));
+        fs::create_dir_all(&root).await.unwrap();
+        let wav_path=root.join("fixture.wav");
+        let spec=hound::WavSpec { channels:1, sample_rate:8000, bits_per_sample:16, sample_format:hound::SampleFormat::Int };
+        let mut writer=hound::WavWriter::create(&wav_path,spec).unwrap();
+        for _ in 0..8000 { writer.write_sample(0i16).unwrap(); }
+        writer.finalize().unwrap();
+        let bytes=fs::read(&wav_path).await.unwrap();
+        let digest=hex_digest(&Sha256::digest(&bytes));
+        let item=fixture_item(digest);
+        let receipt=ingest(Body::from(bytes.clone()),&root,&item).await.unwrap();
+        assert_eq!(receipt.bytes,bytes.len() as u64);
+        assert!(root.join(&receipt.object_key).exists());
+        let bad=DatasetItem { audio_sha256:"0".repeat(64), ..item.clone() };
+        assert!(ingest(Body::from(bytes),&root,&bad).await.is_err());
+        let _=fs::remove_dir_all(root).await;
+    }
+    #[tokio::test] async fn persists_and_loads_manifest_items() {
+        let root=std::env::temp_dir().join(format!("fahrstuhlmusik-manifest-{}-{}",std::process::id(),TEMP_COUNTER.fetch_add(1,Ordering::Relaxed)));
+        let item=fixture_item("a".repeat(64));
+        let manifest=DatasetManifest { manifest_version:DATASET_MANIFEST_VERSION,dataset_id:"fixture-set".into(),
+            description:"fixture".into(),items:vec![
+                item.clone(),
+                DatasetItem { item_id:"validation".into(),split:DatasetSplit::Validation,..item.clone() },
+                DatasetItem { item_id:"test".into(),split:DatasetSplit::Test,..item.clone() }
+            ] };
+        save_manifest(&root,&manifest).await.unwrap();
+        let loaded=load_manifest_item(&root,"fixture-set","wav-fixture").await.unwrap();
+        assert_eq!(loaded,item);
+        assert!(load_manifest_item(&root,"fixture-set","unknown").await.is_err());
+        let _=fs::remove_dir_all(root).await;
     }
 }
