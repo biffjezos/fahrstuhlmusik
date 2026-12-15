@@ -149,7 +149,7 @@ class FrameTransformer:
         gated = F.silu(F.linear(normalized, params["gate"])) * F.linear(normalized, params["up"])
         return x + F.linear(gated, params["down"])
 
-    def forward(self, input_ids, memory):
+    def forward(self, input_ids, memory, memory_update_start=0):
         ids = torch.as_tensor(input_ids, dtype=torch.long, device=self.device).unsqueeze(0)
         embedded_books = []
         for book in range(CODEBOOKS):
@@ -164,7 +164,10 @@ class FrameTransformer:
             combined = self.block(combined, block)
         memory_tokens, audio_tokens = combined[:, :memory.shape[1]], combined[:, memory.shape[1]:]
         # Audio-conditioned recurrent update at each 2-second chunk boundary.
-        summary = audio_tokens.mean(dim=1, keepdim=True)
+        current_audio = audio_tokens[:, memory_update_start:]
+        if current_audio.shape[1] == 0:
+            raise ValueError("A training chunk must contain at least one audio frame.")
+        summary = current_audio.mean(dim=1, keepdim=True)
         updated_memory = self.block(memory_tokens + summary, self.memory_block)
         logits = [F.linear(audio_tokens, head) for head in self.heads]
         return logits, updated_memory
@@ -257,6 +260,8 @@ def main():
     try:
         for epoch in range(args.epochs):
             memory_by_item = {}
+            context_by_item = {}
+            max_history = max(0, config["context_frames"] - config["chunk_frames"] - 1)
             total_loss = 0.0
             for index, example in enumerate(train_examples):
                 if (args.job_dir / "cancel").exists():
@@ -267,8 +272,14 @@ def main():
                     return
                 item_id = example["item_id"]
                 memory = memory_by_item.get(item_id)
+                history = context_by_item.get(item_id, [])
+                current_inputs = example["input_ids"]
+                context_length = len(history)
+                combined_inputs = history + current_inputs
                 optimizer.zero_grad(set_to_none=True)
-                logits, next_memory = model.forward(example["input_ids"], memory)
+                logits, next_memory = model.forward(combined_inputs, memory, context_length + 1)
+                logits = [book_logits[:, context_length:, :] for book_logits in logits]
+                context_by_item[item_id] = (history + current_inputs[1:])[-max_history:] if max_history else []
                 mask = torch.as_tensor(example["loss_mask"], dtype=torch.float32, device=device)
                 labels = torch.as_tensor(example["labels"], dtype=torch.long, device=device)
                 labels = torch.where(mask.bool().unsqueeze(-1), labels, torch.zeros_like(labels))
@@ -293,17 +304,25 @@ def main():
             val_total = 0.0
             val_count = 0
             memory_by_item = {}
+            context_by_item = {}
+            max_history = max(0, config["context_frames"] - config["chunk_frames"] - 1)
             with torch.no_grad():
                 for example in validation_examples:
-                    memory = memory_by_item.get(example["item_id"])
-                    logits, next_memory = model.forward(example["input_ids"], memory)
+                    item_id = example["item_id"]
+                    memory = memory_by_item.get(item_id)
+                    history = context_by_item.get(item_id, [])
+                    current_inputs = example["input_ids"]
+                    context_length = len(history)
+                    logits, next_memory = model.forward(history + current_inputs, memory, context_length + 1)
+                    logits = [book_logits[:, context_length:, :] for book_logits in logits]
+                    context_by_item[item_id] = (history + current_inputs[1:])[-max_history:] if max_history else []
                     mask = torch.as_tensor(example["loss_mask"], dtype=torch.float32, device=device)
                     labels = torch.as_tensor(example["labels"], dtype=torch.long, device=device)
                     labels = torch.where(mask.bool().unsqueeze(-1), labels, torch.zeros_like(labels))
                     values = [F.cross_entropy(logits[b].reshape(-1, VOCAB), labels[:, b], reduction="none") for b in range(CODEBOOKS)]
                     val_total += float((sum((v * mask).sum() / mask.sum().clamp_min(1.0) for v in values) / CODEBOOKS).cpu())
                     val_count += 1
-                    memory_by_item[example["item_id"]] = next_memory.detach()
+                    memory_by_item[item_id] = next_memory.detach()
             best_validation = val_total / max(val_count, 1)
             write_json(args.job_dir / "status.json", {"state": "checkpointing", "epoch": epoch + 1, "step": step, "checkpoint_step": step, "device": str(device), "loss": total_loss / len(train_examples), "validation_loss": best_validation})
         final_path = args.job_dir / "final.fst"
