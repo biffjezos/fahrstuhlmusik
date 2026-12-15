@@ -150,7 +150,8 @@ Step 1 is **in progress**. The first metadata manifest contract and its unit tes
 - [ ] Select and prototype the neural audio representation, architecture and data contract.
 - [ ] Implement binary neural artifacts, initialization and supported import.
 - [ ] Implement real neural GPU training runtime and resumable jobs.
-- [x] Add full manifest-to-receipt corpus status reporting with receipt/object integrity checks.\n- [ ] Add broader audio decoding, resampling/channel normalization and resumable preprocessing.
+- [x] Add full manifest-to-receipt corpus status reporting with receipt and streamed object SHA-256 integrity checks.
+- [ ] Add broader audio decoding, resampling/channel normalization and resumable preprocessing.
 - [ ] Implement neural inference, codec decoding and long-form generation.
 - [ ] Integrate the complete neural lifecycle into the UI.
 - [ ] Complete supported-hardware, end-to-end and listening validation.
