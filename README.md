@@ -28,7 +28,7 @@ The template's `ALLOWED_ORIGIN` must exactly match the frontend origin, without 
 5. Run EnCodec tokenization and pack training examples.
 6. Initialize a Full-Song model and start a training job. Monitor status and checkpoints in the app.
 
-You do not need to create a manifest file manually. The app generates it from the loaded files; you can edit the manifest JSON in the workspace before validation.
+You do not need to create a manifest file manually. The app generates it from the loaded files; you can edit the manifest JSON in the workspace before validation. Filenames in the form `Artist - Track.ext` are parsed automatically; edit `metadata.artist_id` for files whose artist is not clear from the filename.
 
 ## Current implementation status
 
