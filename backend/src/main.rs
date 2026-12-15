@@ -9,6 +9,7 @@ mod codec_evaluation;
 mod codec_runtime;
 mod generator_architecture;
 mod sequence_packing;
+mod codec_training_data;
 
 use dataset_manifest::DatasetManifest;
 
@@ -744,6 +745,30 @@ async fn tokenize_dataset_with_codec(
     }
 }
 
+async fn prepare_codec_training_examples(
+    State(s): State<AppState>, headers: HeaderMap,
+    Path(dataset_id): Path<String>,
+    payload: std::result::Result<Json<codec_training_data::PrepareRequest>, JsonRejection>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    let Json(request) = match payload {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}")),
+    };
+    let manifest = match dataset_ingest::load_manifest(&s.dataset_dir, &dataset_id).await {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_MANIFEST_NOT_FOUND", format!("{error:#}")),
+    };
+    let root = s.dataset_dir.clone();
+    match tokio::task::spawn_blocking(move || codec_training_data::prepare(&root, &manifest, request)).await {
+        Ok(Ok(report)) => Json(report).into_response(),
+        Ok(Err(error)) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "CODEC_TRAINING_DATA_FAILED", format!("{error:#}")),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "CODEC_TRAINING_DATA_TASK_FAILED", format!("{error:#}")),
+    }
+}
+
 async fn prepare_dataset_examples(
     State(s): State<AppState>,
     headers: HeaderMap,
@@ -1475,6 +1500,7 @@ async fn main() -> Result<()> {
         .route("/datasets/:dataset_id/metadata/parse-filenames", post(parse_dataset_filenames))
         .route("/datasets/:dataset_id/status", get(dataset_status))
         .route("/datasets/:dataset_id/examples/prepare", post(prepare_dataset_examples))
+        .route("/datasets/:dataset_id/codec-training-examples/prepare", post(prepare_codec_training_examples))
         .route("/datasets/:dataset_id/codec-tokens/prepare", post(tokenize_dataset_with_codec))
         .route("/datasets/:dataset_id/codec-evaluation/run", post(evaluate_dataset_codecs))
         .route("/datasets/:dataset_id/items/:item_id/preprocess", post(preprocess_dataset_audio))
