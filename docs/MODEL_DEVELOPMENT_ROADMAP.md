@@ -25,6 +25,10 @@ The target is convincing, coherent long-form music. "Studio quality" is an evalu
 
 ### Step 1 — Select the neural representation, architecture, and data contract
 
+**Progress (2026-12-15):** A first versioned dataset-manifest contract now exists in `backend/src/dataset_manifest.rs`. It validates item identity, SHA-256 content hashes, duration/sample-rate/channel bounds, required provenance and rights-basis declarations, and train/validation/test splits; it rejects identical audio content crossing split boundaries. Unit tests cover the contract. This is metadata validation only: it does not decode or tokenize audio, verify a license, or establish that a user has legal rights. The manifest is not yet exposed as an API or wired into preprocessing/training.
+
+**Still open:** The neural audio representation, codec/tokenizer, model architecture, conditioning schema, and target-hardware benchmark have not been selected. Do not treat this step as complete.
+
 - Evaluate practical audio representations for long-form music generation, including compatible neural audio codecs/tokenizers and their decoding requirements. Select one supported representation for the first implementation rather than building several at once.
 - Define the first integrated neural generator: sequence modeling over the selected representation, metadata conditioning (for example genre, mood, tempo, key, instrumentation and duration), context strategy, positional/temporal handling, and long-form continuation.
 - Specify the architecture configuration schema and derive parameter counts from the actual architecture. Benchmark small configurations before choosing a larger target.
@@ -124,8 +128,9 @@ There is no bundled pretrained foundation model in the current application. The 
 
 ## Current status
 
-All remaining implementation work is pending:
+Step 1 is **in progress**. The first metadata manifest contract and its unit tests are committed on the working branch, but no neural codec, model architecture, tokenizer, or end-to-end audio prototype has been selected or benchmarked.
 
+- [x] Add an initial versioned, rights-aware dataset manifest schema and validation tests.
 - [ ] Select and prototype the neural audio representation, architecture and data contract.
 - [ ] Implement binary neural artifacts, initialization and supported import.
 - [ ] Implement real neural GPU training runtime and resumable jobs.
