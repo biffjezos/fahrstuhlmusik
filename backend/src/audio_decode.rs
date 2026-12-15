@@ -73,7 +73,7 @@ pub fn decode_to_float_wav(source: &Path, destination: &Path) -> Result<DecodedA
         let mut samples = SampleBuffer::<f32>::new(decoded.capacity() as u64, decoded_spec);
         samples.copy_interleaved_ref(decoded);
         let interleaved = samples.samples();
-        if interleaved.is_empty() || interleaved.len() % channels as usize != 0 {
+        if interleaved.is_empty() || !interleaved.len().is_multiple_of(channels as usize) {
             return Err(anyhow!("Decoder produced an incomplete audio frame."));
         }
         for sample in interleaved {
