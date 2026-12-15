@@ -18,15 +18,15 @@ These are the model-critical tasks. Complete them in order where dependencies re
 4. **Implement versioned neural artifacts and initialization/import.** Add safe tensor storage, architecture/config manifests, integrity and compatibility validation, and reproducible seeded initialization; support import only for explicitly compatible formats.
 5. **Implement the real neural GPU training runtime.** Add forward/backward passes, optimizer updates, runtime device selection and resource preflight, job lifecycle/progress/cancellation, durable checkpoints, and resume/recovery.
 
-### Milestone 1.a — Build the Rust-native ML stack (no Burn, Candle, LibTorch, or Python)
+### Milestone 1.a — Replace transitional Python with a Rust-native ML stack (Burn + Candle)
 
-This sub-milestone makes the Full-Song training and inference path fully Rust-native. Implement only the operations and kernels required by this project's architecture; this is a purpose-built runtime, not a general-purpose tensor framework. Keep Safetensors as the serialization format—it stores weights and metadata, while the runtime performs computation.
+This sub-milestone makes the Full-Song training and inference path fully Rust-native, replacing both Python workers and their runtime dependencies. Use **Burn** for the trainable model, autodiff, optimizer, and training lifecycle; use **Candle** (`candle-core`, `candle-nn`, and `candle-transformers`) for tensor execution and supported neural/Transformer components. Keep the two frameworks behind narrow internal interfaces and avoid maintaining duplicate implementations of the same model operation. Select one canonical implementation per operation based on feature coverage and numerical validation. Keep Safetensors as the serialization format—it stores weights and metadata, while Burn/Candle perform computation. The Rust crates are being introduced first; Python removal remains gated on full feature parity and end-to-end tests.
 
-1. **Purpose-built Rust tensor engine (CPU first).**
-   - Define tensor storage, shape/stride conventions, dtype handling (initially float32), views, allocation and bounded memory management.
-   - Implement the operations the Full-Song model actually needs: embedding lookup/gather, matrix multiplication/linear layers, elementwise operations, reductions, softmax, RMSNorm, RoPE, causal masking/attention, SwiGLU, cross-entropy, and recurrent-memory updates.
-   - Add efficient CPU kernels and parallel execution where useful. Avoid implementing unrelated general-purpose tensor APIs.
-   - Add reverse-mode autodiff for the differentiable operations used by the model, with explicit gradient storage/accumulation and finite-value checks.
+1. **Establish the Burn/Candle runtime boundary (CPU first).**
+   - Define stable model tensor, dtype, device, and named-parameter contracts; keep framework-specific types behind internal adapters.
+   - Use Burn autodiff for trainable operations and optimizer integration; use Candle primitives and `candle-transformers` where they provide the required model/inference functionality.
+   - Implement only missing project-specific operations (including rolling context and recurrent-memory updates) rather than creating a parallel general-purpose tensor engine.
+   - Add finite-value checks, deterministic fixtures, and numerical/gradient comparisons at framework boundaries.
 
 2. **Implement the Full-Song model on that engine.**
    - Implement the complete forward graph: four codebook embeddings and output heads, RMSNorm, RoPE, causal attention, SwiGLU blocks, rolling context, and recurrent memory.
@@ -153,20 +153,20 @@ The current PyTorch implementation is a working prototype, not the target archit
 
 #### Estimated effort for a from-scratch Rust-native stack
 
-Planning estimate for one experienced Rust/ML engineer, assuming reuse of the existing Rust API, dataset formats, CUDA driver integration, and Safetensors crate—but **not** Burn, Candle, LibTorch, or another external autodiff/training framework:
+Planning estimate for one experienced Rust/ML engineer, assuming reuse of the existing Rust API, dataset formats, CUDA driver integration, and Safetensors crate, with Burn and Candle used as the neural foundations:
 
 | Workstream | Estimated effort |
 |---|---:|
-| CPU tensor core, memory layout, operator primitives, reverse-mode autodiff | 4–7 engineer-weeks |
-| Full-Song forward/backward graph (embeddings, RMSNorm, RoPE, causal attention, SwiGLU, memory, four output heads/loss) | 6–10 engineer-weeks |
+| Burn/Candle integration, model tensor contracts, operator coverage and autodiff validation | 4–7 engineer-weeks |
+| Full-Song model integration (embeddings, RMSNorm, RoPE, causal attention, SwiGLU, memory, four output heads/loss) | 6–10 engineer-weeks |
 | AdamW, clipping, optimizer-state format, deterministic resume and job lifecycle | 3–5 engineer-weeks |
-| CUDA kernels, device allocator/planning, CPU/CUDA parity and target-device validation | 6–10 engineer-weeks |
+| Burn/Candle CUDA backend integration, device planning, CPU/CUDA parity and target-device validation | 6–10 engineer-weeks |
 | Gradient checks, finite-difference tests, numerical parity, performance and failure testing | 4–7 engineer-weeks |
 | **Full-Song Rust training runtime subtotal** | **23–39 engineer-weeks** |
 | EnCodec Rust port for the exact 48 kHz stereo 6 kbps model, weight mapping, encode/decode, segmentation/scales and parity tests | 14–24 engineer-weeks |
-| **Total Rust-native ML replacement** | **37–63 engineer-weeks** |
+| **Total Rust-native ML replacement (framework-backed)** | **37–63 engineer-weeks** |
 
-These are engineering estimates, not delivery commitments. A CPU-only correctness prototype could be available in roughly 10–16 weeks; production-capable CPU/CUDA training and a codec-compatible Rust EnCodec implementation are more likely 9–15 months for one engineer. Two experienced engineers working in parallel could plausibly reduce elapsed time to around 5–9 months, subject to integration and GPU validation. The largest uncertainty is reproducing EnCodec's exact pretrained model behavior and numerical parity—not the Safetensors file format.
+These are provisional engineering estimates, not delivery commitments; framework reuse should reduce the amount of low-level tensor/autodiff code, but integration, model parity, CUDA validation, and the EnCodec port remain substantial. Two experienced engineers working in parallel could plausibly reduce elapsed time to around 5–9 months, subject to integration and GPU validation. The largest uncertainty is reproducing EnCodec's exact pretrained model behavior and numerical parity—not the Safetensors file format.
 
 Acceptance gates for the custom ML stack: every trainable parameter receives finite, non-zero gradients on a controlled fixture; finite-difference checks validate each primitive; loss decreases on a deterministic dataset; Rust CPU and CUDA paths agree within documented tolerances; optimizer checkpoints resume equivalently; and Rust EnCodec round-trips token/audio fixtures against the pinned reference implementation.
 ## Implemented foundation
