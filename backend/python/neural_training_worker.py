@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""Full-Song causal frame Transformer trainer.
+
+Reads only the native FSTENSOR1 float32 format and codec-frame-examples-v1
+JSONL. Optimizer state is stored as NumPy arrays (allow_pickle=False), never
+as a Python pickle.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import struct
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+MAGIC = b"FSTENSR1"
+CODEBOOKS = 4
+VOCAB = 1024
+BOS, EOS = 1024, 1025
+
+
+def read_artifact(path: Path):
+    with path.open("rb") as f:
+        if f.read(8) != MAGIC:
+            raise ValueError("Invalid FSTENSOR1 artifact.")
+        raw_len = f.read(4)
+        if len(raw_len) != 4:
+            raise ValueError("Truncated artifact header.")
+        header_len = struct.unpack("<I", raw_len)[0]
+        if not 0 < header_len <= 1024 * 1024:
+            raise ValueError("Invalid artifact header size.")
+        header = json.loads(f.read(header_len))
+        payload_offset = 12 + header_len
+    if header["format_version"] != 1 or header["tensor_dtype"] != "float32_le":
+        raise ValueError("Unsupported tensor artifact version/dtype.")
+    if header["codec_id"] != "facebook/encodec_48khz" or header["codec_format_version"] != 1:
+        raise ValueError("Artifact codec does not match EnCodec v1.")
+    if header["payload_bytes"] != header["parameter_count"] * 4:
+        raise ValueError("Artifact tensor size mismatch.")
+    digest = hashlib.sha256()
+    with path.open("rb") as f:
+        f.seek(payload_offset)
+        while True:
+            chunk = f.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    if digest.hexdigest() != header["payload_sha256"]:
+        raise ValueError("Artifact tensor digest mismatch.")
+    flat = np.memmap(path, mode="r", dtype="<f4", offset=payload_offset,
+                     shape=(header["parameter_count"],))
+    return header, torch.from_numpy(np.array(flat, copy=True)), payload_offset
+
+
+def write_artifact(path: Path, header: dict, weights: torch.Tensor):
+    payload = weights.detach().to(device="cpu", dtype=torch.float32).contiguous().numpy().astype("<f4", copy=False).tobytes()
+    header = dict(header)
+    header["payload_bytes"] = len(payload)
+    header["payload_sha256"] = hashlib.sha256(payload).hexdigest()
+    encoded = json.dumps(header, separators=(",", ":"), sort_keys=True).encode()
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    with temporary.open("wb") as f:
+        f.write(MAGIC)
+        f.write(struct.pack("<I", len(encoded)))
+        f.write(encoded)
+        f.write(payload)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(temporary, path)
+    return header
+
+
+def write_json(path: Path, value: dict):
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(value, separators=(",", ":")), encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def rms_norm(x, weight):
+    return x * torch.rsqrt(x.square().mean(dim=-1, keepdim=True) + 1e-6) * weight
+
+
+def apply_rope(x):
+    # x: [batch, heads, sequence, head_dim]
+    dim = x.shape[-1]
+    if dim % 2:
+        raise ValueError("RoPE requires an even attention head dimension.")
+    half = dim // 2
+    positions = torch.arange(x.shape[-2], device=x.device, dtype=torch.float32)
+    frequencies = torch.pow(10_000.0, -torch.arange(half, device=x.device, dtype=torch.float32) / max(half, 1))
+    angles = positions[:, None] * frequencies[None, :]
+    cos, sin = angles.cos()[None, None, :, :], angles.sin()[None, None, :, :]
+    left, right = x[..., :half], x[..., half:]
+    return torch.cat((left * cos - right * sin, right * cos + left * sin), dim=-1)
+
+
+class FrameTransformer:
+    def __init__(self, flat: torch.Tensor, config: dict, device: torch.device):
+        self.flat = torch.nn.Parameter(flat.to(device=device, dtype=torch.float32))
+        self.config = config
+        self.device = device
+        self.offset = 0
+        d, f, layers = config["hidden_size"], config["feed_forward_size"], config["layers"]
+        self.embeddings = [self.take((VOCAB, d)) for _ in range(CODEBOOKS)]
+        self.heads = [self.take((VOCAB, d)) for _ in range(CODEBOOKS)]
+        self.blocks = [self.take_block(d, f) for _ in range(layers)]
+        self.memory_bank = self.take((config["memory_tokens"], d))
+        self.memory_block = self.take_block(d, f)
+        if self.offset != self.flat.numel():
+            raise ValueError("Architecture parameter layout does not match artifact tensor.")
+
+    def take(self, shape):
+        count = math.prod(shape)
+        value = self.flat[self.offset:self.offset + count].view(shape)
+        self.offset += count
+        return value
+
+    def take_block(self, d, f):
+        return {
+            "q": self.take((d, d)), "k": self.take((d, d)),
+            "v": self.take((d, d)), "o": self.take((d, d)),
+            "gate": self.take((f, d)), "up": self.take((f, d)),
+            "down": self.take((d, f)), "norm1": self.take((d,)),
+            "norm2": self.take((d,)),
+        }
+
+    def block(self, x, params):
+        d, heads = self.config["hidden_size"], self.config["attention_heads"]
+        head_dim = d // heads
+        if head_dim % 2:
+            raise ValueError("Attention head dimension must be even for RoPE.")
+        b, t, _ = x.shape
+        normalized = rms_norm(x, params["norm1"])
+        def project(name):
+            return F.linear(normalized, params[name]).view(b, t, heads, head_dim).transpose(1, 2)
+        q, k, v = apply_rope(project("q")), apply_rope(project("k")), project("v")
+        attended = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+        attended = attended.transpose(1, 2).contiguous().view(b, t, d)
+        x = x + F.linear(attended, params["o"])
+        normalized = rms_norm(x, params["norm2"])
+        gated = F.silu(F.linear(normalized, params["gate"])) * F.linear(normalized, params["up"])
+        return x + F.linear(gated, params["down"])
+
+    def forward(self, input_ids, memory):
+        ids = torch.as_tensor(input_ids, dtype=torch.long, device=self.device).unsqueeze(0)
+        x = sum(F.embedding(ids[:, :, book], self.embeddings[book]) for book in range(CODEBOOKS))
+        memory = memory if memory is not None else self.memory_bank.unsqueeze(0)
+        combined = torch.cat((memory, x), dim=1)
+        for block in self.blocks:
+            combined = self.block(combined, block)
+        memory_tokens, audio_tokens = combined[:, :memory.shape[1]], combined[:, memory.shape[1]:]
+        # Audio-conditioned recurrent update at each 2-second chunk boundary.
+        summary = audio_tokens.mean(dim=1, keepdim=True)
+        updated_memory = self.block(memory_tokens + summary, self.memory_block)
+        logits = [F.linear(audio_tokens, head) for head in self.heads]
+        return logits, updated_memory
+
+
+def load_examples(path: Path, split: str):
+    examples = []
+    with path.open("r", encoding="utf-8") as f:
+        for line in f:
+            if not line.strip():
+                continue
+            item = json.loads(line)
+            if item.get("schema_version") != 1 or item.get("codec_id") != "facebook/encodec_48khz":
+                raise ValueError("Unsupported training example schema or codec.")
+            if item.get("split") == split:
+                examples.append(item)
+    examples.sort(key=lambda e: (e["item_id"], e["chunk_index"]))
+    return examples
+
+
+def save_optimizer(path: Path, optimizer, step: int):
+    state = optimizer.state[optimizer.param_groups[0]["params"][0]]
+    first = state.get("exp_avg", torch.zeros_like(optimizer.param_groups[0]["params"][0])).detach().cpu().numpy()
+    second = state.get("exp_avg_sq", torch.zeros_like(optimizer.param_groups[0]["params"][0])).detach().cpu().numpy()
+    temp = path.with_suffix(".npz.tmp")
+    with temp.open("wb") as f:
+        np.savez(f, step=np.asarray([step], dtype=np.int64), first=first, second=second)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(temp, path)
+
+
+def restore_optimizer(path: Path, optimizer, device):
+    if not path.exists():
+        return 0
+    with np.load(path, allow_pickle=False) as saved:
+        step = int(saved["step"][0])
+        parameter = optimizer.param_groups[0]["params"][0]
+        state = optimizer.state[parameter]
+        state["step"] = torch.tensor(float(step), device=device)
+        state["exp_avg"] = torch.as_tensor(saved["first"].copy(), device=device)
+        state["exp_avg_sq"] = torch.as_tensor(saved["second"].copy(), device=device)
+    return step
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--artifact", required=True, type=Path)
+    parser.add_argument("--examples", required=True, type=Path)
+    parser.add_argument("--job-dir", required=True, type=Path)
+    parser.add_argument("--epochs", type=int, default=1)
+    parser.add_argument("--learning-rate", type=float, default=1e-4)
+    parser.add_argument("--device", default="auto")
+    parser.add_argument("--resume", action="store_true")
+    args = parser.parse_args()
+    if not 1 <= args.epochs <= 100 or not 1e-7 <= args.learning_rate <= 1e-2:
+        raise ValueError("Epochs or learning rate are outside supported limits.")
+    args.job_dir.mkdir(parents=True, exist_ok=True)
+    header, initial, _ = read_artifact(args.artifact)
+    config = header["config"]
+    device_name = "cuda" if args.device == "auto" and torch.cuda.is_available() else ("cpu" if args.device == "auto" else args.device)
+    device = torch.device(device_name)
+    if device.type == "cuda":
+        if not torch.cuda.is_available():
+            raise RuntimeError("CUDA requested but unavailable in the PyTorch runtime.")
+        free_bytes, total_bytes = torch.cuda.mem_get_info(device)
+        estimated = int(initial.numel() * 16 + config["layers"] * config["context_frames"] * config["hidden_size"] * 8)
+        if estimated > free_bytes * 0.85:
+            raise RuntimeError(f"GPU memory preflight failed: estimated {estimated} bytes, free {free_bytes} bytes.")
+    train_examples = load_examples(args.examples, "train")
+    validation_examples = load_examples(args.examples, "validation")
+    if not train_examples:
+        raise ValueError("No train-split EnCodec examples were found.")
+    if not validation_examples:
+        raise ValueError("No validation-split EnCodec examples were found.")
+    model = FrameTransformer(initial, config, device)
+    optimizer = torch.optim.AdamW([model.flat], lr=args.learning_rate)
+    optimizer_path = args.job_dir / "optimizer-state.npz"
+    step = restore_optimizer(optimizer_path, optimizer, device) if args.resume else 0
+    best_validation = None
+    started = time.perf_counter()
+    write_json(args.job_dir / "status.json", {"state": "running", "step": step, "completed_steps": 0, "total_steps": args.epochs * len(train_examples), "device": str(device), "loss": None, "validation_loss": None})
+    try:
+        for epoch in range(args.epochs):
+            memory_by_item = {}
+            total_loss = 0.0
+            for index, example in enumerate(train_examples):
+                if (args.job_dir / "cancel").exists():
+                    write_json(args.job_dir / "status.json", {"state": "cancelled", "step": step, "completed_steps": epoch * len(train_examples) + index, "device": str(device)})
+                    return
+                item_id = example["item_id"]
+                memory = memory_by_item.get(item_id)
+                optimizer.zero_grad(set_to_none=True)
+                logits, next_memory = model.forward(example["input_ids"], memory)
+                labels = torch.as_tensor(example["labels"], dtype=torch.long, device=device)
+                mask = torch.as_tensor(example["loss_mask"], dtype=torch.float32, device=device)
+                losses = [F.cross_entropy(logits[book].reshape(-1, VOCAB), labels[:, book], reduction="none") for book in range(CODEBOOKS)]
+                loss = sum((values * mask).sum() / mask.sum().clamp_min(1.0) for values in losses) / CODEBOOKS
+                if not torch.isfinite(loss):
+                    raise RuntimeError("Non-finite training loss.")
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_([model.flat], 1.0)
+                optimizer.step()
+                memory_by_item[item_id] = next_memory.detach()
+                step += 1
+                total_loss += float(loss.detach().cpu())
+                # Atomic weights and optimizer state checkpoints after every optimizer step.
+                write_artifact(args.job_dir / "checkpoint.fst", header, model.flat)
+                save_optimizer(optimizer_path, optimizer, step)
+                write_json(args.job_dir / "status.json", {"state": "running", "epoch": epoch + 1, "step": step, "completed_steps": epoch * len(train_examples) + index + 1, "total_steps": args.epochs * len(train_examples), "device": str(device), "loss": total_loss / (index + 1), "elapsed_seconds": time.perf_counter() - started})
+            # Sequential validation; memory resets at each recording.
+            write_json(args.job_dir / "status.json", {"state": "validating", "epoch": epoch + 1, "step": step, "device": str(device)})
+            val_total = 0.0
+            val_count = 0
+            memory_by_item = {}
+            with torch.no_grad():
+                for example in validation_examples:
+                    memory = memory_by_item.get(example["item_id"])
+                    logits, next_memory = model.forward(example["input_ids"], memory)
+                    labels = torch.as_tensor(example["labels"], dtype=torch.long, device=device)
+                    mask = torch.as_tensor(example["loss_mask"], dtype=torch.float32, device=device)
+                    values = [F.cross_entropy(logits[b].reshape(-1, VOCAB), labels[:, b], reduction="none") for b in range(CODEBOOKS)]
+                    val_total += float((sum((v * mask).sum() / mask.sum().clamp_min(1.0) for v in values) / CODEBOOKS).cpu())
+                    val_count += 1
+                    memory_by_item[example["item_id"]] = next_memory.detach()
+            best_validation = val_total / max(val_count, 1)
+            write_json(args.job_dir / "status.json", {"state": "checkpointing", "epoch": epoch + 1, "step": step, "device": str(device), "loss": total_loss / len(train_examples), "validation_loss": best_validation})
+        final_path = args.job_dir / "final.fst"
+        final_header = write_artifact(final_path, header, model.flat)
+        write_json(args.job_dir / "status.json", {"state": "completed", "step": step, "device": str(device), "validation_loss": best_validation, "artifact": str(final_path), "artifact_sha256": final_header["payload_sha256"], "elapsed_seconds": time.perf_counter() - started})
+    except Exception as error:
+        write_json(args.job_dir / "status.json", {"state": "failed", "step": step, "device": str(device), "error": str(error)})
+        raise
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        print(f"neural_training_worker: {exc}", file=sys.stderr)
+        raise
