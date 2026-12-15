@@ -40,12 +40,42 @@ pub struct ItemEvaluation {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize)]
+pub struct CodecSelectionGate {
+    pub status: &'static str,
+    pub production_codec_selected: bool,
+    pub blockers: Vec<&'static str>,
+    pub required_evidence: Vec<&'static str>,
+}
+
+fn codec_selection_gate() -> CodecSelectionGate {
+    CodecSelectionGate {
+        status: "blocked_pending_learned_codec_and_target_gpu_evidence",
+        production_codec_selected: false,
+        blockers: vec![
+            "No learned codec encoder/decoder is integrated for an apples-to-apples evaluation.",
+            "No candidate has been benchmarked on the intended target GPU.",
+            "No fixed evaluation corpus has been designated for codec comparison.",
+        ],
+        required_evidence: vec![
+            "Pinned encoder, decoder, tokenizer, dependency versions, and license terms.",
+            "Bitrate or tokens per second at documented quality settings.",
+            "Reconstruction quality and artifact measurements on the same held-out audio.",
+            "Encode/decode throughput, end-to-end latency, and peak GPU VRAM on target hardware.",
+            "Token rate and context expansion for representative long-form tracks.",
+            "Reproducible configuration, hardware identity, and per-item input digests.",
+        ],
+    }
+}
+
 pub struct CodecEvaluationReport {
     pub evaluation_version: u32,
     pub dataset_id: String,
     pub canonical_preprocessing_version: String,
     pub item_count: usize,
     pub note: &'static str,
+    pub benchmark_scope: &'static str,
+    pub selection_gate: CodecSelectionGate,
     pub items: Vec<ItemEvaluation>,
 }
 
@@ -193,6 +223,8 @@ pub fn evaluate_dataset(root: &Path, manifest: &DatasetManifest) -> Result<Codec
         canonical_preprocessing_version: audio_preprocess::PREPROCESSING_VERSION.to_owned(),
         item_count: items.len(),
         note: "Scalar quantizers and their 4,096-token packing counts are reference baselines only; they are not neural music codecs or training-ready sequences and do not justify selecting a production representation.",
+        benchmark_scope: "CPU-only scalar quantizer reference; no learned codec or target-GPU codec benchmark was run.",
+        selection_gate: codec_selection_gate(),
         items,
     })
 }
@@ -200,6 +232,15 @@ pub fn evaluate_dataset(root: &Path, manifest: &DatasetManifest) -> Result<Codec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn production_selection_stays_blocked_without_learned_codec_and_gpu_evidence() {
+        let gate = codec_selection_gate();
+        assert!(!gate.production_codec_selected);
+        assert_eq!(gate.status, "blocked_pending_learned_codec_and_target_gpu_evidence");
+        assert_eq!(gate.blockers.len(), 3);
+        assert!(gate.required_evidence.iter().any(|entry| entry.contains("peak GPU VRAM")));
+    }
 
     #[test]
     fn quantizer_baselines_are_bounded_and_distinct() {
