@@ -43,14 +43,14 @@ The target is convincing, coherent long-form music. "Studio quality" is an evalu
 
 **Acceptance criteria:** A documented first neural model and representation are selected; a small end-to-end data preparation prototype produces validated training examples; resource estimates are backed by measurements on target hardware; dataset rights and split rules are explicit.
 
-**Next engineering increment:** Implement server-side audio ingestion with streaming/chunked transfer, actual SHA-256 verification, decode/resample/channel normalization, durable source metadata, and resumable preprocessing. Then benchmark candidate codec/tokenizers and generator architectures on the same small, rights-cleared evaluation set before selecting the foundation model.
+**Next engineering increment:** Add a versioned, resumable upload-session protocol with bounded chunk writes and safe finalization; then produce a deterministic canonical audio derivative with documented downmix and resampling rules. Keep original source objects and digests immutable. After that, benchmark candidate codec/tokenizers and generator architectures on the same small, rights-cleared evaluation set before selecting the foundation model.
 
 
 
 
 
 **Ingestion reliability follow-up (2026-12-15):** Verified uploads now atomically persist their per-item JSON receipts under `DATA_DIR/datasets/records/<dataset-id>/<item-id>.json` after the content-addressed object is published. Receipt persistence is covered by the WAV ingestion test. A failed receipt write may leave an unreferenced content-addressed object, but retrying the same upload is safe and deduplicated.
-**Further progress (2026-12-15):** `POST /datasets/validate` now persists the validated manifest. Audio uploads must refer to a declared dataset/item and the supplied digest must match the manifest; the server independently hashes the streamed bytes. The ingestion path now validates readable WAV containers and checks sample rate, channels and duration (100 ms tolerance) against manifest metadata before publishing. Added tests for manifest persistence/item lookup and WAV ingest/digest mismatch. General codec decoding, resampling, and resumable uploads remain open.
+**Further progress (2026-12-15):** `POST /datasets/validate` now persists the validated manifest. Audio uploads must refer to a declared dataset/item and the supplied digest must match the manifest; the server independently hashes the streamed bytes. The ingestion path validates WAV sample rate, channels and duration (100 ms tolerance), then decodes the complete supported PCM/float sample payload before publishing. Truncated/corrupt sample data and non-finite float samples are rejected; a regression test covers the latter. General codec decoding, resampling/channel normalization, and resumable uploads remain open.
 
 ### Step 2 — Implement neural artifacts and model initialization/import
 
