@@ -99,6 +99,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn burn_flex_autodiff_computes_finite_parameter_gradients() {
+        use burn::tensor::{Device as BurnDevice, Tensor as BurnTensor};
+
+        // Burn owns training/autodiff; Candle owns the inference primitives
+        // above. This CPU fixture guards the framework boundary itself.
+        let device = BurnDevice::flex().autodiff();
+        let parameter = BurnTensor::<1>::from_floats([2.0, 3.0], &device).require_grad();
+        let loss = (parameter.clone() * parameter.clone()).sum();
+        let gradients = loss.backward();
+        let gradient = parameter.grad(&gradients).expect("tracked Burn parameter gradient");
+        assert_eq!(gradient.try_into_vec_as::<f32>().unwrap(), vec![4.0, 6.0]);
+    }
+
+    #[test]
     fn linear_uses_row_major_output_by_input_weights() -> Result<()> {
         let input = Tensor::new(&[[1f32, 2.], [3., 4.]], &Device::Cpu)?;
         // Two output rows: [1, 0] and [0, 2].
