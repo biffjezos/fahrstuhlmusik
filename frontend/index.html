@@ -166,7 +166,12 @@
           </div>
           <div class="button-row">
             <button id="initializeFullSong" class="btn-outline-custom" type="button">Initialize model</button>
+            <button id="validateFullSongArtifact" class="btn-quiet" type="button">Validate artifact</button>
             <button id="startFullSongTraining" class="btn-primary-custom" type="button">Start training <span>↗</span></button>
+          </div>
+          <div class="artifact-import">
+            <label class="field-label" for="fullSongArtifactFile">Or import an existing Safetensors artifact</label>
+            <div class="input-action"><input id="fullSongArtifactFile" class="form-control file-input" type="file" accept=".safetensors,application/octet-stream"><button id="importFullSongArtifact" class="btn-outline-custom" type="button">Import artifact</button></div>
           </div>
           <div class="button-row secondary-row">
             <label class="check-line"><input id="resumeFullSong" type="checkbox"> Resume from checkpoint</label>

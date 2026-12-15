@@ -144,6 +144,33 @@ studio$("initializeFullSong")?.addEventListener("click", async () => {
   finally { button.disabled = false; }
 });
 
+
+studio$("validateFullSongArtifact")?.addEventListener("click", async () => {
+  try {
+    const modelId=studio$("fullSongModelId").value.trim();
+    if(!modelId) throw new Error("Enter a Full-Song model ID.");
+    const result=await studioRequest(`/models/full-song/${encodeURIComponent(modelId)}/artifact`);
+    studioStatus("fullSongStatus",`Artifact valid · ${result.model_id || modelId} · ${result.parameter_count?.toLocaleString?.() || "parameter count recorded"} parameters.`);
+  } catch(error) { studioStatus("fullSongStatus",error.message,true); }
+});
+studio$("importFullSongArtifact")?.addEventListener("click", async () => {
+  const button=studio$("importFullSongArtifact"); button.disabled=true;
+  try {
+    const modelId=studio$("fullSongModelId").value.trim();
+    const file=studio$("fullSongArtifactFile").files?.[0];
+    if(!modelId || !/^[a-zA-Z0-9_-]{1,96}$/.test(modelId)) throw new Error("Enter a valid Full-Song model ID first.");
+    if(!file) throw new Error("Choose a .safetensors artifact to import.");
+    const {base,token}=studioConnection();
+    const headers=new Headers({"Content-Type":"application/octet-stream"});
+    if(token) headers.set("Authorization",`Bearer ${token}`);
+    const response=await fetch(`${base}/models/full-song/import/${encodeURIComponent(modelId)}`,{method:"POST",headers,body:file});
+    if(!response.ok) { const message=await response.text(); throw new Error(`Artifact import failed: ${response.status} ${message}`); }
+    const result=await response.json();
+    studioStatus("fullSongStatus",`Imported and validated artifact for ${modelId}. ${JSON.stringify(result.manifest || {})}`);
+  } catch(error) { studioStatus("fullSongStatus",error.message,true); }
+  finally { button.disabled=false; }
+});
+
 function renderFullSongJob(job) {
   activeFullSongJob = job.job_id || activeFullSongJob;
   const metrics = studio$("fullSongJobMetrics");
