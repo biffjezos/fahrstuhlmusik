@@ -1209,6 +1209,7 @@ async fn main() -> Result<()> {
             axum::http::header::AUTHORIZATION,
             axum::http::header::CONTENT_TYPE,
             axum::http::HeaderName::from_static("x-content-sha256"),
+            axum::http::HeaderName::from_static("upload-offset"),
         ]);
 
 
