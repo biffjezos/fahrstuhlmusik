@@ -78,7 +78,7 @@ returns a structured 400 error. Missing/invalid bearer credentials return 401
 when API authentication is configured.
 
 
-## Manifest-bound WAV uploads
+## Manifest-bound audio uploads
 
 Submit a valid manifest to `POST /datasets/validate` first. The backend
 persists that validated manifest under `DATA_DIR/datasets/manifests`. Upload
@@ -86,14 +86,15 @@ an item only when it is declared in that manifest. The request's
 `X-Content-SHA256` must match the item's declared digest, and the server
 independently recomputes the digest while streaming the body.
 
-The current ingestion prototype deliberately accepts WAV files only. It verifies
-the WAV sample rate, channel count and duration against the manifest (duration
-tolerance: 100 ms), and decodes the complete sample payload before publishing.
-Supported encodings are 8/16/24/32-bit integer PCM and 32-bit IEEE float; malformed
-or truncated sample data and non-finite float samples are rejected. Verified
-source files remain content-addressed; the response includes the observed audio
-metadata. This validation pass does not yet resample, downmix, or create a
-canonical training representation.
+The ingestion pipeline supports WAV (PCM/IEEE float), FLAC, MP3, and Ogg/Vorbis
+through the packet-streaming Symphonia decoder. It verifies the decoded sample
+rate, channel count, and duration against the manifest (duration tolerance:
+100 ms), consumes the full stream, and rejects unsupported codecs/containers,
+truncated or malformed packets, incomplete frames, and non-finite decoded
+samples. Decoding is incremental; a full decoded recording is not retained in
+memory. Verified source bytes remain unchanged and content-addressed; the
+response records the validated source metadata. This validation pass does not
+rewrite or normalize the uploaded source.
 
 ## Resumable upload protocol v1
 
@@ -144,8 +145,8 @@ writes, and the same 512 MiB per-item ceiling applies. Session expiration and
 automated cleanup of abandoned sessions are not yet implemented; operators
 should account for retained staging disk usage.
 
-The one-shot WAV endpoint remains supported. Neither upload path currently
-decodes non-WAV codecs or creates a resampled/downmixed canonical derivative.
+The one-shot WAV endpoint remains supported. Both upload paths decode the supported formats above; canonical resampling and
+downmixing remain a separate, versioned preprocessing operation.
 
 
 
@@ -169,7 +170,7 @@ audio quality or licensing. A receipt is considered ingested only while its
 corresponding object exists.
 
 
-## Canonical audio preprocessing v1
+## Canonical audio preprocessing v2
 
 After a source item has been ingested, create its canonical training-audio
 derivative with the authenticated endpoint:
@@ -184,10 +185,11 @@ key. The derivative is stored separately under
 `DATA_DIR/datasets/canonical/mono-22050-sinc32-v1/objects`; the original
 source object and its receipt are never rewritten.
 
-Version `mono-22050-sinc32-v1` applies these fixed rules:
+Version `mono-22050-sinc32-v2` applies these fixed rules:
 
-- Decode the already-supported WAV encodings (8/16/24/32-bit PCM and 32-bit
-  IEEE float); reject malformed frames and non-finite float samples.
+- Decode WAV, FLAC, MP3, and Ogg/Vorbis with the packet-streaming Symphonia
+  decoder; reject unsupported formats, malformed packets, incomplete frames,
+  and non-finite decoded samples.
 - Downmix channels using the arithmetic mean, without per-recording loudness
   normalization or automatic gain.
 - Resample to 22,050 Hz using a 32-tap, Hann-windowed sinc low-pass kernel.
@@ -203,8 +205,8 @@ channel policy, quantization or output format must use a new version identifier.
 
 This is deterministic technical preprocessing, not a codec/tokenizer or a
 complete model-ready dataset pipeline. Rights review, metadata normalization,
-non-WAV decoding, abandoned upload cleanup, and codec evaluation remain
-separate work.
+additional source formats beyond WAV/FLAC/MP3/Ogg-Vorbis, abandoned upload
+cleanup, and production neural codec evaluation remain separate work.
 
 
 ## Deterministic split assignment helper
