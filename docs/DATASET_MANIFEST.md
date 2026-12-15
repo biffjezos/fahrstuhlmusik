@@ -368,3 +368,15 @@ packer preserves token order and recycles its bounded buffer; it does not yet
 add model-specific BOS/EOS tokens, padding, attention masks, cross-window
 concatenation, or persist token arrays. These packing metrics are context-length
 planning measurements only, not a training-ready dataset.
+
+## EnCodec Full-Song training examples v1
+
+After `POST /datasets/<dataset-id>/codec-tokens/prepare` has produced FSCODEC1 artifacts, prepare model-ready frame examples with the authenticated endpoint:
+
+`POST /datasets/<dataset-id>/codec-training-examples/prepare`
+
+The JSON request supplies tokenization receipt references for the dataset: `items` is an array of objects containing `item_id`, `source_sha256`, `token_sha256`, and `token_object_key`. The backend matches each item to the validated manifest, verifies the source digest and streams the token artifact through SHA-256 before parsing. FSCODEC1 header identity, package/version, 48 kHz stereo layout, 6 kbps bandwidth, four 1,024-entry codebooks, 150 Hz frame rate, segment scales/counts, payload bounds and trailing bytes are validated. A malformed or incompatible token object fails preparation; arbitrary object paths are rejected.
+
+Schema `encodec-frame-examples-v1` writes JSONL under `DATA_DIR/datasets/training-examples/<dataset-id>/`. Each example contains up to 300 contiguous frames (2 seconds), with four codebook indices per frame, a BOS input frame, an EOS target frame, next-frame labels, loss/attention masks, split, source/token digests, normalized conditioning metadata, codec segment boundaries/scales, and chunk offsets. Special IDs are BOS=1024, EOS=1025, PAD=1026; the learned codec vocabulary remains 0–1023. Examples are written in train, validation, test order, and no sequence crosses a manifest split boundary.
+
+Chunk metadata marks recurrent-memory update boundaries. The training runtime must carry learned memory state from one chunk to the next in recording order. No synthetic memory latent labels are included because those targets are produced by the model's memory-update operation. This output is a durable data contract; it is not itself a tensor batch, optimizer, or training run. Keep each recording's chunks ordered when constructing batches, and do not shuffle chunks independently when recurrent memory is enabled.
