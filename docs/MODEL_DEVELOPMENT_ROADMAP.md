@@ -154,8 +154,8 @@ This checklist is the concise status summary. Detailed requirements and acceptan
 - [x] Manifest persistence and manifest-bound source upload with digest verification.
 - [x] WAV payload validation, durable receipts, and corpus integrity/status reporting.
 - [x] Manifest-level leakage guard: identical audio cannot cross splits; optional `metadata.artist_id` values are normalized and constrained to one split.
-- [x] Deterministic group-aware split construction via `assign_splits`
-- [x] Filename-derived descriptive metadata parsing for artist, track/album title, optional version/variation and year; authenticated manifest update endpoint., integrated into authenticated `POST /datasets/:dataset_id/splits/assign`: seeded SHA-256 ordering, artist grouping, audio-digest fallback, ratio validation, minimum three independent groups, guaranteed representation in all three splits, post-assignment manifest validation, atomic persistence, and regression tests.
+- [x] Deterministic group-aware split construction via `assign_splits`, integrated into authenticated `POST /datasets/:dataset_id/splits/assign`: seeded SHA-256 ordering, artist grouping, audio-digest fallback, ratio validation, minimum three independent groups, guaranteed representation in all three splits, post-assignment manifest validation, atomic persistence, and regression tests.
+- [x] Filename-derived descriptive metadata parsing for artist, track/album title, optional version/variation and year; authenticated manifest update endpoint.
 - [x] Resumable source upload protocol v1.
 - [x] Deterministic canonical WAV preprocessing v1 with immutable source preservation.
 - [ ] Select and benchmark the neural codec/tokenizer and generator architecture on a rights-cleared evaluation set.
@@ -166,8 +166,6 @@ This checklist is the concise status summary. Detailed requirements and acceptan
 - [ ] Implement neural inference, codec decoding, and long-form generation.
 - [ ] Integrate the complete neural lifecycle into the UI.
 - [ ] Complete supported-hardware, end-to-end, and human listening validation.
-
-
 
 ### Explicitly on hold (current phase)
 
