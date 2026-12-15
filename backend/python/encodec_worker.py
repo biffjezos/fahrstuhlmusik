@@ -12,6 +12,8 @@ import json
 import math
 import importlib.metadata
 import os
+import resource
+import time
 import struct
 import sys
 from pathlib import Path
@@ -53,17 +55,51 @@ def load_model(device: torch.device, bandwidth: float) -> EncodecModel:
     return model
 
 
+def cuda_sync(device: torch.device) -> None:
+    if device.type == "cuda":
+        torch.cuda.synchronize(device)
+
+
+def runtime_metrics(device: torch.device, started: float, audio_seconds: float, operation_seconds: float, model_load_seconds: float) -> dict:
+    cuda_sync(device)
+    elapsed = max(time.perf_counter() - started, 1e-9)
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    peak_rss_bytes = int(rss if sys.platform == "darwin" else rss * 1024)
+    return {
+        "device_type": device.type,
+        "device_name": torch.cuda.get_device_name(device) if device.type == "cuda" else "CPU",
+        "model_load_seconds": model_load_seconds,
+        "operation_seconds": operation_seconds,
+        "worker_total_seconds": elapsed,
+        "audio_duration_seconds": audio_seconds,
+        "realtime_factor": audio_seconds / max(operation_seconds, 1e-9),
+        "audio_seconds_per_wall_second": audio_seconds / elapsed,
+        "peak_process_rss_bytes": peak_rss_bytes,
+        "peak_cuda_allocated_bytes": int(torch.cuda.max_memory_allocated(device)) if device.type == "cuda" else None,
+        "peak_cuda_reserved_bytes": int(torch.cuda.max_memory_reserved(device)) if device.type == "cuda" else None,
+    }
+
+
 def encode(args: argparse.Namespace) -> None:
+    worker_started = time.perf_counter()
     device = resolve_device(args.device)
+    if device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(device)
+    model_started = time.perf_counter()
     model = load_model(device, args.bandwidth_kbps)
+    model_load_seconds = time.perf_counter() - model_started
     waveform, source_rate = torchaudio.load(args.input)
     if waveform.numel() == 0:
         raise ValueError("Input audio is empty.")
     waveform = convert_audio(waveform, source_rate, SAMPLE_RATE, CHANNELS)
     if waveform.shape[0] != CHANNELS or waveform.shape[1] == 0:
         raise ValueError("Audio conversion did not produce non-empty stereo audio.")
+    cuda_sync(device)
+    operation_started = time.perf_counter()
     with torch.inference_mode():
         encoded_frames = model.encode(waveform.unsqueeze(0).to(device))
+    cuda_sync(device)
+    operation_seconds = time.perf_counter() - operation_started
 
     expected_codebooks = SUPPORTED_BANDWIDTHS[args.bandwidth_kbps]
     segments = []
@@ -116,6 +152,7 @@ def encode(args: argparse.Namespace) -> None:
         handle.flush()
         os.fsync(handle.fileno())
 
+    metrics = runtime_metrics(device, worker_started, waveform.shape[1] / SAMPLE_RATE, operation_seconds, model_load_seconds)
     print(json.dumps({
         "codec_id": MODEL_ID,
         "bandwidth_kbps": args.bandwidth_kbps,
@@ -127,6 +164,8 @@ def encode(args: argparse.Namespace) -> None:
         "segment_count": len(segments),
         "token_frame_count": total_frames,
         "original_sample_count": int(waveform.shape[1]),
+        "runtime": metrics,
+        "tokens_per_second": total_frames / max(operation_seconds, 1e-9),
     }, separators=(",", ":")))
 
 
@@ -166,14 +205,23 @@ def read_container(path: Path):
 
 
 def decode(args: argparse.Namespace) -> None:
+    worker_started = time.perf_counter()
     metadata, encoded_frames = read_container(Path(args.input))
     device = resolve_device(args.device)
+    if device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(device)
+    model_started = time.perf_counter()
     model = load_model(device, float(metadata["bandwidth_kbps"]))
+    model_load_seconds = time.perf_counter() - model_started
     encoded_frames = [
         (codes.to(device), scale.to(device)) for codes, scale in encoded_frames
     ]
+    cuda_sync(device)
+    operation_started = time.perf_counter()
     with torch.inference_mode():
         waveform = model.decode(encoded_frames)
+    cuda_sync(device)
+    operation_seconds = time.perf_counter() - operation_started
     sample_count = int(metadata["original_sample_count"])
     waveform = waveform[0, :, :sample_count].detach().to(device="cpu", dtype=torch.float32)
     if waveform.shape[0] != CHANNELS or waveform.shape[1] != sample_count:
@@ -181,11 +229,13 @@ def decode(args: argparse.Namespace) -> None:
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     torchaudio.save(str(output), waveform, SAMPLE_RATE)
+    metrics = runtime_metrics(device, worker_started, sample_count / SAMPLE_RATE, operation_seconds, model_load_seconds)
     print(json.dumps({
         "codec_id": MODEL_ID,
         "sample_rate": SAMPLE_RATE,
         "channels": CHANNELS,
         "sample_count": sample_count,
+        "runtime": metrics,
     }, separators=(",", ":")))
 
 
