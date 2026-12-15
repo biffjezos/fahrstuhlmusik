@@ -5,7 +5,7 @@ let activeFullSongJob = null;
 let convertedDatasetItems = [];
 
 function studioConnection() {
-  const base = (sessionStorage.getItem("backendUrl") || "").replace(/\\/+$/, "");
+  const base = (sessionStorage.getItem("backendUrl") || "").replace(/\/+$/, "");
   const token = sessionStorage.getItem("backendToken") || "";
   if (!base) throw new Error("Save a backend URL in the connection panel first.");
   return { base, token };
@@ -47,7 +47,7 @@ function formatBytes(bytes) {
   return `${value.toFixed(index ? 1 : 0)} ${units[index]}`;
 }
 function safeItemId(filename, index) {
-  const stem = filename.replace(/\\.[^.]+$/, "");
+  const stem = filename.replace(/\.[^.]+$/, "");
   const slug = stem.normalize("NFKD").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
   return `${slug || "audio"}-${index + 1}`;
 }
@@ -138,14 +138,14 @@ studio$("datasetAudioFiles")?.addEventListener("change", async (event) => {
       const decoded = await context.decodeAudioData(await file.arrayBuffer());
       const wav = wavFromAudioBuffer(decoded);
       const itemId = safeItemId(file.name, index);
-      const stem = file.name.replace(/\\.[^.]+$/, "");
+      const stem = file.name.replace(/\.[^.]+$/, "");
       const artistTitle = stem.split(" - ");
       const artist = artistTitle.length > 1 ? artistTitle[0].trim() : "";
       const metadata = { source_filename:file.name, artist_id:artist ? artist.toLowerCase().replace(/[^a-z0-9]+/g,"-") : itemId };
       if (artist) metadata.artist_name = artist;
       if (artistTitle.length > 1) metadata.track_name = artistTitle.slice(1).join(" - ").trim();
       convertedDatasetItems.push({
-        item_id:itemId, original_filename:file.name, was_video:/\\.(mp4|m4v|mp4v)$/i.test(file.name),
+        item_id:itemId, original_filename:file.name, was_video:/\.(mp4|m4v|mp4v)$/i.test(file.name),
         wav, duration_seconds:decoded.duration, duration_ms:Math.max(1, Math.round(decoded.duration * 1000)),
         sample_rate:decoded.sampleRate, channels:Math.min(2, decoded.numberOfChannels), metadata
       });
