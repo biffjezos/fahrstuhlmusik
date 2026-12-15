@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Trip-Hop Lab · Settings</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="./styles.css" rel="stylesheet">
+</head>
+<body>
+<nav class="navbar navbar-dark bg-dark">
+  <div class="container">
+    <a class="navbar-brand text-decoration-none" href="./index.html">Trip-Hop Lab</a>
+    <span class="small text-secondary">Session settings</span>
+  </div>
+</nav>
+
+<main class="container py-4">
+  <header class="mb-4">
+    <h1 class="h3">Application settings</h1>
+    <p class="text-secondary">These values are kept in this browser tab's session and apply when you return to the main page.</p>
+  </header>
+
+  <form id="settingsForm">
+    <section class="card mb-3">
+      <div class="card-body">
+        <h2 class="h5">Training requests</h2>
+        <div class="mb-3">
+          <label class="form-label" for="batchSize">Spectral frames per request</label>
+          <input id="batchSize" class="form-control" type="number" min="2" max="50000" step="1" required>
+          <div class="form-text">Maximum 50,000 frames per request. The final request may contain fewer frames.</div>
+        </div>
+        <div class="alert alert-warning small mb-0">
+          50,000 frames can create a very large JSON request (potentially hundreds of megabytes). It needs substantial browser memory, network bandwidth and server RAM. The backend request-body limit is 512 MiB.
+        </div>
+      </div>
+    </section>
+
+    <section class="card mb-3">
+      <div class="card-body">
+        <h2 class="h5">Audio preprocessing</h2>
+        <div class="row g-3">
+          <div class="col-md-6">
+            <label class="form-label" for="sampleRate">Target sample rate (Hz)</label>
+            <input id="sampleRate" class="form-control" type="number" min="8000" max="48000" step="100" required>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label" for="fftSize">FFT size</label>
+            <select id="fftSize" class="form-select">
+              <option value="512">512</option>
+              <option value="1024">1,024</option>
+              <option value="2048">2,048</option>
+              <option value="4096">4,096</option>
+            </select>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label" for="hopSize">Hop size (samples)</label>
+            <input id="hopSize" class="form-control" type="number" min="64" max="2048" step="1" required>
+            <div class="form-text">Usually a fraction of the FFT size; 256 is one quarter of 1,024.</div>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label" for="maxFrequency">Maximum analysis frequency (Hz)</label>
+            <input id="maxFrequency" class="form-control" type="number" min="1000" max="20000" step="100" required>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card mb-3">
+      <div class="card-body">
+        <h2 class="h5">Audio generation</h2>
+        <div class="row g-3">
+          <div class="col-md-6">
+            <label class="form-label" for="generationSeconds">Duration (seconds)</label>
+            <input id="generationSeconds" class="form-control" type="number" min="2" max="60" step="1" required>
+            <div class="form-text">The current backend supports 2–60 seconds.</div>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label" for="temperature">Variation / temperature</label>
+            <input id="temperature" class="form-control" type="number" min="0.1" max="2" step="0.1" required>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="d-flex gap-2 flex-wrap">
+      <button class="btn btn-primary" type="submit">Save settings for this session</button>
+      <button id="resetSettings" class="btn btn-outline-secondary" type="button">Restore defaults</button>
+      <a class="btn btn-outline-dark" href="./index.html">Back to app</a>
+    </div>
+    <div id="settingsStatus" class="small mt-3 text-secondary" role="status" aria-live="polite"></div>
+  </form>
+</main>
+
+<script src="./settings.js?v=20261215-session-settings1"></script>
+</body>
+</html>

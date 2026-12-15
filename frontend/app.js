@@ -8,6 +8,25 @@ let token = sessionStorage.getItem("backendToken") || "";
 let prepared = null;
 let updatedModel = null;
 
+const DEFAULT_SETTINGS = {
+  batchSize: 128,
+  sampleRate: 22050,
+  fftSize: 1024,
+  hopSize: 256,
+  maxFrequency: 4000,
+  generationSeconds: 12,
+  temperature: 0.8
+};
+
+function getSettings() {
+  try {
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(sessionStorage.getItem("appSettings") || "{}") };
+  } catch (error) {
+    notify(`Could not read session settings: ${error.message}`);
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
 $("backendUrl").value = backend;
 $("backendToken").value = token;
 
@@ -285,7 +304,8 @@ $("preprocess").onclick = async () => {
       const { mono, metadata: meta } =
         await decodeFile(files[i], context);
 
-      const targetRate = 22050;
+      const settings = getSettings();
+      const targetRate = settings.sampleRate;
       const ratio = context.sampleRate / targetRate;
       const length = Math.floor(mono.length / ratio);
       const resampled = new Float32Array(length);
@@ -294,8 +314,13 @@ $("preprocess").onclick = async () => {
         resampled[j] = mono[Math.floor(j * ratio)] || 0;
       }
 
-      const flat = spectrogram(resampled, 1024, 256, 4000);
-      const bins = 513;
+      const flat = spectrogram(
+        resampled,
+        settings.fftSize,
+        settings.hopSize,
+        settings.maxFrequency
+      );
+      const bins = Math.floor(settings.fftSize / 2) + 1;
       const frameCount = Math.floor(flat.length / bins);
 
       for (let f = 0; f < frameCount; f++) {
@@ -385,7 +410,7 @@ $("train").onclick = async () => {
     return status("trainStatus", "Configure the backend first.", true);
   }
 
-  const batchSize = 128;
+  const batchSize = getSettings().batchSize;
   const totalFrames = prepared.frames.length;
   const totalBatches = Math.ceil(totalFrames / batchSize);
 
@@ -475,8 +500,8 @@ $("generate").onclick = async () => {
       method: "POST",
       headers: headers(),
       body: JSON.stringify({
-        seconds: Number($("seconds").value),
-        temperature: Number($("temperature").value)
+        seconds: getSettings().generationSeconds,
+        temperature: getSettings().temperature
       })
     });
 
@@ -616,7 +641,6 @@ $("loadModel").onclick = async () => {
 };
 
 updateTrainingControls();
-
 
 window.addEventListener("error", (event) => {
   notify(event.error?.message || event.message || "An unexpected client-side error occurred.");

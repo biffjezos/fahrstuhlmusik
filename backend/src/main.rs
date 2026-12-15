@@ -1,4 +1,7 @@
+mod model_registry;
+
 use anyhow::{anyhow, Result};
+use model_registry::{ModelArtifact, ModelRegistry, ModelType, TrainingMetadata, CURRENT_FORMAT_VERSION};
 use axum::{
     extract::{rejection::JsonRejection, State},
     http::{HeaderMap, HeaderValue, StatusCode},
@@ -310,6 +313,7 @@ struct AppState {
     gpu: Arc<GpuEngine>,
     token: Option<String>,
     path: PathBuf,
+    registry: Arc<ModelRegistry>,
 }
 
 fn authorized(headers: &HeaderMap, token: &Option<String>) -> bool {
@@ -323,6 +327,10 @@ fn authorized(headers: &HeaderMap, token: &Option<String>) -> bool {
     }
 }
 
+async fn model_types() -> Json<Vec<model_registry::ModelTypeInfo>> {
+    Json(ModelRegistry::default().list())
+}
+
 async fn health(State(s): State<AppState>) -> Json<serde_json::Value> {
     Json(serde_json::json!({
         "ok": true,
@@ -330,6 +338,60 @@ async fn health(State(s): State<AppState>) -> Json<serde_json::Value> {
         "cuda_required": true,
         "model_version": s.model.read().await.version
     }))
+}
+
+fn model_artifact(model: &Model) -> Result<ModelArtifact> {
+    Ok(ModelArtifact {
+        format_version: CURRENT_FORMAT_VERSION,
+        // The current application still has a single active spectral slot.
+        // Step 2 replaces this stable compatibility ID with library-managed IDs.
+        model_id: "spectral-analysis-default".into(),
+        model_type: ModelType::SpectralAnalysis,
+        name: "Spectral Analysis".into(),
+        created_at: None,
+        training: TrainingMetadata::default(),
+        weights: serde_json::to_value(model)?,
+    })
+}
+
+fn decode_model_file(bytes: &[u8], registry: &ModelRegistry) -> Result<Model> {
+    let value: serde_json::Value = serde_json::from_slice(bytes)?;
+    let model = if value.get("format_version").is_some() {
+        let artifact: ModelArtifact = serde_json::from_value(value)?;
+        registry.validate_artifact(&artifact).map_err(|e| anyhow!(e))?;
+        if artifact.model_type != ModelType::SpectralAnalysis {
+            return Err(anyhow!("This backend cannot load model type '{}'.", artifact.model_type.as_str()));
+        }
+        serde_json::from_value(artifact.weights)?
+    } else {
+        // Backward compatibility for existing unwrapped spectral JSON files.
+        serde_json::from_value(value)?
+    };
+
+    if !valid_spectral_model(&model) {
+        return Err(anyhow!("Spectral Analysis model weights have invalid dimensions or non-finite values."));
+    }
+    Ok(model)
+}
+
+async fn model_artifact_get(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    let model = s.model.read().await;
+    match model_artifact(&model) {
+        Ok(artifact) => Json(artifact).into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "MODEL_SERIALIZATION_FAILED", format!("{error:#}")),
+    }
+}
+
+fn valid_spectral_model(model: &Model) -> bool {
+    model.bins >= 2
+        && model.bins <= 2049
+        && model.mean.len() == model.bins
+        && model.transitions.len() <= 8192
+        && model.mean.iter().all(|v| v.is_finite())
+        && model.transitions.iter().all(|row| row.len() == model.bins && row.iter().all(|v| v.is_finite()))
 }
 
 async fn model_get(
@@ -348,7 +410,9 @@ async fn persist_model(state: &AppState, model: &Model) -> Result<()> {
         fs::create_dir_all(parent)?;
     }
 
-    let data = serde_json::to_vec(model)?;
+    let artifact = model_artifact(model)?;
+    state.registry.validate_artifact(&artifact).map_err(|e| anyhow!(e))?;
+    let data = serde_json::to_vec_pretty(&artifact)?;
 
     let temp = state.path.with_extension("json.tmp");
 
@@ -376,16 +440,7 @@ async fn model_post(
         return StatusCode::UNAUTHORIZED.into_response();
     }
 
-    if uploaded.bins < 2
-        || uploaded.bins > 2049
-        || uploaded.mean.len() != uploaded.bins
-        || uploaded.transitions.len() > 8192
-        || uploaded.mean.iter().any(|v| !v.is_finite())
-        || uploaded.transitions.iter().any(|row| {
-            row.len() != uploaded.bins
-                || row.iter().any(|v| !v.is_finite())
-        })
-    {
+    if !valid_spectral_model(&uploaded) {
         return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL", "Invalid model file");
     }
 
@@ -423,8 +478,12 @@ async fn train(
         return StatusCode::UNAUTHORIZED.into_response();
     }
 
-    if req.frames.len() < 2 || req.frames.len() > 20000 {
-        return api_error(StatusCode::BAD_REQUEST, "INVALID_FRAME_COUNT", "Expected 2..20000 frames");
+    if let Err(error) = s.registry.resolve(ModelType::SpectralAnalysis) {
+        return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_TYPE_UNAVAILABLE", error);
+    }
+
+    if req.frames.len() < 2 || req.frames.len() > 50000 {
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_FRAME_COUNT", "Expected 2..50000 frames");
     }
 
     let bins = req.frames[0].len();
@@ -512,6 +571,10 @@ async fn generate(
         return StatusCode::UNAUTHORIZED.into_response();
     }
 
+    if let Err(error) = s.registry.resolve(ModelType::SpectralAnalysis) {
+        return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_TYPE_UNAVAILABLE", error);
+    }
+
     let model = s.model.read().await.clone();
 
     if model.frames_learned == 0 {
@@ -561,8 +624,8 @@ async fn main() -> Result<()> {
     let path = PathBuf::from(data_dir).join("model.json");
 
     let model = match fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .map_err(|e| anyhow!("Could not parse model file {}: {e}", path.display()))?,
+        Ok(bytes) => decode_model_file(&bytes, &ModelRegistry::default())
+            .map_err(|e| anyhow!("Could not parse model file {}: {e:#}", path.display()))?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Model::default(),
         Err(error) => return Err(anyhow!("Could not read model file {}: {error}", path.display())),
     };
@@ -572,6 +635,7 @@ async fn main() -> Result<()> {
         gpu,
         token: std::env::var("API_TOKEN").ok(),
         path,
+        registry: Arc::new(ModelRegistry::default()),
     };
 
     let allowed_origin = std::env::var("ALLOWED_ORIGIN")
@@ -596,10 +660,12 @@ async fn main() -> Result<()> {
 
     let app = Router::new()
         .route("/health", get(health))
+        .route("/model-types", get(model_types))
         .route("/model", get(model_get).post(model_post))
+        .route("/model/artifact", get(model_artifact_get))
         .route("/train", post(train))
         .route("/generate", post(generate))
-        .layer(RequestBodyLimitLayer::new(64 * 1024 * 1024))
+        .layer(RequestBodyLimitLayer::new(512 * 1024 * 1024))
         .layer(cors)
         .with_state(state);
 
