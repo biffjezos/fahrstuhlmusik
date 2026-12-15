@@ -43,7 +43,7 @@ The target is convincing, coherent long-form music. "Studio quality" is an evalu
 
 **Acceptance criteria:** A documented first neural model and representation are selected; a small end-to-end data preparation prototype produces validated training examples; resource estimates are backed by measurements on target hardware; dataset rights and split rules are explicit.
 
-**Next engineering increment:** Add a versioned, resumable upload-session protocol with bounded chunk writes and safe finalization; then produce a deterministic canonical audio derivative with documented downmix and resampling rules. Keep original source objects and digests immutable. After that, benchmark candidate codec/tokenizers and generator architectures on the same small, rights-cleared evaluation set before selecting the foundation model.
+**Next engineering increment:** Produce a deterministic canonical audio derivative with documented downmix and resampling rules while keeping original source objects and digests immutable. Then benchmark candidate codec/tokenizers and generator architectures on the same small, rights-cleared evaluation set before selecting the foundation model.
 
 
 
@@ -165,6 +165,4 @@ reports missing, unreadable, malformed, mismatched, or corrupt records without
 loading complete recordings into memory. It is an ingestion inventory, not an
 audio-quality or rights audit.
 
-**Next reliability increment (2026-12-15):** Add resumable uploads and general
-audio decoding/resampling/channel normalization, then benchmark candidate
-codec/tokenizers against a rights-cleared fixture corpus.
+**Resumable upload follow-up (2026-12-15):** Added authenticated upload protocol v1 with manifest-bound session creation, sequential 4 MiB chunks, byte-offset conflict detection, durable staging/offset metadata, resume lookup, process-restart lock recovery, and a finalization step that reuses the existing full digest/WAV validation and atomic object/receipt publication. A regression test covers interrupted/resumed chunk transfer, stale offsets, and finalization. Session expiry/garbage collection remains open; general codec decoding and canonical resampling/downmixing are still outstanding.
