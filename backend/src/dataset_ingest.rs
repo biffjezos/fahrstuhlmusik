@@ -234,16 +234,25 @@ pub async fn save_manifest(root: &Path, manifest: &DatasetManifest) -> Result<()
     Ok(())
 }
 
-pub async fn load_manifest_item(root: &Path, dataset_id: &str, item_id: &str) -> Result<DatasetItem> {
-    if !valid_id(dataset_id) || !valid_id(item_id) {
-        return Err(anyhow!("Invalid dataset or item identifier."));
+pub async fn load_manifest(root: &Path, dataset_id: &str) -> Result<DatasetManifest> {
+    if !valid_id(dataset_id) {
+        return Err(anyhow!("Invalid dataset identifier."));
     }
     let path = root.join("manifests").join(format!("{dataset_id}.json"));
     let bytes = fs::read(path).await.map_err(|e| anyhow!("Dataset manifest not found; submit it to POST /datasets/validate first: {e}"))?;
     let manifest: DatasetManifest = serde_json::from_slice(&bytes)?;
     manifest.validate().map_err(|e| anyhow!("Stored dataset manifest is invalid: {e}"))?;
-    if manifest.dataset_id != dataset_id { return Err(anyhow!("Stored manifest dataset ID does not match request.")); }
-    manifest.items.into_iter().find(|item| item.item_id == item_id)
+    if manifest.dataset_id != dataset_id {
+        return Err(anyhow!("Stored manifest dataset ID does not match request."));
+    }
+    Ok(manifest)
+}
+
+pub async fn load_manifest_item(root: &Path, dataset_id: &str, item_id: &str) -> Result<DatasetItem> {
+    if !valid_id(item_id) {
+        return Err(anyhow!("Invalid dataset item identifier."));
+    }
+    load_manifest(root, dataset_id).await?.items.into_iter().find(|item| item.item_id == item_id)
         .ok_or_else(|| anyhow!("Item '{item_id}' is not declared in the dataset manifest."))
 }
 
