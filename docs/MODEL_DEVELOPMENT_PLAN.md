@@ -36,11 +36,11 @@ These are the model-critical tasks. Complete them in order where dependencies re
 
 ## Current progress
 
-- **Milestone 1:** in progress.
-- **Milestone 2:** not started.
+- **Milestone 1:** implementation exists but is being revised to remove Python and establish a Rust-native ML stack.
+- **Milestone 2:** not started; inference and generation remain blocked on the native training/runtime foundation.
 - **Milestone 3:** not started.
-- **Active engineering tasks:** 9, grouped into the three milestones above.
-- **Current task:** Milestone 2, Task 6 — neural inference and long-form generation.
+- **Active engineering tasks:** 9 original tasks, plus the Rust-native migration work tracked below.
+- **Current task:** Rust-native migration — Safetensors artifact format is the first completed slice; next is a native Rust EnCodec implementation, then native Full-Song training/autograd and optimizer.
 
 ### Milestone 1, Task 1 progress — complete: learned codec selected and integrated
 
@@ -78,31 +78,52 @@ Task 2 is complete as an architecture/configuration specification. The architect
 
 Task 3 is complete as a validated codec-specific example format and packer. The endpoint accepts tokenization receipt references from the caller; it re-verifies source identity and token artifact SHA-256 before parsing. It writes ordered examples grouped by split. These JSONL examples are a durable training-data contract, not yet a tensor loader or train/validation batching implementation. Chunk-level memory state must be computed by the model during sequential training; it is not precomputed as labels.
 
-### Milestone 1, Task 4 progress — complete: versioned neural artifacts
+### Milestone 1, Task 4 progress — Safetensors migration started
 
-- [x] Add the non-executable FSTENSOR1 binary container with a bounded JSON manifest and little-endian float32 payload; no pickle or arbitrary code deserialization.
-- [x] Bind artifacts to the Full-Song architecture ID/config, EnCodec codec/version, tensor schema, parameter count, payload length, initialization seed/scheme, and SHA-256.
-- [x] Add deterministic seeded initialization with bounded parameter counts and atomic publication of the artifact.
-- [x] Add streaming payload integrity/length validation and compatibility checks, plus authenticated initialization, binary import, and artifact validation endpoints.
-- [x] Add regression tests for deterministic initialization, architecture compatibility, wrong model identity, and payload corruption.
+- [x] Add the official Rust `safetensors` crate and replace the custom FSTENSOR1 container with the standard Safetensors file format.
+- [x] Store the Full-Song architecture/config manifest in Safetensors string metadata and store the float32 parameter buffer as a tensor.
+- [x] Validate Safetensors structure, tensor name/dtype/shape, architecture and codec compatibility, model identity, bounded file size, and SHA-256 of the tensor payload.
+- [x] Change Rust initialization/import/validation paths and model revision/checkpoint filenames to `.safetensors`.
+- [x] Change the transitional Python worker to read/write the same Safetensors artifact and add the Python package to its temporary dependency set.
+- [ ] Replace the transitional flat parameter tensor with named per-layer tensors when the native Rust model parameter mapping is introduced.
+- [ ] Remove the Python Safetensors bridge after the native Rust trainer owns checkpoint serialization.
 
-Task 4 is complete for the initial native FSTENSOR1 format and float32 parameter tensor. Endpoints: `POST /models/full-song/initialize`, `POST /models/full-song/import/:model_id` (raw FSTENSOR1 bytes), and `GET /models/full-song/:model_id/artifact`. The current artifact schema stores a single flat parameter tensor; named per-layer tensor layouts, float16/bfloat16 serialization, external PyTorch/safetensors import, and UI integration remain unsupported and must not be implied.
+The first Safetensors slice is implemented on this branch. Endpoints remain `POST /models/full-song/initialize`, `POST /models/full-song/import/:model_id` (raw Safetensors bytes), and `GET /models/full-song/:model_id/artifact`. The current file contains one named tensor (`flat_parameters_v1`) plus a metadata manifest; it is a standard Safetensors container, but it is not yet the final named-per-layer model schema. The old FSTENSOR1 format is no longer written or accepted by the new Rust validator. Existing FSTENSOR1 files need explicit migration/reinitialization; no implicit compatibility conversion is provided.
 
-### Milestone 1, Task 5 — complete: initial PyTorch training runtime
+### Milestone 1, Task 5 — Python trainer is transitional; Rust-native rewrite pending
 
-- [x] Add a PyTorch functional causal frame Transformer matching the architecture parameter layout: four codebook embeddings/heads, RMSNorm, RoPE, causal attention, SwiGLU blocks, and recurrent memory tokens.
-- [x] Add teacher-forced four-codebook cross-entropy training over ordered 2-second chunks, carrying detached learned memory state between chunks for each recording.
-- [x] Add AdamW updates, gradient clipping, train/validation split separation, per-chunk loss/progress, and finite-loss checks.
-- [x] Add CUDA/CPU device selection and CUDA free-memory preflight; bound CPU worker threads and serialize Full-Song GPU jobs with a single-owner guard.
-- [x] Add durable FSTENSOR1 weight checkpoints and safe NumPy optimizer-state checkpoints every 10 optimizer steps and at the final step (or cancellation); support resuming weights and optimizer moments.
-- [x] Add persistent job states, progress/status lookup, cancellation requests, structured failure reporting, and immutable completed model revisions.
-- [x] Add a CPU PyTorch integration test in CI that exercises loss reduction, durable checkpoints, optimizer-state resume, and cancellation.
-- [x] Verify loss reduction, durable checkpoint/resume across separate worker processes, and cancellation in the CPU PyTorch CI fixture.
+- [x] Prototype a differentiable causal frame Transformer matching the architecture: four codebook embeddings/heads, RMSNorm, RoPE, causal attention, SwiGLU blocks, and recurrent memory.
+- [x] Prototype teacher-forced four-codebook cross-entropy, rolling context, per-recording recurrent memory, AdamW, gradient clipping, train/validation separation, and finite-loss checks.
+- [x] Prototype CUDA/CPU selection, CUDA memory preflight, single-GPU-job ownership, persistent job states, cancellation, checkpointing, and resume.
+- [x] Add CPU integration coverage for loss reduction, checkpoint/resume across worker processes, and cancellation.
+- [x] Begin replacing the custom model artifact format with Safetensors, shared by Rust and the transitional Python worker.
+- [ ] Implement native Rust tensor storage and operations for embedding/gather, linear projections, RMSNorm, RoPE, causal attention, SwiGLU, recurrent memory, and four-head cross-entropy.
+- [ ] Implement and gradient-check reverse-mode automatic differentiation for every trainable operation, including causal attention and memory update.
+- [ ] Implement native Rust AdamW, gradient clipping, optimizer-state serialization, deterministic training, checkpoint/resume, and cancellation-safe job lifecycle.
+- [ ] Implement CUDA kernels and memory planning using the existing Rust CUDA integration; retain a CPU reference backend for correctness tests.
+- [ ] Remove `neural_training_worker.py`, PyTorch, NumPy optimizer state, `CODEC_PYTHON`, and the Full-Song Python runtime dependency after feature parity and CI validation.
+- [ ] Port EnCodec 48 kHz stereo encode/decode to Rust and remove `encodec_worker.py` and the EnCodec Python/PyTorch runtime dependency.
 
-Follow-up before production deployment: run the same acceptance fixture on the supported CUDA target, validate target-device memory behavior, and add mixed precision, gradient accumulation, and multi-process job scheduling/admission. These are deployment-readiness enhancements, not missing code paths in the initial Task 5 implementation.
+The current PyTorch implementation is a working prototype, not the target architecture for deployment. Safetensors migration is the first completed slice of the rewrite; Python remains in the repository until the Rust-native replacement passes equivalent correctness and lifecycle tests. Do not mark the Python-removal objective complete yet.
 
-Task 5 is complete as the initial executable training runtime: the PyTorch worker implements the configured causal frame Transformer, rolling context, recurrent memory, four-codebook loss, AdamW, CUDA/CPU selection, CUDA memory preflight, persistent job lifecycle, cancellation, periodic durable checkpoints, and resume. CI executes a CPU fixture covering loss reduction, checkpoint/resume across worker processes, and cancellation. CUDA target validation and production-scale resource tuning remain deployment follow-ups; no comparative hardware benchmark was run. The runtime currently uses float32 and one chunk per optimizer step; deployment validation and resource tuning remain outstanding.
+#### Estimated effort for a from-scratch Rust-native stack
 
+Planning estimate for one experienced Rust/ML engineer, assuming reuse of the existing Rust API, dataset formats, CUDA driver integration, and Safetensors crate—but **not** Burn, Candle, LibTorch, or another external autodiff/training framework:
+
+| Workstream | Estimated effort |
+|---|---:|
+| CPU tensor core, memory layout, operator primitives, reverse-mode autodiff | 4–7 engineer-weeks |
+| Full-Song forward/backward graph (embeddings, RMSNorm, RoPE, causal attention, SwiGLU, memory, four output heads/loss) | 6–10 engineer-weeks |
+| AdamW, clipping, optimizer-state format, deterministic resume and job lifecycle | 3–5 engineer-weeks |
+| CUDA kernels, device allocator/planning, CPU/CUDA parity and target-device validation | 6–10 engineer-weeks |
+| Gradient checks, finite-difference tests, numerical parity, performance and failure testing | 4–7 engineer-weeks |
+| **Full-Song Rust training runtime subtotal** | **23–39 engineer-weeks** |
+| EnCodec Rust port for the exact 48 kHz stereo 6 kbps model, weight mapping, encode/decode, segmentation/scales and parity tests | 14–24 engineer-weeks |
+| **Total Rust-native ML replacement** | **37–63 engineer-weeks** |
+
+These are engineering estimates, not delivery commitments. A CPU-only correctness prototype could be available in roughly 10–16 weeks; production-capable CPU/CUDA training and a codec-compatible Rust EnCodec implementation are more likely 9–15 months for one engineer. Two experienced engineers working in parallel could plausibly reduce elapsed time to around 5–9 months, subject to integration and GPU validation. The largest uncertainty is reproducing EnCodec's exact pretrained model behavior and numerical parity—not the Safetensors file format.
+
+Acceptance gates for the custom ML stack: every trainable parameter receives finite, non-zero gradients on a controlled fixture; finite-difference checks validate each primitive; loss decreases on a deterministic dataset; Rust CPU and CUDA paths agree within documented tolerances; optimizer checkpoints resume equivalently; and Rust EnCodec round-trips token/audio fixtures against the pinned reference implementation.
 ## Implemented foundation
 
 - Versioned dataset manifests, authenticated validation/persistence, WAV/FLAC/MP3/Ogg-Vorbis streaming ingestion, integrity verification, resumable uploads, and canonical mono 22.05 kHz preprocessing v2.
@@ -110,10 +131,10 @@ Task 5 is complete as the initial executable training runtime: the PyTorch worke
 - Versioned codec-neutral sequence-example JSONL preparation and a bounded order-preserving token sequence packer.
 - EnCodec 48 kHz discrete tokenization worker and Rust API adapter, with content-addressed FSCODEC1 token artifacts, source-stereo preservation, CPU/CUDA device selection, and live encode/decode runtime/resource telemetry.
 - Versioned Full-Song causal frame-Transformer architecture contract, configuration validation, parameter/resource estimates, and read-only architecture report API.
-- Native FSTENSOR1 Full-Song float32 artifact format, deterministic seeded initialization, SHA-256/compatibility validation, and authenticated initialize/import/validate APIs.
+- Safetensors Full-Song float32 artifact format (single flat parameter tensor in this migration slice), deterministic seeded initialization, SHA-256/compatibility validation, and authenticated initialize/import/validate APIs.
 - EnCodec-specific FSCODEC1 validation and persisted 2-second, four-codebook training examples with BOS/EOS, masks, split isolation, conditioning, segment metadata, and recurrent-memory boundary markers.
 - Optional authenticated PCM8/μ-law8 reference evaluation.
-- Spectral Analysis remains the only model registered in the generic runtime/library UI. Full-Song now has a dedicated experimental PyTorch training API and worker, but it is not integrated into the generic model registry or frontend, and neural inference/decoding is not implemented.
+- Spectral Analysis remains the only model registered in the generic runtime/library UI. Full-Song still has a transitional experimental PyTorch training worker; its artifact format has begun migrating to Safetensors. The target is a Rust-native training/autodiff/optimizer stack and a Rust EnCodec port. It is not integrated into the generic model registry or frontend, and neural inference/decoding is not implemented.
 
 ## Explicitly on hold
 
@@ -127,6 +148,6 @@ These remain deferred by project decision and are not counted as active engineer
 
 - Do not require hardware benchmarks to select or implement the codec/token representation; keep device choice configurable.
 - Do not choose model parameter count before architecture, context, data, and deployment resource requirements are specified.
-- Treat the dedicated Full-Song training API as experimental until CUDA deployment validation and frontend lifecycle integration are complete; do not advertise Full-Song as generative until inference and codec decoding are implemented.
+- Treat the dedicated Full-Song training API as experimental until the Rust-native runtime, CUDA deployment validation, and frontend lifecycle integration are complete; do not advertise Full-Song as generative until inference and codec decoding are implemented.
 - Preserve Spectral Analysis compatibility and independent usability.
 - Keep pretrained import limited to an explicitly supported architecture, tensor format, codec, and validation contract.
