@@ -7,6 +7,7 @@
 //! intentionally separate follow-up work; this model currently initializes
 //! its own trainable parameters.
 
+use anyhow::{anyhow, Result};
 use burn::{
     module::{Module, Param},
     nn::{
@@ -18,7 +19,7 @@ use burn::{
         activation::silu,
         module::attention,
         ops::AttentionModuleOptions,
-        Device, Int, Tensor,
+        Device, Int, Tensor, TensorData,
     },
 };
 
@@ -64,6 +65,34 @@ pub struct BurnTransformerBlock {
 }
 
 impl BurnTransformerBlock {
+    fn from_flat_cursor(
+        cursor: &mut BurnParameterCursor<'_>,
+        hidden_size: usize,
+        attention_heads: usize,
+        feed_forward_size: usize,
+        max_sequence_length: usize,
+        device: &Device,
+    ) -> Result<Self> {
+        let query = cursor.take_linear(hidden_size, hidden_size, device)?;
+        let key = cursor.take_linear(hidden_size, hidden_size, device)?;
+        let value = cursor.take_linear(hidden_size, hidden_size, device)?;
+        let attention_output = cursor.take_linear(hidden_size, hidden_size, device)?;
+        let gate = cursor.take_linear(hidden_size, feed_forward_size, device)?;
+        let up = cursor.take_linear(hidden_size, feed_forward_size, device)?;
+        let down = cursor.take_linear(feed_forward_size, hidden_size, device)?;
+        let attention_norm = cursor.take_rms_norm(hidden_size, device)?;
+        let feed_forward_norm = cursor.take_rms_norm(hidden_size, device)?;
+        Ok(Self {
+            query, key, value, attention_output, gate, up, down,
+            attention_norm, feed_forward_norm,
+            rotary: RotaryEncodingConfig::new(
+                max_sequence_length, hidden_size / attention_heads,
+            ).with_theta(10_000.0).init(device),
+            hidden_size, attention_heads,
+        })
+    }
+
+
     pub fn new(
         hidden_size: usize,
         attention_heads: usize,
@@ -142,6 +171,56 @@ pub fn four_codebook_cross_entropy(
     (losses[0].clone() + losses[1].clone() + losses[2].clone() + losses[3].clone()) / 4.0
 }
 
+/// Checked reader for the canonical Full-Song Safetensors v1 flat parameter order.
+struct BurnParameterCursor<'a> {
+    values: &'a [f32],
+    offset: usize,
+}
+
+impl<'a> BurnParameterCursor<'a> {
+    fn take(&mut self, count: usize) -> Result<&'a [f32]> {
+        let end = self.offset.checked_add(count)
+            .ok_or_else(|| anyhow!("Burn parameter offset overflow."))?;
+        let values = self.values.get(self.offset..end)
+            .ok_or_else(|| anyhow!("Burn parameter buffer is shorter than the Full-Song v1 layout."))?;
+        self.offset = end;
+        Ok(values)
+    }
+
+    fn take_linear(&mut self, input: usize, output: usize, device: &Device) -> Result<Linear> {
+        let count = output.checked_mul(input)
+            .ok_or_else(|| anyhow!("Burn linear parameter dimensions overflow."))?;
+        let source = self.take(count)?;
+        // Artifact matrices are [out, in]; Burn Linear stores [in, out].
+        let mut transposed = vec![0.0f32; count];
+        for out in 0..output {
+            for input_index in 0..input {
+                transposed[input_index * output + out] = source[out * input + input_index];
+            }
+        }
+        let weight = Tensor::<2>::from_data(
+            TensorData::new(transposed, [input, output]), device,
+        );
+        Ok(Linear { weight: Param::from_tensor(weight), bias: None })
+    }
+
+    fn take_embedding(&mut self, vocabulary: usize, hidden: usize, device: &Device) -> Result<Embedding> {
+        let count = vocabulary.checked_mul(hidden)
+            .ok_or_else(|| anyhow!("Burn embedding parameter dimensions overflow."))?;
+        let values = self.take(count)?.to_vec();
+        let weight = Tensor::<2>::from_data(
+            TensorData::new(values, [vocabulary, hidden]), device,
+        );
+        Ok(Embedding { weight: Param::from_tensor(weight) })
+    }
+
+    fn take_rms_norm(&mut self, hidden: usize, device: &Device) -> Result<RmsNorm> {
+        let values = self.take(hidden)?.to_vec();
+        let gamma = Tensor::<1>::from_data(TensorData::new(values, [hidden]), device);
+        Ok(RmsNorm { gamma: Param::from_tensor(gamma), epsilon: 1e-6 })
+    }
+}
+
 /// Four-codebook causal frame model with independent prediction heads.
 #[derive(Module, Debug)]
 pub struct BurnFrameTransformer {
@@ -155,6 +234,64 @@ pub struct BurnFrameTransformer {
 }
 
 impl BurnFrameTransformer {
+    /// Build Burn trainable parameters from the exact flat Safetensors v1
+    /// order shared with the Python reference and Candle inference runtime.
+    /// The caller must provide an already integrity-checked F32 parameter
+    /// vector from the artifact reader.
+    pub fn from_flat_parameters(
+        flat_parameters: &[f32],
+        config: &crate::generator_architecture::GeneratorConfig,
+        device: &Device,
+    ) -> Result<Self> {
+        config.validate()?;
+        let expected = usize::try_from(config.parameter_count()?)
+            .map_err(|_| anyhow!("Full-Song parameter count does not fit address space."))?;
+        if flat_parameters.len() != expected {
+            return Err(anyhow!(
+                "Full-Song parameter count mismatch: expected {expected}, got {}.",
+                flat_parameters.len(),
+            ));
+        }
+        let hidden = config.hidden_size as usize;
+        let feed_forward = config.feed_forward_size as usize;
+        let heads = config.attention_heads as usize;
+        let memory_tokens = config.memory_tokens as usize;
+        let max_sequence = (config.context_frames as usize)
+            .checked_add(memory_tokens)
+            .ok_or_else(|| anyhow!("Burn rotary sequence length overflow."))?;
+        let mut cursor = BurnParameterCursor { values: flat_parameters, offset: 0 };
+
+        let mut embeddings = Vec::with_capacity(4);
+        for _ in 0..4 {
+            embeddings.push(cursor.take_embedding(1024, hidden, device)?);
+        }
+        let mut output_heads = Vec::with_capacity(4);
+        for _ in 0..4 {
+            output_heads.push(cursor.take_linear(hidden, 1024, device)?);
+        }
+        let mut blocks = Vec::with_capacity(config.layers as usize);
+        for _ in 0..config.layers {
+            blocks.push(BurnTransformerBlock::from_flat_cursor(
+                &mut cursor, hidden, heads, feed_forward, max_sequence, device,
+            )?);
+        }
+        let memory_values = cursor.take(memory_tokens.checked_mul(hidden)
+            .ok_or_else(|| anyhow!("Burn memory parameter dimensions overflow."))?)?.to_vec();
+        let memory_bank = Param::from_tensor(Tensor::<2>::from_data(
+            TensorData::new(memory_values, [memory_tokens, hidden]), device,
+        ));
+        let memory_update = BurnTransformerBlock::from_flat_cursor(
+            &mut cursor, hidden, heads, feed_forward, memory_tokens, device,
+        )?;
+        if cursor.offset != flat_parameters.len() {
+            return Err(anyhow!("Burn parameter reader did not consume the entire Full-Song v1 vector."));
+        }
+        Ok(Self {
+            embeddings, blocks, output_heads, memory_bank, memory_update,
+            memory_tokens, hidden_size: hidden,
+        })
+    }
+
     pub fn new(
         layers: usize,
         hidden_size: usize,
@@ -249,6 +386,26 @@ mod tests {
             Tensor::<2, Int>::from_data([[7i32, 8, 9]], device),
             Tensor::<2, Int>::from_data([[10i32, 11, 12]], device),
         ]
+    }
+
+    #[test]
+    fn burn_imports_canonical_flat_safetensors_layout() -> Result<()> {
+        use crate::generator_architecture::GeneratorConfig;
+        let device = Device::flex();
+        let config = GeneratorConfig {
+            layers: 2, hidden_size: 128, attention_heads: 8,
+            feed_forward_size: 256, context_frames: 300, chunk_frames: 300,
+            memory_tokens: 8, ..GeneratorConfig::default()
+        };
+        let flat = vec![0.0f32; config.parameter_count()? as usize];
+        let model = BurnFrameTransformer::from_flat_parameters(&flat, &config, &device)?;
+        let (logits, memory) = model.forward_with_memory(tiny_inputs(&device), None, 1);
+        assert!(logits.iter().all(|head| head.dims() == [1, 3, 1024]));
+        assert_eq!(memory.dims(), [1, 8, 128]);
+        assert!(BurnFrameTransformer::from_flat_parameters(
+            &flat[..flat.len() - 1], &config, &device,
+        ).is_err());
+        Ok(())
     }
 
     #[test]
