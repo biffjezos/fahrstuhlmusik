@@ -145,3 +145,15 @@ The future `full_song` artifact will use the same outer envelope but its own tra
 - [ ] Full-Song Model implementation.
 - [ ] End-to-end training and generation validation.
 - [ ] Ready-for-review Full-Song Model PR.
+
+
+## Compute budget and model-capacity policy
+
+The backend is expected to have a minimum GPU budget of approximately 2–3 TFLOPS, with likely deployments around 7–12 TFLOPS. Training jobs may run for hours, and that duration is acceptable within the project's budget.
+
+- Do not impose an arbitrary small parameter-count or model-size ceiling merely to shorten training.
+- Select the Full-Song Model's capacity based on the requirements for studio-quality long-form music, dataset scale/diversity, temporal context, memory footprint, and measured training/inference throughput.
+- Plan for long-running jobs from the start: resumable checkpoints, periodic durable saves, progress reporting, failure recovery, and explicit GPU-memory estimates.
+- Benchmark on the minimum supported GPU as well as a likely 7–12 TFLOPS deployment. Use gradient accumulation, chunking, mixed precision, or other memory strategies where appropriate without silently reducing the intended model capacity.
+- TFLOPS alone does not determine model size or audio quality. GPU architecture, VRAM, memory bandwidth, precision, kernel efficiency, data pipeline, and sequence length also matter. Confirm actual hardware specifications before committing to a concrete parameter count.
+- Treat quality evaluation on complete generated songs as a release criterion; parameter count by itself is not evidence of studio quality.
