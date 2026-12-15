@@ -104,6 +104,24 @@ mod tests {
     }
 
     #[test]
+    fn recycled_buffers_preserve_order_without_growing_sequence_count() {
+        let mut packer = SequencePacker::new(2).unwrap();
+        let mut chunks = Vec::new();
+        for token in 0..5 {
+            if let Some(chunk) = packer.push(token) {
+                chunks.push(chunk.clone());
+                packer.recycle(chunk);
+            }
+        }
+        if let Some(chunk) = packer.finish() {
+            chunks.push(chunk);
+        }
+        assert_eq!(chunks, vec![vec![0, 1], vec![2, 3], vec![4]]);
+        assert_eq!(packer.summary().sequence_count, 3);
+        assert_eq!(packer.summary().token_count, 5);
+    }
+
+    #[test]
     fn rejects_zero_length_and_handles_exact_boundaries() {
         assert!(SequencePacker::new(0).is_err());
         let mut packer = SequencePacker::new(2).unwrap();
