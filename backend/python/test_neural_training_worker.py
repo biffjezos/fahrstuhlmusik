@@ -43,9 +43,9 @@ class NeuralTrainingWorkerTests(unittest.TestCase):
         embedding_count = 2 * 4 * 1024 * d
         for start in [embedding_count, embedding_count + block, embedding_count + 2 * block + 8 * d]:
             flat[start + matrix_count:start + block] = 1.0
-        self.artifact = self.root / "initial.fst"
+        self.artifact = self.root / "initial.safetensors"
         header = {
-            "format": "fahrstuhl-fstensor",
+            "format": "safetensors",
             "format_version": 1,
             "model_id": "cpu-test-model",
             "architecture_id": self.config["architecture_id"],
@@ -53,7 +53,7 @@ class NeuralTrainingWorkerTests(unittest.TestCase):
             "codec_id": self.config["codec_id"],
             "codec_format_version": 1,
             "tensor_name": "flat_parameters_v1",
-            "tensor_dtype": "float32_le",
+            "tensor_dtype": "F32",
             "tensor_shape": [self.parameter_count],
             "parameter_count": self.parameter_count,
             "payload_bytes": self.parameter_count * 4,
@@ -113,7 +113,7 @@ class NeuralTrainingWorkerTests(unittest.TestCase):
         self.assertEqual(status["state"], "completed")
         self.assertTrue(torch.isfinite(torch.tensor(status["validation_loss"])))
         self.assertLess(status["validation_loss"], initial_loss)
-        self.assertTrue((job / "checkpoint.fst").is_file())
+        self.assertTrue((job / "checkpoint.safetensors").is_file())
         self.assertTrue((job / "optimizer-state.npz").is_file())
         resumed = self.run_worker(job, "--resume")
         self.assertEqual(resumed["state"], "completed")
