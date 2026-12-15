@@ -331,3 +331,12 @@ learned codec. Do not select a production codec or train a Full-Song model from
 these results. A learned codec comparison still requires a pinned candidate,
 its decoder, target-GPU measurements, and an evaluation corpus approved for
 that use. Human corpus review and rights clearance remain on hold as directed.
+
+
+The baseline report also streams each candidate's 8-bit token IDs through a
+bounded sequence packer (maximum 4,096 tokens per sequence) and reports packed
+sequence count, total packed tokens, and final partial-sequence length. The
+packer preserves token order and recycles its bounded buffer; it does not yet
+add model-specific BOS/EOS tokens, padding, attention masks, cross-window
+concatenation, or persist token arrays. These packing metrics are context-length
+planning measurements only, not a training-ready dataset.
