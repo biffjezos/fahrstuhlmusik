@@ -554,7 +554,7 @@ async fn ingest_dataset_audio(
     if !supplied.eq_ignore_ascii_case(&declared.audio_sha256) {
         return api_error(StatusCode::UNPROCESSABLE_ENTITY, "MANIFEST_DIGEST_MISMATCH", "X-Content-SHA256 must match the digest declared in the validated dataset manifest.");
     }
-    match dataset_ingest::ingest(body, &s.dataset_dir, &declared).await {
+    match dataset_ingest::ingest(body, &s.dataset_dir, &dataset_id, &declared).await {
         Ok(mut receipt) => {
             receipt.dataset_id = dataset_id;
             (StatusCode::CREATED, Json(receipt)).into_response()
