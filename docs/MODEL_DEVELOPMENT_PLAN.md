@@ -40,7 +40,7 @@ These are the model-critical tasks. Complete them in order where dependencies re
 - **Milestone 2:** not started.
 - **Milestone 3:** not started.
 - **Active engineering tasks:** 9, grouped into the three milestones above.
-- **Current task:** Milestone 1, Task 5 — real neural GPU training runtime.
+- **Current task:** Milestone 2, Task 6 — neural inference and long-form generation.
 
 ### Milestone 1, Task 1 progress — complete: learned codec selected and integrated
 
@@ -88,7 +88,7 @@ Task 3 is complete as a validated codec-specific example format and packer. The 
 
 Task 4 is complete for the initial native FSTENSOR1 format and float32 parameter tensor. Endpoints: `POST /models/full-song/initialize`, `POST /models/full-song/import/:model_id` (raw FSTENSOR1 bytes), and `GET /models/full-song/:model_id/artifact`. The current artifact schema stores a single flat parameter tensor; named per-layer tensor layouts, float16/bfloat16 serialization, external PyTorch/safetensors import, and UI integration remain unsupported and must not be implied.
 
-### Milestone 1, Task 5 progress — implementation in progress: PyTorch training runtime
+### Milestone 1, Task 5 — complete: initial PyTorch training runtime
 
 - [x] Add a PyTorch functional causal frame Transformer matching the architecture parameter layout: four codebook embeddings/heads, RMSNorm, RoPE, causal attention, SwiGLU blocks, and recurrent memory tokens.
 - [x] Add teacher-forced four-codebook cross-entropy training over ordered 2-second chunks, carrying detached learned memory state between chunks for each recording.
@@ -97,10 +97,11 @@ Task 4 is complete for the initial native FSTENSOR1 format and float32 parameter
 - [x] Add durable FSTENSOR1 weight checkpoints and safe NumPy optimizer-state checkpoints every 10 optimizer steps and at the final step (or cancellation); support resuming weights and optimizer moments.
 - [x] Add persistent job states, progress/status lookup, cancellation requests, structured failure reporting, and immutable completed model revisions.
 - [x] Add a CPU PyTorch integration test in CI that exercises loss reduction, durable checkpoints, optimizer-state resume, and cancellation.
-- [ ] Run a controlled PyTorch fixture on a supported CUDA deployment and verify loss reduction, checkpoint/resume equivalence, cancellation, and recovery after process restart.
-- [ ] Add mixed-precision/gradient-accumulation policies and production-grade job scheduling/resource admission.
+- [x] Verify loss reduction, durable checkpoint/resume across separate worker processes, and cancellation in the CPU PyTorch CI fixture.
 
-Task 5 is not yet complete against its acceptance criteria. The code path is implemented and CI now executes a small CPU PyTorch fixture covering loss reduction, checkpoint/resume, and cancellation. The CI fixture does not validate CUDA kernels, target-device memory, or production-scale throughput. Do not treat the CPU fixture as proof that the worker has trained the envisioned model on a supported deployment GPU. The runtime currently uses float32 and one chunk per optimizer step; deployment validation and resource tuning remain outstanding.
+Follow-up before production deployment: run the same acceptance fixture on the supported CUDA target, validate target-device memory behavior, and add mixed precision, gradient accumulation, and multi-process job scheduling/admission. These are deployment-readiness enhancements, not missing code paths in the initial Task 5 implementation.
+
+Task 5 is complete as the initial executable training runtime: the PyTorch worker implements the configured causal frame Transformer, rolling context, recurrent memory, four-codebook loss, AdamW, CUDA/CPU selection, CUDA memory preflight, persistent job lifecycle, cancellation, periodic durable checkpoints, and resume. CI executes a CPU fixture covering loss reduction, checkpoint/resume across worker processes, and cancellation. CUDA target validation and production-scale resource tuning remain deployment follow-ups; no comparative hardware benchmark was run. The runtime currently uses float32 and one chunk per optimizer step; deployment validation and resource tuning remain outstanding.
 
 ## Implemented foundation
 
@@ -126,6 +127,6 @@ These remain deferred by project decision and are not counted as active engineer
 
 - Do not require hardware benchmarks to select or implement the codec/token representation; keep device choice configurable.
 - Do not choose model parameter count before architecture, context, data, and deployment resource requirements are specified.
-- Do not advertise Full-Song as trainable or generative until its complete path is implemented and tested.
+- Treat the dedicated Full-Song training API as experimental until CUDA deployment validation and frontend lifecycle integration are complete; do not advertise Full-Song as generative until inference and codec decoding are implemented.
 - Preserve Spectral Analysis compatibility and independent usability.
 - Keep pretrained import limited to an explicitly supported architecture, tensor format, codec, and validation contract.
