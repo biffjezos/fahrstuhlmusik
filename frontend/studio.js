@@ -159,11 +159,26 @@ function renderFullSongJob(job) {
   studio$("cancelFullSongTraining").disabled = ["completed","failed","cancelled"].includes(job.state);
   studioStatus("fullSongStatus", `Job ${job.job_id || activeFullSongJob || ""} · ${job.state || "status unavailable"}${job.message ? " · "+job.message : ""}`);
 }
+let fullSongPollTimer = null;
 async function refreshFullSongJob() {
   const jobId = studio$("fullSongJobId").value.trim() || activeFullSongJob;
   if (!jobId) throw new Error("Enter or start a Full-Song job ID first.");
   const job = await studioRequest(`/models/full-song/training-jobs/${encodeURIComponent(jobId)}`);
   renderFullSongJob(job); return job;
+}
+async function pollFullSongJob() {
+  try {
+    const job = await refreshFullSongJob();
+    if (["completed","failed","cancelled"].includes(job.state)) {
+      if (fullSongPollTimer) clearTimeout(fullSongPollTimer);
+      fullSongPollTimer = null;
+      return;
+    }
+    fullSongPollTimer = setTimeout(pollFullSongJob, 2500);
+  } catch (error) {
+    studioStatus("fullSongStatus", `Job status polling paused: ${error.message}`, true);
+    fullSongPollTimer = null;
+  }
 }
 studio$("refreshFullSongJob")?.addEventListener("click", async () => {
   try { await refreshFullSongJob(); } catch(error) { studioStatus("fullSongStatus", error.message, true); }
@@ -183,6 +198,8 @@ studio$("startFullSongTraining")?.addEventListener("click", async () => {
     if(activeFullSongJob) studio$("fullSongJobId").value=activeFullSongJob;
     studioStatus("fullSongStatus",`Training job accepted · ${activeFullSongJob || "job ID pending"}.`);
     await refreshFullSongJob();
+    if (fullSongPollTimer) clearTimeout(fullSongPollTimer);
+    fullSongPollTimer = setTimeout(pollFullSongJob, 2500);
   } catch(error) { studioStatus("fullSongStatus",error.message,true); }
   finally { button.disabled=false; }
 });
