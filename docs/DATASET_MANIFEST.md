@@ -66,6 +66,7 @@ actual source audio before using the manifest.
 - Item IDs must be unique. Audio digests must be 64 hexadecimal characters.
 - Identical audio digests may not appear in different splits.
 - When `metadata.artist_id` is supplied, all recordings with that artist ID must remain in one split. IDs are trimmed and compared case-insensitively; missing or blank IDs are ignored.
+- The backend exposes `assign_grouped_splits` for deterministic, seed-based split assignment. It groups known artist IDs together and falls back to source audio digest for items without an artist ID. Train and validation proportions are supplied in basis points; test receives the remainder. The helper does not identify artists, verify rights, guarantee all three splits are populated for small corpora, or replace subsequent manifest validation.
 - Duration must be 1 ms–1 hour, sample rate 8–192 kHz, and channel count 1–8.
 - Every item must declare non-empty provenance and a rights/license basis.
 
