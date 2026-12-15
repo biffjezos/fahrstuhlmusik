@@ -56,6 +56,13 @@
     <div class="card-body">
       <h2 class="h5">Training material</h2>
       <div class="mb-3">
+        <label class="form-label" for="trainingModelSelect">Model to continue training</label>
+        <select id="trainingModelSelect" class="form-select" style="max-width:480px">
+          <option value="">Default active model (new training)</option>
+        </select>
+        <div class="form-text">Choose a model already stored on the server. Selecting one loads it as the active training model; imported models are never overwritten by the import operation.</div>
+      </div>
+      <div class="mb-3">
         <label class="form-label" for="trainingModelType">Model type for this training run</label>
         <select id="trainingModelType" class="form-select" style="max-width:360px">
           <option value="spectral_analysis">Spectral Analysis</option>
@@ -141,7 +148,7 @@
   <section class="card mb-3">
     <div class="card-body">
       <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
-        <div><h2 class="h5 mb-1">Model library</h2><p class="small text-secondary mb-0">Keep multiple trained models, switch the active model, and import or export portable model files.</p></div>
+        <div><h2 class="h5 mb-1">Model library</h2><p class="small text-secondary mb-0">Keep multiple compatible trained models, switch the active model, and import or export portable model artifacts. Only registered model formats can be loaded for training or generation.</p></div>
         <button id="refreshModels" class="btn btn-outline-secondary btn-sm">Refresh library</button>
       </div>
       <div class="d-flex gap-2 align-items-center flex-wrap mt-3">
