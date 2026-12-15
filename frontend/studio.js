@@ -1,8 +1,11 @@
+import initDatasetWasm, { encode_wav } from "./pkg/audio_preprocessor.js";
+
 const studio$ = (id) => document.getElementById(id);
 let studioManifest = null;
 let tokenizationReport = null;
 let activeFullSongJob = null;
 let convertedDatasetItems = [];
+let datasetWasmReady = false;
 let datasetSplitSeed = "";
 
 function studioConnection() {
@@ -52,20 +55,18 @@ function safeItemId(filename, index) {
   const slug = stem.normalize("NFKD").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
   return `${slug || "audio"}-${index + 1}`;
 }
+async function ensureDatasetWasm() {
+  if (!datasetWasmReady) {
+    await initDatasetWasm();
+    datasetWasmReady = true;
+  }
+}
 function wavFromAudioBuffer(buffer) {
   const channels = buffer.numberOfChannels > 1 ? 2 : 1;
   const frames = buffer.length;
-  const dataBytes = frames * channels * 2;
-  const bytes = new ArrayBuffer(44 + dataBytes);
-  const view = new DataView(bytes);
-  const write = (offset, value) => { for (let i = 0; i < value.length; i++) view.setUint8(offset + i, value.charCodeAt(i)); };
-  write(0, "RIFF"); view.setUint32(4, 36 + dataBytes, true); write(8, "WAVE");
-  write(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
-  view.setUint16(22, channels, true); view.setUint32(24, buffer.sampleRate, true);
-  view.setUint32(28, buffer.sampleRate * channels * 2, true); view.setUint16(32, channels * 2, true);
-  view.setUint16(34, 16, true); write(36, "data"); view.setUint32(40, dataBytes, true);
   const source = Array.from({length: buffer.numberOfChannels}, (_, i) => buffer.getChannelData(i));
-  let offset = 44;
+  const interleaved = new Float32Array(frames * channels);
+  let offset = 0;
   for (let i = 0; i < frames; i++) {
     for (let c = 0; c < channels; c++) {
       let sample;
@@ -77,12 +78,12 @@ function wavFromAudioBuffer(buffer) {
         const group = source.filter((_, channelIndex) => channelIndex % 2 === c);
         sample = group.reduce((sum, channel) => sum + channel[i] / group.length, 0);
       }
-      const clipped = Math.max(-1, Math.min(1, sample));
-      view.setInt16(offset, clipped < 0 ? clipped * 32768 : clipped * 32767, true);
-      offset += 2;
+      interleaved[offset++] = sample;
     }
   }
-  return new Blob([bytes], {type:"audio/wav"});
+  const wavBytes = encode_wav(interleaved, buffer.sampleRate, channels);
+  if (!wavBytes || wavBytes.length < 44) throw new Error("WASM audio conversion returned an invalid WAV file.");
+  return new Blob([wavBytes], {type:"audio/wav"});
 }
 async function sha256(blob) {
   const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
@@ -151,6 +152,7 @@ studio$("datasetAudioFiles")?.addEventListener("change", async (event) => {
   let context;
   try {
     context = new AudioContext();
+    await ensureDatasetWasm();
     for (let index = 0; index < files.length; index++) {
       const file = files[index];
       studioStatus("datasetStatus", `Decoding ${file.name} locally (${index + 1}/${files.length})…`);
@@ -193,7 +195,7 @@ studio$("datasetAudioFiles")?.addEventListener("change", async (event) => {
       }))
     };
     studio$("datasetManifestEditor").value = JSON.stringify(manifest, null, 2);
-    studioStatus("datasetStatus", `Loaded ${convertedDatasetItems.length} file(s). Video audio tracks were decoded locally; every item is now represented as WAV. Review rights and metadata, then validate and upload.${splitWarning ? " Split setup needs attention: " + splitWarning : ""}`);
+    studioStatus("datasetStatus", `Loaded ${convertedDatasetItems.length} file(s). Video audio tracks were decoded locally; the WASM preprocessor encoded every item as WAV. Review rights and metadata, then validate and upload.${splitWarning ? " Split setup needs attention: " + splitWarning : ""}`);
     studioStatus("pipelineStatus", "The manifest is generated automatically in the editor. Review it before sending audio to the GPU server.");
   } catch (error) {
     convertedDatasetItems = [];
