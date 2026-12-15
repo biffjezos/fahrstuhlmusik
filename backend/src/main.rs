@@ -1,7 +1,7 @@
 mod model_registry;
 
 use anyhow::{anyhow, Result};
-use model_registry::{ModelRegistry, ModelType};
+use model_registry::{ModelArtifact, ModelRegistry, ModelType, TrainingMetadata, CURRENT_FORMAT_VERSION};
 use axum::{
     extract::{rejection::JsonRejection, State},
     http::{HeaderMap, HeaderValue, StatusCode},
@@ -340,6 +340,89 @@ async fn health(State(s): State<AppState>) -> Json<serde_json::Value> {
     }))
 }
 
+fn model_artifact(model: &Model) -> Result<ModelArtifact> {
+    Ok(ModelArtifact {
+        format_version: CURRENT_FORMAT_VERSION,
+        // The current application still has a single active spectral slot.
+        // Step 2 replaces this stable compatibility ID with library-managed IDs.
+        model_id: "spectral-analysis-default".into(),
+        model_type: ModelType::SpectralAnalysis,
+        name: "Spectral Analysis".into(),
+        created_at: None,
+        training: TrainingMetadata::default(),
+        weights: serde_json::to_value(model)?,
+    })
+}
+
+fn decode_model_file(bytes: &[u8], registry: &ModelRegistry) -> Result<Model> {
+    let value: serde_json::Value = serde_json::from_slice(bytes)?;
+    if value.get("format_version").is_some() {
+        let artifact: ModelArtifact = serde_json::from_value(value)?;
+        registry.validate_artifact(&artifact).map_err(|e| anyhow!(e))?;
+        if artifact.model_type != ModelType::SpectralAnalysis {
+            return Err(anyhow!("This backend cannot load model type '{}'.", artifact.model_type.as_str()));
+        }
+        Ok(serde_json::from_value(artifact.weights)?)
+    } else {
+        // Backward compatibility for existing unwrapped spectral JSON files.
+        Ok(serde_json::from_value(value)?)
+    }
+}
+
+async fn model_artifact_get(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    let model = s.model.read().await;
+    match model_artifact(&model) {
+        Ok(artifact) => Json(artifact).into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "MODEL_SERIALIZATION_FAILED", format!("{error:#}")),
+    }
+}
+
+async fn model_artifact_post(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    payload: std::result::Result<Json<ModelArtifact>, JsonRejection>,
+) -> Response {
+    let Json(artifact) = match payload {
+        Ok(payload) => payload,
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("Invalid model artifact: {error}")),
+    };
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    if let Err(error) = s.registry.validate_artifact(&artifact) {
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_ARTIFACT", error);
+    }
+    if artifact.model_type != ModelType::SpectralAnalysis {
+        return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_TYPE_UNAVAILABLE", "This backend currently supports importing Spectral Analysis artifacts only.");
+    }
+    let uploaded: Model = match serde_json::from_value(artifact.weights.clone()) {
+        Ok(model) => model,
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_WEIGHTS", format!("Invalid Spectral Analysis weights: {error}")),
+    };
+    if !valid_spectral_model(&uploaded) {
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_WEIGHTS", "Spectral Analysis weight dimensions or values are invalid.");
+    }
+    if let Err(error) = persist_model(&s, &uploaded).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "MODEL_PERSISTENCE_FAILED", format!("{error:#}"));
+    }
+    let version = uploaded.version;
+    let frames = uploaded.frames_learned;
+    *s.model.write().await = uploaded;
+    Json(serde_json::json!({"ok": true, "type": "spectral_analysis", "version": version, "frames_learned": frames})).into_response()
+}
+
+fn valid_spectral_model(model: &Model) -> bool {
+    model.bins >= 2
+        && model.bins <= 2049
+        && model.mean.len() == model.bins
+        && model.transitions.len() <= 8192
+        && model.mean.iter().all(|v| v.is_finite())
+        && model.transitions.iter().all(|row| row.len() == model.bins && row.iter().all(|v| v.is_finite()))
+}
+
 async fn model_get(
     State(s): State<AppState>,
     headers: HeaderMap,
@@ -356,7 +439,9 @@ async fn persist_model(state: &AppState, model: &Model) -> Result<()> {
         fs::create_dir_all(parent)?;
     }
 
-    let data = serde_json::to_vec(model)?;
+    let artifact = model_artifact(model)?;
+    state.registry.validate_artifact(&artifact).map_err(|e| anyhow!(e))?;
+    let data = serde_json::to_vec_pretty(&artifact)?;
 
     let temp = state.path.with_extension("json.tmp");
 
@@ -384,16 +469,7 @@ async fn model_post(
         return StatusCode::UNAUTHORIZED.into_response();
     }
 
-    if uploaded.bins < 2
-        || uploaded.bins > 2049
-        || uploaded.mean.len() != uploaded.bins
-        || uploaded.transitions.len() > 8192
-        || uploaded.mean.iter().any(|v| !v.is_finite())
-        || uploaded.transitions.iter().any(|row| {
-            row.len() != uploaded.bins
-                || row.iter().any(|v| !v.is_finite())
-        })
-    {
+    if !valid_spectral_model(&uploaded) {
         return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL", "Invalid model file");
     }
 
@@ -577,8 +653,8 @@ async fn main() -> Result<()> {
     let path = PathBuf::from(data_dir).join("model.json");
 
     let model = match fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .map_err(|e| anyhow!("Could not parse model file {}: {e}", path.display()))?,
+        Ok(bytes) => decode_model_file(&bytes, &ModelRegistry::default())
+            .map_err(|e| anyhow!("Could not parse model file {}: {e:#}", path.display()))?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Model::default(),
         Err(error) => return Err(anyhow!("Could not read model file {}: {error}", path.display())),
     };
@@ -615,6 +691,7 @@ async fn main() -> Result<()> {
         .route("/health", get(health))
         .route("/model-types", get(model_types))
         .route("/model", get(model_get).post(model_post))
+        .route("/model/artifact", get(model_artifact_get).post(model_artifact_post))
         .route("/train", post(train))
         .route("/generate", post(generate))
         .layer(RequestBodyLimitLayer::new(512 * 1024 * 1024))
