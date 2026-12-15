@@ -499,6 +499,9 @@ async fn validate_dataset_manifest(
     if let Err(error) = manifest.validate() {
         return api_error(StatusCode::BAD_REQUEST, "INVALID_DATASET_MANIFEST", error);
     }
+    if let Err(error) = dataset_ingest::save_manifest(&s.dataset_dir, &manifest).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "DATASET_MANIFEST_STORE_FAILED", format!("{error:#}"));
+    }
 
     let mut train_items = 0usize;
     let mut validation_items = 0usize;
@@ -540,12 +543,22 @@ async fn ingest_dataset_audio(
     if !(content_type.starts_with("audio/") || content_type == "application/octet-stream") {
         return api_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_AUDIO_CONTENT_TYPE", "Use an audio/* or application/octet-stream content type.");
     }
-    let expected = match headers.get("x-content-sha256").and_then(|v| v.to_str().ok()) {
-        Some(value) => value.to_owned(),
+    let declared = match dataset_ingest::load_manifest_item(&s.dataset_dir, &dataset_id, &item_id).await {
+        Ok(item) => item,
+        Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_ITEM_NOT_REGISTERED", format!("{error:#}")),
+    };
+    let supplied = match headers.get("x-content-sha256").and_then(|v| v.to_str().ok()) {
+        Some(value) => value,
         None => return api_error(StatusCode::BAD_REQUEST, "MISSING_CONTENT_SHA256", "Provide X-Content-SHA256."),
     };
-    match dataset_ingest::ingest(body, &s.dataset_dir, &dataset_id, &item_id, &expected).await {
-        Ok(receipt) => (StatusCode::CREATED, Json(receipt)).into_response(),
+    if !supplied.eq_ignore_ascii_case(&declared.audio_sha256) {
+        return api_error(StatusCode::UNPROCESSABLE_ENTITY, "MANIFEST_DIGEST_MISMATCH", "X-Content-SHA256 must match the digest declared in the validated dataset manifest.");
+    }
+    match dataset_ingest::ingest(body, &s.dataset_dir, &declared).await {
+        Ok(mut receipt) => {
+            receipt.dataset_id = dataset_id;
+            (StatusCode::CREATED, Json(receipt)).into_response()
+        },
         Err(error) => {
             let message = format!("{error:#}");
             let status = if message.contains("exceeds the 512 MiB") { StatusCode::PAYLOAD_TOO_LARGE }
