@@ -97,7 +97,7 @@ fn parse_container(path: &Path) -> Result<(ContainerHeader, Vec<Vec<[u16; CODEBO
         return Err(anyhow!("FSCODEC1 header does not match the supported EnCodec v1 contract."));
     }
     let total: usize = header.segments.iter().try_fold(0usize, |sum, s| {
-        if s.frame_count == 0 || !s.scale.is_finite() || s.scale <= 0.0 { return None; }
+        if s.frame_count == 0 || s.frame_count > u32::MAX as usize || !s.scale.is_finite() || s.scale <= 0.0 { return None; }
         sum.checked_add(s.frame_count)
     }).ok_or_else(|| anyhow!("Invalid or overflowing segment metadata."))?;
     if total as u64 != header.token_frame_count { return Err(anyhow!("FSCODEC1 frame count does not match its segments.")); }
