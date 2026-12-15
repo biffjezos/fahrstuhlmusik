@@ -4,6 +4,7 @@ mod dataset_manifest;
 mod dataset_ingest;
 mod audio_preprocess;
 mod dataset_examples;
+mod codec_evaluation;
 
 use dataset_manifest::DatasetManifest;
 
@@ -692,6 +693,28 @@ async fn dataset_status(
     match dataset_ingest::dataset_status(&s.dataset_dir, &dataset_id).await {
         Ok(status) => Json(status).into_response(),
         Err(error) => api_error(StatusCode::NOT_FOUND, "DATASET_STATUS_UNAVAILABLE", format!("{error:#}")),
+    }
+}
+
+async fn evaluate_dataset_codecs(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(dataset_id): Path<String>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    let manifest = match dataset_ingest::load_manifest(&s.dataset_dir, &dataset_id).await {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_MANIFEST_NOT_FOUND", format!("{error:#}")),
+    };
+    let root = s.dataset_dir.clone();
+    match tokio::task::spawn_blocking(move || {
+        codec_evaluation::evaluate_dataset(&root, &manifest)
+    }).await {
+        Ok(Ok(report)) => Json(report).into_response(),
+        Ok(Err(error)) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "CODEC_EVALUATION_FAILED", format!("{error:#}")),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "CODEC_EVALUATION_TASK_FAILED", format!("{error:#}")),
     }
 }
 
@@ -1419,6 +1442,7 @@ async fn main() -> Result<()> {
         .route("/datasets/:dataset_id/metadata/parse-filenames", post(parse_dataset_filenames))
         .route("/datasets/:dataset_id/status", get(dataset_status))
         .route("/datasets/:dataset_id/examples/prepare", post(prepare_dataset_examples))
+        .route("/datasets/:dataset_id/codec-evaluation/run", post(evaluate_dataset_codecs))
         .route("/datasets/:dataset_id/items/:item_id/preprocess", post(preprocess_dataset_audio))
         .route("/datasets/:dataset_id/items/:item_id/audio", post(ingest_dataset_audio))
         .route("/datasets/:dataset_id/items/:item_id/uploads", post(create_dataset_upload))
