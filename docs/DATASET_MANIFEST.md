@@ -1,0 +1,204 @@
+# Dataset manifest v1
+
+The backend accepts a versioned JSON manifest at `POST /datasets/validate`.
+Send the configured API bearer token in the `Authorization` header.
+
+This endpoint validates manifest metadata only. It does **not** upload, decode,
+hash, or inspect audio files; it cannot establish that a declared license is
+valid or that the submitter owns the rights. Keep source records and permission
+evidence outside the manifest and complete a human rights review before training.
+
+## Example request
+
+```json
+{
+  "manifest_version": 1,
+  "dataset_id": "licensed-seed-corpus-v1",
+  "description": "Rights-reviewed seed corpus",
+  "items": [
+    {
+      "item_id": "recording-a-train",
+      "audio_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "duration_ms": 180000,
+      "sample_rate": 44100,
+      "channels": 2,
+      "split": "train",
+      "provenance": "Source catalog record and permission evidence archived internally.",
+      "rights_basis": "Documented direct license; see internal rights record.",
+      "metadata": {
+        "genre": "trip-hop",
+        "mood": "nocturnal"
+      }
+    },
+    {
+      "item_id": "recording-b-validation",
+      "audio_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "duration_ms": 210000,
+      "sample_rate": 48000,
+      "channels": 2,
+      "split": "validation",
+      "provenance": "Source catalog record and permission evidence archived internally.",
+      "rights_basis": "Documented direct license; see internal rights record."
+    },
+    {
+      "item_id": "recording-c-test",
+      "audio_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "duration_ms": 195000,
+      "sample_rate": 44100,
+      "channels": 2,
+      "split": "test",
+      "provenance": "Source catalog record and permission evidence archived internally.",
+      "rights_basis": "Documented direct license; see internal rights record."
+    }
+  ]
+}
+```
+
+The example digests are placeholders. Replace them with SHA-256 digests of the
+actual source audio before using the manifest.
+
+## Validation rules
+
+- Manifest version must be `1`; dataset and item IDs use 1–128 ASCII letters,
+  digits, hyphens, underscores, or periods (excluding `.` and `..`).
+- At least one item is required in each of `train`, `validation`, and `test`.
+- Item IDs must be unique. Audio digests must be 64 hexadecimal characters.
+- Identical audio digests may not appear in different splits.
+- Duration must be 1 ms–1 hour, sample rate 8–192 kHz, and channel count 1–8.
+- Every item must declare non-empty provenance and a rights/license basis.
+
+## Response
+
+A valid request returns `valid: true`, item count, total declared duration,
+per-split counts, and `rights_review_required: true`. Invalid JSON or metadata
+returns a structured 400 error. Missing/invalid bearer credentials return 401
+when API authentication is configured.
+
+
+## Manifest-bound WAV uploads
+
+Submit a valid manifest to `POST /datasets/validate` first. The backend
+persists that validated manifest under `DATA_DIR/datasets/manifests`. Upload
+an item only when it is declared in that manifest. The request's
+`X-Content-SHA256` must match the item's declared digest, and the server
+independently recomputes the digest while streaming the body.
+
+The current ingestion prototype deliberately accepts WAV files only. It verifies
+the WAV sample rate, channel count and duration against the manifest (duration
+tolerance: 100 ms), and decodes the complete sample payload before publishing.
+Supported encodings are 8/16/24/32-bit integer PCM and 32-bit IEEE float; malformed
+or truncated sample data and non-finite float samples are rejected. Verified
+source files remain content-addressed; the response includes the observed audio
+metadata. This validation pass does not yet resample, downmix, or create a
+canonical training representation.
+
+## Resumable upload protocol v1
+
+For large or unreliable transfers, use the session endpoints instead of the
+one-shot audio POST. Sessions are bound to an item in the persisted manifest;
+the manifest digest remains authoritative.
+
+1. Create a session:
+
+   `POST /datasets/<dataset-id>/items/<item-id>/uploads`
+
+   The authenticated response contains `upload_version: 1`, an opaque
+   `upload_id`, `chunk_size: 4194304` (4 MiB), `offset: 0`, and the
+   `max_bytes: 536870912` (512 MiB).
+
+2. Send each chunk as raw bytes:
+
+   `PUT /datasets/<dataset-id>/items/<item-id>/uploads/<upload-id>/chunks`
+
+   Include `Authorization: Bearer <API_TOKEN>` and
+   `Upload-Offset: <current-byte-offset>`. Chunks must be 1–4 MiB; the final
+   chunk may be smaller. The response returns the next committed offset.
+   Chunks are strictly sequential. A stale or incorrect offset returns 409;
+   query the session endpoint to recover the server's committed cursor.
+
+3. To resume after a disconnect or backend restart, query:
+
+   `GET /datasets/<dataset-id>/items/<item-id>/uploads/<upload-id>`
+
+   Continue from the returned offset. Session metadata and staged bytes live
+   under `DATA_DIR/datasets/uploads`; writes are synced before the committed
+   offset is advanced. A process-abandoned lock is recoverable on Linux.
+
+4. Finalize:
+
+   `POST /datasets/<dataset-id>/items/<item-id>/uploads/<upload-id>/complete`
+
+   Finalization streams the staged file through the same full SHA-256,
+   WAV sample-payload, metadata and duration validation as the one-shot
+   endpoint. Only then is the content-addressed object and durable item
+   receipt published. Successful finalization removes the session staging
+   directory. Failed finalization retains the session so the client can
+   inspect/retry; it does not weaken the digest check.
+
+All endpoints require the configured bearer token. Upload session paths are
+validated identifiers, each session is serialized against concurrent chunk
+writes, and the same 512 MiB per-item ceiling applies. Session expiration and
+automated cleanup of abandoned sessions are not yet implemented; operators
+should account for retained staging disk usage.
+
+The one-shot WAV endpoint remains supported. Neither upload path currently
+decodes non-WAV codecs or creates a resampled/downmixed canonical derivative.
+
+
+
+## Dataset ingestion status
+
+Use the authenticated endpoint:
+
+```http
+GET /datasets/<dataset-id>/status
+Authorization: Bearer <API_TOKEN>
+```
+
+The response lists each manifest item and reports `missing`, `ingested`,
+`receipt_unreadable`, `receipt_invalid`, `receipt_mismatch`, `object_missing`,
+`object_corrupt`, or `object_unreadable`. The backend streams each referenced
+object through SHA-256 verification before counting it as ingested; it does not
+load the entire recording into memory. It includes aggregate item, ingested and missing counts.
+The endpoint cross-checks receipt identity, digest and expected content-addressed
+object key against the manifest; it does not decode audio again or certify
+audio quality or licensing. A receipt is considered ingested only while its
+corresponding object exists.
+
+
+## Canonical audio preprocessing v1
+
+After a source item has been ingested, create its canonical training-audio
+derivative with the authenticated endpoint:
+
+`POST /datasets/<dataset-id>/items/<item-id>/preprocess`
+
+The endpoint reads only the manifest-declared content-addressed source object
+and independently verifies its SHA-256 before processing. It returns a
+`CanonicalAudioReceipt` containing the source digest, derivative digest,
+preprocessing version, frame count, duration, byte count and immutable object
+key. The derivative is stored separately under
+`DATA_DIR/datasets/canonical/mono-22050-sinc32-v1/objects`; the original
+source object and its receipt are never rewritten.
+
+Version `mono-22050-sinc32-v1` applies these fixed rules:
+
+- Decode the already-supported WAV encodings (8/16/24/32-bit PCM and 32-bit
+  IEEE float); reject malformed frames and non-finite float samples.
+- Downmix channels using the arithmetic mean, without per-recording loudness
+  normalization or automatic gain.
+- Resample to 22,050 Hz using a 32-tap, Hann-windowed sinc low-pass kernel.
+  The cutoff is reduced for downsampling to suppress aliasing.
+- Write mono, signed 16-bit PCM WAV. Output frame count is rounded to the
+  nearest integer from the source frame count and sample-rate ratio.
+- Clamp only at final PCM quantization; no peak normalization or compression.
+
+The resampler keeps a bounded input window rather than loading the full
+recording into memory. Repeated preprocessing of the same source with the same
+version produces the same derivative digest. A future change to coefficients,
+channel policy, quantization or output format must use a new version identifier.
+
+This is deterministic technical preprocessing, not a codec/tokenizer or a
+complete model-ready dataset pipeline. Rights review, metadata normalization,
+non-WAV decoding, abandoned upload cleanup, and codec evaluation remain
+separate work.
