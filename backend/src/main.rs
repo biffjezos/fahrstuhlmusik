@@ -1,7 +1,9 @@
 mod model_registry;
+mod model_library;
 
 use anyhow::{anyhow, Result};
 use model_registry::{ModelArtifact, ModelRegistry, ModelType, TrainingMetadata, CURRENT_FORMAT_VERSION};
+use model_library::ModelLibrary;
 use axum::{
     extract::{rejection::JsonRejection, State},
     http::{HeaderMap, HeaderValue, StatusCode},
@@ -16,6 +18,7 @@ use cudarc::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     fs,
     path::PathBuf,
     sync::Arc,
@@ -75,14 +78,50 @@ impl Default for Model {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+struct PreprocessingConfig {
+    sample_rate: u32,
+    fft_size: u32,
+    hop_size: u32,
+    max_frequency: u32,
+}
+impl PreprocessingConfig {
+    fn validate(&self) -> Result<()> {
+        // The current spectral synthesis kernel emits 22.05 kHz audio and
+        // derives its hop from NFFT/4. Reject configurations it cannot honor.
+        if self.sample_rate != 22050
+            || !(256..=4096).contains(&self.fft_size)
+            || !self.fft_size.is_power_of_two()
+            || self.hop_size != self.fft_size / 4
+            || self.max_frequency == 0 || self.max_frequency > self.sample_rate / 2 {
+            return Err(anyhow!("Unsupported spectral preprocessing configuration. This backend currently requires 22050 Hz, a power-of-two FFT size from 256 to 4096, hop size equal to FFT size / 4, and max frequency no higher than Nyquist."));
+        }
+        Ok(())
+    }
+}
+#[derive(Deserialize)]
+struct CreateTrainingSessionRequest {
+    model_type: ModelType,
+    preprocessing: PreprocessingConfig,
+}
+#[derive(Clone)]
+struct TrainingSession {
+    model_type: ModelType,
+    preprocessing: PreprocessingConfig,
+    active_model_id: String,
+}
 #[derive(Deserialize)]
 struct TrainRequest {
+    model_type: ModelType,
+    training_session_id: String,
     frames: Vec<Vec<f32>>,
     metadata: Vec<serde_json::Value>,
 }
-
+#[derive(Deserialize)]
+struct CreateModelRequest { model_id: String, name: String }
 #[derive(Deserialize)]
 struct GenerateRequest {
+    model_id: String,
     seconds: Option<f32>,
     temperature: Option<f32>,
 }
@@ -314,6 +353,9 @@ struct AppState {
     token: Option<String>,
     path: PathBuf,
     registry: Arc<ModelRegistry>,
+    library: ModelLibrary,
+    active_model_id: Arc<RwLock<String>>,
+    training_sessions: Arc<RwLock<HashMap<String, TrainingSession>>>,
 }
 
 fn authorized(headers: &HeaderMap, token: &Option<String>) -> bool {
@@ -330,6 +372,38 @@ fn authorized(headers: &HeaderMap, token: &Option<String>) -> bool {
 async fn model_types() -> Json<Vec<model_registry::ModelTypeInfo>> {
     Json(ModelRegistry::default().list())
 }
+async fn create_training_session(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    payload: std::result::Result<Json<CreateTrainingSessionRequest>, JsonRejection>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    let Json(request) = match payload {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}")),
+    };
+    if let Err(error) = s.registry.resolve(request.model_type) {
+        return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_TYPE_UNAVAILABLE", error);
+    }
+    if let Err(error) = request.preprocessing.validate() {
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_PREPROCESSING", format!("{error:#}"));
+    }
+    let session_id = format!("train-{}-{}", std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
+    let active_model_id = s.active_model_id.read().await.clone();
+    s.training_sessions.write().await.insert(session_id.clone(), TrainingSession {
+        model_type: request.model_type,
+        preprocessing: request.preprocessing.clone(),
+        active_model_id,
+    });
+    (StatusCode::CREATED, Json(serde_json::json!({
+        "training_session_id": session_id,
+        "model_type": request.model_type.as_str(),
+        "preprocessing": request.preprocessing
+    }))).into_response()
+}
 
 async fn health(State(s): State<AppState>) -> Json<serde_json::Value> {
     Json(serde_json::json!({
@@ -340,12 +414,11 @@ async fn health(State(s): State<AppState>) -> Json<serde_json::Value> {
     }))
 }
 
-fn model_artifact(model: &Model) -> Result<ModelArtifact> {
+fn model_artifact(model: &Model, model_id: &str) -> Result<ModelArtifact> {
     Ok(ModelArtifact {
         format_version: CURRENT_FORMAT_VERSION,
-        // The current application still has a single active spectral slot.
-        // Step 2 replaces this stable compatibility ID with library-managed IDs.
-        model_id: "spectral-analysis-default".into(),
+        // The default ID is used for the initial training slot; named snapshots receive unique IDs.
+        model_id: model_id.into(),
         model_type: ModelType::SpectralAnalysis,
         name: "Spectral Analysis".into(),
         created_at: None,
@@ -378,8 +451,17 @@ async fn model_artifact_get(State(s): State<AppState>, headers: HeaderMap) -> Re
     if !authorized(&headers, &s.token) {
         return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
     }
-    let model = s.model.read().await;
-    match model_artifact(&model) {
+    let model = s.model.read().await.clone();
+    let active_id = s.active_model_id.read().await.clone();
+    let artifact = match s.library.contains(&active_id) {
+        Ok(true) => s.library.get(&active_id, &s.registry).and_then(|mut artifact| {
+            artifact.weights = serde_json::to_value(&model)?;
+            Ok(artifact)
+        }),
+        Ok(false) => model_artifact(&model, &active_id),
+        Err(error) => Err(error),
+    };
+    match artifact {
         Ok(artifact) => Json(artifact).into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "MODEL_SERIALIZATION_FAILED", format!("{error:#}")),
     }
@@ -410,14 +492,21 @@ async fn persist_model(state: &AppState, model: &Model) -> Result<()> {
         fs::create_dir_all(parent)?;
     }
 
-    let artifact = model_artifact(model)?;
+    let active_id = state.active_model_id.read().await.clone();
+    let mut artifact = if state.library.contains(&active_id)? {
+        state.library.get(&active_id, &state.registry)?
+    } else {
+        model_artifact(model, &active_id)?
+    };
+    artifact.weights = serde_json::to_value(model)?;
     state.registry.validate_artifact(&artifact).map_err(|e| anyhow!(e))?;
     let data = serde_json::to_vec_pretty(&artifact)?;
 
     let temp = state.path.with_extension("json.tmp");
 
-    fs::write(&temp, data)?;
+    fs::write(&temp, &data)?;
     fs::rename(&temp, &state.path)?;
+    state.library.save_or_update(&artifact, &state.registry)?;
 
     Ok(())
 }
@@ -460,6 +549,128 @@ async fn model_post(
     })).into_response()
 }
 
+
+
+async fn models_snapshot(State(s): State<AppState>, headers: HeaderMap,
+    payload: std::result::Result<Json<CreateModelRequest>, JsonRejection>) -> Response {
+    if !authorized(&headers, &s.token) { return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token"); }
+    let Json(req) = match payload {
+        Ok(value) => value,
+        Err(e) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{e}"))
+    };
+    if *s.active_model_id.read().await == req.model_id {
+        return api_error(StatusCode::CONFLICT, "MODEL_ID_IS_ACTIVE", "Choose a new ID for the snapshot.");
+    }
+    if req.name.trim().is_empty() || req.name.len() > 160 {
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_NAME", "Model name must contain 1..160 characters.");
+    }
+    let model = s.model.read().await.clone();
+    if model.frames_learned == 0 {
+        return api_error(StatusCode::CONFLICT, "MODEL_NOT_TRAINED", "Train a model before saving a library snapshot.");
+    }
+    let mut artifact = match model_artifact(&model, &req.model_id) {
+        Ok(value) => value,
+        Err(e) => return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_ID", format!("{e:#}"))
+    };
+    artifact.name = req.name.trim().to_owned();
+    artifact.created_at = Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_secs().to_string());
+    match s.library.import_new(&artifact, &s.registry) {
+        Ok(()) => (StatusCode::CREATED, Json(serde_json::json!({"ok":true,"model_id":artifact.model_id,"name":artifact.name}))).into_response(),
+        Err(e) if format!("{e:#}").contains("already exists") => api_error(StatusCode::CONFLICT, "MODEL_ID_EXISTS", format!("{e:#}")),
+        Err(e) => api_error(StatusCode::BAD_REQUEST, "MODEL_SNAPSHOT_FAILED", format!("{e:#}"))
+    }
+}
+
+async fn models_list(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    if !authorized(&headers, &s.token) { return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token"); }
+    match s.library.list_summaries(&s.registry) {
+        Ok(items) => {
+            let active = s.active_model_id.read().await.clone();
+            let summaries: Vec<_> = items.into_iter().map(|a| {
+                let is_active = a.model_id == active;
+                serde_json::json!({
+                    "model_id": a.model_id, "type": a.model_type.as_str(), "name": a.name,
+                    "created_at": a.created_at, "training": a.training, "active": is_active
+                })
+            }).collect();
+            Json(summaries).into_response()
+        },
+        Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "MODEL_LIBRARY_READ_FAILED", format!("{e:#}"))
+    }
+}
+
+async fn models_import(State(s): State<AppState>, headers: HeaderMap,
+    payload: std::result::Result<Json<ModelArtifact>, JsonRejection>) -> Response {
+    if !authorized(&headers, &s.token) { return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token"); }
+    let Json(artifact) = match payload {
+        Ok(value) => value,
+        Err(e) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{e}"))
+    };
+    if let Err(e) = s.registry.validate_artifact(&artifact) {
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_ARTIFACT", e);
+    }
+    if *s.active_model_id.read().await == artifact.model_id {
+        return api_error(StatusCode::CONFLICT, "MODEL_ID_IS_ACTIVE", "Import with a new model ID; the active model identity cannot be replaced by import.");
+    }
+    if artifact.model_type == ModelType::SpectralAnalysis {
+        let model: Model = match serde_json::from_value(artifact.weights.clone()) {
+            Ok(m) if valid_spectral_model(&m) => m,
+            _ => return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_WEIGHTS", "Spectral model weights are invalid.")
+        };
+        let _ = model;
+    }
+    match s.library.import_new(&artifact, &s.registry) {
+        Ok(()) => (StatusCode::CREATED, Json(serde_json::json!({"ok":true,"model_id":artifact.model_id}))).into_response(),
+        Err(e) if format!("{e:#}").contains("already exists") => api_error(StatusCode::CONFLICT, "MODEL_ID_EXISTS", format!("{e:#}")),
+        Err(e) => api_error(StatusCode::BAD_REQUEST, "MODEL_IMPORT_FAILED", format!("{e:#}"))
+    }
+}
+
+async fn models_get(State(s): State<AppState>, headers: HeaderMap, axum::extract::Path(id): axum::extract::Path<String>) -> Response {
+    if !authorized(&headers, &s.token) { return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token"); }
+    match s.library.get(&id, &s.registry) {
+        Ok(a) => Json(a).into_response(),
+        Err(e) => api_error(StatusCode::NOT_FOUND, "MODEL_NOT_FOUND", format!("{e:#}"))
+    }
+}
+
+async fn models_activate(State(s): State<AppState>, headers: HeaderMap, axum::extract::Path(id): axum::extract::Path<String>) -> Response {
+    if !authorized(&headers, &s.token) { return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token"); }
+    let artifact = match s.library.get(&id, &s.registry) {
+        Ok(a) => a,
+        Err(e) => return api_error(StatusCode::NOT_FOUND, "MODEL_NOT_FOUND", format!("{e:#}"))
+    };
+    if artifact.model_type != ModelType::SpectralAnalysis {
+        return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_TYPE_UNAVAILABLE", "This model type cannot yet be activated by this backend.");
+    }
+    let model: Model = match serde_json::from_value(artifact.weights) {
+        Ok(m) if valid_spectral_model(&m) => m,
+        _ => return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_WEIGHTS", "Spectral model weights are invalid.")
+    };
+    let previous_model = s.model.read().await.clone();
+    let previous_id = s.active_model_id.read().await.clone();
+    *s.model.write().await = model.clone();
+    *s.active_model_id.write().await = id.clone();
+    if let Err(e) = persist_model(&s, &model).await {
+        *s.model.write().await = previous_model;
+        *s.active_model_id.write().await = previous_id;
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "MODEL_PERSISTENCE_FAILED", format!("{e:#}"));
+    }
+    Json(serde_json::json!({"ok":true,"active_model_id":id})).into_response()
+}
+
+async fn models_delete(State(s): State<AppState>, headers: HeaderMap, axum::extract::Path(id): axum::extract::Path<String>) -> Response {
+    if !authorized(&headers, &s.token) { return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token"); }
+    if *s.active_model_id.read().await == id {
+        return api_error(StatusCode::CONFLICT, "MODEL_IS_ACTIVE", "Activate another model before deleting the active model.");
+    }
+    match s.library.delete(&id) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => api_error(StatusCode::NOT_FOUND, "MODEL_NOT_FOUND", format!("{e:#}"))
+    }
+}
+
 async fn train(
     State(s): State<AppState>,
     headers: HeaderMap,
@@ -478,16 +689,29 @@ async fn train(
         return StatusCode::UNAUTHORIZED.into_response();
     }
 
-    if let Err(error) = s.registry.resolve(ModelType::SpectralAnalysis) {
+    if let Err(error) = s.registry.resolve(req.model_type) {
         return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_TYPE_UNAVAILABLE", error);
     }
-
+    let active_id = s.active_model_id.read().await.clone();
+    let session = match s.training_sessions.read().await.get(&req.training_session_id).cloned() {
+        Some(value) => value,
+        None => return api_error(StatusCode::NOT_FOUND, "TRAINING_SESSION_NOT_FOUND", "Create a training session before sending batches."),
+    };
+    if session.model_type != req.model_type || session.active_model_id != active_id {
+        return api_error(StatusCode::CONFLICT, "TRAINING_SESSION_MISMATCH", "The training session does not match the requested model type or currently active model.");
+    }
+    if let Err(error) = session.preprocessing.validate() {
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_PREPROCESSING", format!("{error:#}"));
+    }
     if req.frames.len() < 2 || req.frames.len() > 50000 {
         return api_error(StatusCode::BAD_REQUEST, "INVALID_FRAME_COUNT", "Expected 2..50000 frames");
     }
 
     let bins = req.frames[0].len();
 
+    if bins != (session.preprocessing.fft_size as usize / 2 + 1) {
+        return api_error(StatusCode::BAD_REQUEST, "PREPROCESSING_MISMATCH", "Frame dimensions do not match the training session FFT size.");
+    }
     if bins < 2
         || bins > 2049
         || req.frames.iter().any(|f| {
@@ -574,8 +798,22 @@ async fn generate(
     if let Err(error) = s.registry.resolve(ModelType::SpectralAnalysis) {
         return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_TYPE_UNAVAILABLE", error);
     }
-
-    let model = s.model.read().await.clone();
+    let active_id = s.active_model_id.read().await.clone();
+    let model = if req.model_id == active_id {
+        s.model.read().await.clone()
+    } else {
+        let artifact = match s.library.get(&req.model_id, &s.registry) {
+            Ok(value) => value,
+            Err(error) => return api_error(StatusCode::NOT_FOUND, "MODEL_NOT_FOUND", format!("{error:#}")),
+        };
+        if artifact.model_type != ModelType::SpectralAnalysis {
+            return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_TYPE_UNAVAILABLE", "The selected trained model type cannot generate audio on this backend.");
+        }
+        match serde_json::from_value::<Model>(artifact.weights) {
+            Ok(value) if valid_spectral_model(&value) => value,
+            _ => return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_WEIGHTS", "The selected model contains invalid Spectral Analysis weights."),
+        }
+    };
 
     if model.frames_learned == 0 {
         return api_error(StatusCode::CONFLICT, "MODEL_NOT_TRAINED", "Train the model first");
@@ -621,13 +859,20 @@ async fn main() -> Result<()> {
     let data_dir =
         std::env::var("DATA_DIR").unwrap_or_else(|_| "/app/data".into());
 
-    let path = PathBuf::from(data_dir).join("model.json");
+    let path = PathBuf::from(&data_dir).join("model.json");
 
-    let model = match fs::read(&path) {
-        Ok(bytes) => decode_model_file(&bytes, &ModelRegistry::default())
-            .map_err(|e| anyhow!("Could not parse model file {}: {e:#}", path.display()))?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Model::default(),
-        Err(error) => return Err(anyhow!("Could not read model file {}: {error}", path.display())),
+    let (model, active_model_id) = match fs::read(&path) {
+        Ok(bytes) => {
+            let id = serde_json::from_slice::<serde_json::Value>(&bytes).ok()
+                .and_then(|value| value.get("model_id").and_then(|v| v.as_str()).map(str::to_owned))
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| "spectral-analysis-default".into());
+            let model = decode_model_file(&bytes, &ModelRegistry::default())
+                .map_err(|e| anyhow!("Could not parse model file {}: {:#}", path.display(), e))?;
+            (model, id)
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Model::default(), "spectral-analysis-default".into()),
+        Err(error) => return Err(anyhow!("Could not read model file {}: {}", path.display(), error)),
     };
 
     let state = AppState {
@@ -636,7 +881,16 @@ async fn main() -> Result<()> {
         token: std::env::var("API_TOKEN").ok(),
         path,
         registry: Arc::new(ModelRegistry::default()),
+        library: ModelLibrary::new(&data_dir),
+        active_model_id: Arc::new(RwLock::new(active_model_id)),
+        training_sessions: Arc::new(RwLock::new(HashMap::new())),
     };
+
+    if state.model.read().await.frames_learned > 0 {
+        let loaded_model = state.model.read().await.clone();
+        persist_model(&state, &loaded_model).await
+            .map_err(|e| anyhow!("Could not migrate active model into the model library: {e:#}"))?;
+    }
 
     let allowed_origin = std::env::var("ALLOWED_ORIGIN")
         .map_err(|e| anyhow!("ALLOWED_ORIGIN must be configured: {e}"))?;
@@ -649,6 +903,7 @@ async fn main() -> Result<()> {
         .allow_methods([
             axum::http::Method::GET,
             axum::http::Method::POST,
+            axum::http::Method::DELETE,
         ])
         .allow_headers([
             axum::http::header::CONTENT_TYPE,
@@ -661,8 +916,13 @@ async fn main() -> Result<()> {
     let app = Router::new()
         .route("/health", get(health))
         .route("/model-types", get(model_types))
+        .route("/training-sessions", post(create_training_session))
         .route("/model", get(model_get).post(model_post))
         .route("/model/artifact", get(model_artifact_get))
+        .route("/models", get(models_list).post(models_import))
+        .route("/models/snapshot", post(models_snapshot))
+        .route("/models/:id", get(models_get).delete(models_delete))
+        .route("/models/:id/activate", post(models_activate))
         .route("/train", post(train))
         .route("/generate", post(generate))
         .layer(RequestBodyLimitLayer::new(512 * 1024 * 1024))
@@ -685,4 +945,53 @@ async fn main() -> Result<()> {
         .map_err(|e| anyhow!("HTTP server failed: {e}"))?;
 
     Ok(())
+}
+
+
+#[cfg(test)]
+mod preprocessing_config_tests {
+    use super::PreprocessingConfig;
+
+    fn config() -> PreprocessingConfig {
+        PreprocessingConfig {
+            sample_rate: 22050,
+            fft_size: 1024,
+            hop_size: 256,
+            max_frequency: 4000,
+        }
+    }
+
+    #[test]
+    fn accepts_supported_spectral_preprocessing() {
+        assert!(config().validate().is_ok());
+    }
+
+    #[test]
+    fn rejects_sample_rates_the_synthesis_kernel_cannot_emit() {
+        let mut value = config();
+        value.sample_rate = 44100;
+        assert!(value.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_non_power_of_two_fft_sizes() {
+        let mut value = config();
+        value.fft_size = 1000;
+        value.hop_size = 250;
+        assert!(value.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_hop_sizes_not_supported_by_the_kernel() {
+        let mut value = config();
+        value.hop_size = 512;
+        assert!(value.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_frequency_limits_above_nyquist() {
+        let mut value = config();
+        value.max_frequency = 11026;
+        assert!(value.validate().is_err());
+    }
 }
