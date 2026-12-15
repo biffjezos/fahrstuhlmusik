@@ -73,13 +73,14 @@ fn write_payload(path: &Path, config: &GeneratorConfig, parameters: u64, seed: u
     let mut state = seed.max(1);
     let mut buffer = Vec::with_capacity(256 * 1024);
     for index in 0..parameters {
-        let in_block_norm = |start: u64, block_index: u64| {
-            let local = index.saturating_sub(start + block_index * block_size);
-            index >= start + block_index * block_size + matrix_parameters
-                && local < matrix_parameters + 2 * d
+        let layers_end = embeddings + u64::from(config.layers) * block_size;
+        let is_norm = if (embeddings..layers_end).contains(&index) {
+            (index - embeddings) % block_size >= matrix_parameters
+        } else if index >= memory_block_start {
+            (index - memory_block_start) >= matrix_parameters
+        } else {
+            false
         };
-        let is_norm = (0..u64::from(config.layers)).any(|layer| in_block_norm(embeddings, layer))
-            || in_block_norm(memory_block_start, 0);
         let value = if is_norm { 1.0 } else {
             let bits = (next_random(&mut state) >> 40) as u32;
             let unit = bits as f32 / 16_777_215.0;
