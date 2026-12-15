@@ -356,17 +356,22 @@ fn model_artifact(model: &Model) -> Result<ModelArtifact> {
 
 fn decode_model_file(bytes: &[u8], registry: &ModelRegistry) -> Result<Model> {
     let value: serde_json::Value = serde_json::from_slice(bytes)?;
-    if value.get("format_version").is_some() {
+    let model = if value.get("format_version").is_some() {
         let artifact: ModelArtifact = serde_json::from_value(value)?;
         registry.validate_artifact(&artifact).map_err(|e| anyhow!(e))?;
         if artifact.model_type != ModelType::SpectralAnalysis {
             return Err(anyhow!("This backend cannot load model type '{}'.", artifact.model_type.as_str()));
         }
-        Ok(serde_json::from_value(artifact.weights)?)
+        serde_json::from_value(artifact.weights)?
     } else {
         // Backward compatibility for existing unwrapped spectral JSON files.
-        Ok(serde_json::from_value(value)?)
+        serde_json::from_value(value)?
+    };
+
+    if !valid_spectral_model(&model) {
+        return Err(anyhow!("Spectral Analysis model weights have invalid dimensions or non-finite values."));
     }
+    Ok(model)
 }
 
 async fn model_artifact_get(State(s): State<AppState>, headers: HeaderMap) -> Response {
