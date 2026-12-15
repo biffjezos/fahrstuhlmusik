@@ -12,7 +12,6 @@ import hashlib
 import json
 import math
 import os
-import struct
 import sys
 import time
 from pathlib import Path
@@ -20,60 +19,57 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn.functional as F
+from safetensors import safe_open
+from safetensors.torch import load_file, save_file
 
-MAGIC = b"FSTENSR1"
+TENSOR_NAME = "flat_parameters_v1"
+MANIFEST_KEY = "fahrstuhl_manifest"
 CODEBOOKS = 4
 VOCAB = 1024
 BOS, EOS = 1024, 1025
 
 
 def read_artifact(path: Path):
-    with path.open("rb") as f:
-        if f.read(8) != MAGIC:
-            raise ValueError("Invalid FSTENSOR1 artifact.")
-        raw_len = f.read(4)
-        if len(raw_len) != 4:
-            raise ValueError("Truncated artifact header.")
-        header_len = struct.unpack("<I", raw_len)[0]
-        if not 0 < header_len <= 1024 * 1024:
-            raise ValueError("Invalid artifact header size.")
-        header = json.loads(f.read(header_len))
-        payload_offset = 12 + header_len
-    if header["format_version"] != 1 or header["tensor_dtype"] != "float32_le":
-        raise ValueError("Unsupported tensor artifact version/dtype.")
+    with safe_open(str(path), framework="pt", device="cpu") as handle:
+        metadata = handle.metadata() or {}
+        if MANIFEST_KEY not in metadata:
+            raise ValueError("Safetensors file is missing the Full-Song manifest.")
+        header = json.loads(metadata[MANIFEST_KEY])
+        if handle.keys() != [TENSOR_NAME]:
+            raise ValueError("Unexpected tensor names in Full-Song Safetensors artifact.")
+    if header["format"] != "safetensors" or header["format_version"] != 1:
+        raise ValueError("Unsupported Safetensors artifact version.")
     if header["codec_id"] != "facebook/encodec_48khz" or header["codec_format_version"] != 1:
         raise ValueError("Artifact codec does not match EnCodec v1.")
-    if header["payload_bytes"] != header["parameter_count"] * 4:
-        raise ValueError("Artifact tensor size mismatch.")
-    digest = hashlib.sha256()
-    with path.open("rb") as f:
-        f.seek(payload_offset)
-        while True:
-            chunk = f.read(1024 * 1024)
-            if not chunk:
-                break
-            digest.update(chunk)
-    if digest.hexdigest() != header["payload_sha256"]:
-        raise ValueError("Artifact tensor digest mismatch.")
-    flat = np.memmap(path, mode="r", dtype="<f4", offset=payload_offset,
-                     shape=(header["parameter_count"],))
-    return header, torch.from_numpy(np.array(flat, copy=True)), payload_offset
+    if header["tensor_name"] != TENSOR_NAME or header["tensor_dtype"] != "F32":
+        raise ValueError("Unsupported Full-Song tensor layout or dtype.")
+    tensors = load_file(str(path), device="cpu")
+    flat = tensors[TENSOR_NAME]
+    if flat.dtype != torch.float32 or list(flat.shape) != header["tensor_shape"]:
+        raise ValueError("Safetensors tensor shape or dtype does not match its manifest.")
+    payload = flat.contiguous().numpy().astype("<f4", copy=False).tobytes()
+    if len(payload) != header["payload_bytes"] or hashlib.sha256(payload).hexdigest() != header["payload_sha256"]:
+        raise ValueError("Safetensors tensor digest or byte count mismatch.")
+    return header, flat, 0
 
 
 def write_artifact(path: Path, header: dict, weights: torch.Tensor):
     payload = weights.detach().to(device="cpu", dtype=torch.float32).contiguous().numpy().astype("<f4", copy=False).tobytes()
     header = dict(header)
+    header["format"] = "safetensors"
+    header["format_version"] = 1
+    header["tensor_name"] = TENSOR_NAME
+    header["tensor_dtype"] = "F32"
+    header["tensor_shape"] = [int(weights.numel())]
+    header["parameter_count"] = int(weights.numel())
     header["payload_bytes"] = len(payload)
     header["payload_sha256"] = hashlib.sha256(payload).hexdigest()
-    encoded = json.dumps(header, separators=(",", ":"), sort_keys=True).encode()
     temporary = path.with_suffix(path.suffix + ".tmp")
-    with temporary.open("wb") as f:
-        f.write(MAGIC)
-        f.write(struct.pack("<I", len(encoded)))
-        f.write(encoded)
-        f.write(payload)
-        f.flush()
-        os.fsync(f.fileno())
+    save_file(
+        {TENSOR_NAME: weights.detach().to(device="cpu", dtype=torch.float32).contiguous()},
+        str(temporary),
+        metadata={MANIFEST_KEY: json.dumps(header, separators=(",", ":"), sort_keys=True)},
+    )
     os.replace(temporary, path)
     return header
 
