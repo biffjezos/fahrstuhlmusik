@@ -61,6 +61,7 @@ impl DatasetManifest {
 
         let mut ids = HashSet::new();
         let mut hashes = HashMap::<String, DatasetSplit>::new();
+        let mut artist_splits = HashMap::<String, DatasetSplit>::new();
         let mut splits = HashSet::new();
 
         for item in &self.items {
@@ -82,6 +83,19 @@ impl DatasetManifest {
                         "Duplicate audio content appears in multiple splits (item '{}').",
                         item.item_id
                     ));
+                }
+            }
+            if let Some(artist_id) = item.metadata.get("artist_id") {
+                let normalized_artist_id = artist_id.trim().to_lowercase();
+                if !normalized_artist_id.is_empty() {
+                    if let Some(previous_split) = artist_splits.insert(normalized_artist_id, item.split) {
+                        if previous_split != item.split {
+                            return Err(format!(
+                                "Artist appears in multiple dataset splits (item '{}'); keep each artist in one split.",
+                                item.item_id
+                            ));
+                        }
+                    }
                 }
             }
             if item.duration_ms == 0 || item.duration_ms > 60 * 60 * 1000 {
@@ -180,6 +194,27 @@ mod tests {
         let mut value = manifest();
         value.items.pop();
         assert!(value.validate().unwrap_err().contains("Test split"));
+    }
+
+    #[test]
+    fn rejects_artist_leakage_across_splits_case_insensitively() {
+        let mut value = manifest();
+        value.items[0].metadata.insert("artist_id".into(), " Artist-42 ".into());
+        value.items[1].metadata.insert("artist_id".into(), "artist-42".into());
+        assert!(value.validate().unwrap_err().contains("Artist appears in multiple dataset splits"));
+    }
+
+    #[test]
+    fn permits_artist_tracks_within_one_split_and_missing_artist_ids() {
+        let mut value = manifest();
+        value.items[0].metadata.insert("artist_id".into(), "artist-42".into());
+        value.items[1].metadata.insert("artist_id".into(), "   ".into());
+        value.items[2].metadata.remove("artist_id");
+        assert!(value.validate().is_ok());
+
+        value.items[1].split = DatasetSplit::Train;
+        value.items[1].metadata.insert("artist_id".into(), "ARTIST-42".into());
+        assert!(value.validate().is_ok());
     }
 
     #[test]
