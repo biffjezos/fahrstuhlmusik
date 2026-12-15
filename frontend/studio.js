@@ -11,7 +11,7 @@ let datasetSplitSeed = "";
 function studioConnection() {
   const base = (sessionStorage.getItem("backendUrl") || "").replace(/\/+$/, "");
   const token = sessionStorage.getItem("backendToken") || "";
-  if (!base) throw new Error("Save a backend URL in the connection panel first.");
+  if (!base) throw new Error("Add your backend URL in Settings first.");
   return { base, token };
 }
 async function studioRequest(path, options = {}) {
@@ -199,7 +199,7 @@ studio$("datasetAudioFiles")?.addEventListener("change", async (event) => {
       }))
     };
     studio$("datasetManifestEditor").value = JSON.stringify(manifest, null, 2);
-    studioStatus("datasetStatus", `Loaded ${convertedDatasetItems.length} file(s). Video audio tracks were decoded locally; the WASM preprocessor encoded every item as WAV. Review rights and metadata, then validate and upload.${splitWarning ? " Split setup needs attention: " + splitWarning : ""}`);
+    studioStatus("datasetStatus", `Loaded ${convertedDatasetItems.length} file(s). Review the detected artist/title metadata and rights, then validate and upload.${splitWarning ? " Split setup needs attention: " + splitWarning : ""}`);
     studioStatus("pipelineStatus", "The manifest is generated automatically in the editor. Review it before sending audio to the GPU server.");
   } catch (error) {
     convertedDatasetItems = [];
@@ -324,7 +324,7 @@ studio$("initializeFullSong")?.addEventListener("click", async () => {
     if (!modelId || !/^[a-zA-Z0-9_-]{1,96}$/.test(modelId)) throw new Error("Model ID must use 1–96 letters, digits, hyphens, or underscores.");
     if (!Number.isSafeInteger(seed) || seed < 0) throw new Error("Seed must be a non-negative integer.");
     const result = await studioRequest("/models/full-song/initialize", {method:"POST",json:{model_id:modelId,seed}});
-    studioStatus("fullSongStatus", `Initialized ${modelId}. Artifact manifest: ${JSON.stringify(result)}`);
+    studioStatus("fullSongStatus", `Initialized ${modelId} · ${Number(result?.manifest?.parameter_count || result?.parameter_count || 0).toLocaleString()} parameters · artifact ready.`);
   } catch (error) { studioStatus("fullSongStatus", error.message, true); }
   finally { button.disabled = false; }
 });
@@ -351,7 +351,7 @@ studio$("importFullSongArtifact")?.addEventListener("click", async () => {
     const response=await fetch(`${base}/models/full-song/import/${encodeURIComponent(modelId)}`,{method:"POST",headers,body:file});
     if(!response.ok) { const message=await response.text(); throw new Error(`Artifact import failed: ${response.status} ${message}`); }
     const result=await response.json();
-    studioStatus("fullSongStatus",`Imported and validated artifact for ${modelId}. ${JSON.stringify(result.manifest || {})}`);
+    studioStatus("fullSongStatus",`Imported and validated ${modelId} · ${Number(result?.manifest?.parameter_count || result?.parameter_count || 0).toLocaleString()} parameters.`);
   } catch(error) { studioStatus("fullSongStatus",error.message,true); }
   finally { button.disabled=false; }
 });
