@@ -819,13 +819,6 @@ async fn train(
     if session.model_type != req.model_type || session.active_model_id != active_id {
         return api_error(StatusCode::CONFLICT, "TRAINING_SESSION_MISMATCH", "The training session does not match the requested model type or currently active model.");
     }
-    if let Err(error) = session.preprocessing.validate() {
-        return api_error(StatusCode::BAD_REQUEST, "INVALID_PREPROCESSING", format!("{error:#}"));
-    }
-    if req.frames.len() < 2 || req.frames.len() > 50000 {
-        return api_error(StatusCode::BAD_REQUEST, "INVALID_FRAME_COUNT", "Expected 2..50000 frames");
-    }
-
     let runtime = match s.runtimes.resolve(req.model_type) {
         Ok(value) => value,
         Err(error) => return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_RUNTIME_UNAVAILABLE", format!("{error:#}")),
