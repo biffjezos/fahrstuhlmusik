@@ -33,7 +33,7 @@ Convincing, coherent long-form music is the quality target. “Studio quality”
 
 Remaining work:
 
-- Evaluate practical audio representations for long-form music generation, including compatible neural codecs/tokenizers and decoding requirements. Select one supported representation for the first implementation.
+- Evaluate practical audio representations for long-form music generation, including compatible neural codecs/tokenizers and decoding requirements. A reproducible scalar-quantizer baseline endpoint now records bitrate, reconstruction error, and CPU throughput against canonical audio; a learned codec and decoder still need to be benchmarked on target GPU before selecting the production representation.
 - Define the first integrated neural generator: sequence modeling over the selected representation, metadata conditioning (e.g. genre, mood, tempo, key, instrumentation, duration), context strategy, positional/temporal handling, and long-form continuation.
 - Specify the architecture configuration schema and derive parameter counts from the architecture. Benchmark small configurations before choosing a larger target.
 - Define supported dtypes/precision modes, inference and training memory estimates, maximum context/sequence lengths, batch constraints, and minimum hardware requirements.
@@ -141,7 +141,7 @@ The following items are implemented and covered by the repository's tests/docume
 Known limits of this foundation:
 
 - Canonical preprocessing v1 accepts the currently supported WAV input formats; it is not general-purpose codec decoding.
-- No neural codec/tokenizer has been selected or implemented. Versioned codec-neutral sequence examples now reference verified canonical audio using fixed sample-frame windows and normalized conditioning metadata; they are not codec tokens, embeddings, or model-ready training tensors.
+- No neural codec/tokenizer has been selected or implemented. Versioned codec-neutral sequence examples now reference verified canonical audio using fixed sample-frame windows and normalized conditioning metadata; they are not codec tokens, embeddings, or model-ready training tensors. An authenticated baseline evaluation compares uniform PCM8 and μ-law8 scalar quantizers for bitrate, distortion, and CPU throughput; these are reference baselines, not production codecs.
 - Resumable upload sessions do not yet have expiry/garbage collection for abandoned sessions.
 - Manifest rights/provenance fields are declarations; this pipeline does not independently verify legal permission or license claims.
 - Artist-level split isolation only works when submitters provide stable, correct `metadata.artist_id` values; it does not identify artists, generate splits, or prevent leakage through aliases/collaborations.
@@ -159,6 +159,7 @@ This checklist is the concise status summary. Detailed requirements and acceptan
 - [x] Resumable source upload protocol v1.
 - [x] Deterministic canonical WAV preprocessing v1 with immutable source preservation.
 - [x] Versioned codec-neutral sequence-example preparation endpoint: canonical audio references, 10-second sample-frame windows, train/validation/test labels, normalized genre/mood/key/instrumentation/tempo conditioning, digest/version provenance, atomic JSONL index, and integration tests. This is a data contract/prototype, not codec tokenization.
+- [x] Add an authenticated, reproducible PCM8/μ-law8 scalar-quantizer baseline evaluation over verified canonical audio, reporting bitrate, reconstruction error, and CPU throughput; keep results explicitly non-selective for production.
 - [ ] Select and benchmark the neural codec/tokenizer and generator architecture on a rights-cleared evaluation set.
 - [ ] Select a codec/tokenizer, then convert the versioned audio-window examples into validated token sequences and model-ready packed training examples; corpus review remains on hold.
 - [ ] Implement versioned binary neural artifacts, initialization, and supported import.
