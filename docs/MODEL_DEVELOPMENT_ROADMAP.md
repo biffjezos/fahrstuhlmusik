@@ -138,9 +138,9 @@ The future `full_song` artifact will use the same outer envelope but its own tra
 ## Current status
 
 - [x] Roadmap recorded in the repository.
-- [x] Typed model envelope and registry.
-- [ ] Multi-model storage and non-destructive import/export.
-- [ ] Model-type-aware UI and API.
+- [ ] Typed model envelope and registry (implementation present; build/test validation pending).
+- [ ] Multi-model storage and non-destructive import/export (implementation present; build/test validation pending).
+- [x] Model-type-aware UI and API (implementation committed on `feature/model-type-aware-api`; validation pending).
 - [ ] Model-specific preprocessing and training sessions.
 - [ ] Full-Song Model implementation.
 - [ ] End-to-end training and generation validation.
@@ -157,3 +157,17 @@ The backend is expected to have a minimum GPU budget of approximately 2–3 TFLO
 - Benchmark on the minimum supported GPU as well as a likely 7–12 TFLOPS deployment. Use gradient accumulation, chunking, mixed precision, or other memory strategies where appropriate without silently reducing the intended model capacity.
 - TFLOPS alone does not determine model size or audio quality. GPU architecture, VRAM, memory bandwidth, precision, kernel efficiency, data pipeline, and sequence length also matter. Confirm actual hardware specifications before committing to a concrete parameter count.
 - Treat quality evaluation on complete generated songs as a release criterion; parameter count by itself is not evidence of studio quality.
+
+
+## Step 2 implementation notes
+
+The current model-library feature branch adds a filesystem-backed artifact library under `DATA_DIR/models`, with one versioned JSON artifact per model ID. The API supports listing lightweight metadata, importing a new artifact, exporting an artifact by ID, saving a named snapshot of the active trained model, activating a stored spectral model, and deleting an inactive model. Imports are create-only and return a conflict for an existing ID; path-like IDs are rejected. The selected model ID is persisted in the compatibility active-model file and restored on restart. Legacy `/model` endpoints remain available.
+
+The frontend now includes model-library listing, import/export, save-as-new snapshots, activation, and deletion. The Full-Song model remains unavailable until its implementation exists. Rust/CUDA build and runtime checks are still pending; these changes must not be treated as validated until those checks run.
+
+
+## Step 3 implementation notes
+
+The model-type-aware feature branch adds a backend capability catalog that reports the executable Spectral Analysis type and the reserved Full-Song type as unavailable. Capabilities include Spectral Analysis preprocessing defaults. Training clients create a typed training session before uploading batches; every batch carries both the selected model type and session ID, and the backend checks that the session, active trained-model identity, and spectral frame dimensions agree. Generation requests identify the selected trained model ID, which the backend verifies against the active model. The UI now has separate model-type and trained-model selectors; unavailable types are shown disabled with an explanation. Common batch/generation settings are separated from Spectral Analysis-specific preprocessing settings.
+
+The current spectral synthesis kernel supports 22.05 kHz output and derives its hop size as FFT size / 4. The API therefore rejects preprocessing configurations it cannot honor instead of silently training incompatible representations. Step 3 code has been committed. Automated Rust unit tests and frontend syntax checks are wired into CI; CUDA runtime validation remains a deployment/GPU-host check. Training-session lifecycle management and durable per-session progress remain Step 4 work.

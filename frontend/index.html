@@ -55,6 +55,13 @@
   <section class="card mb-3">
     <div class="card-body">
       <h2 class="h5">Training material</h2>
+      <div class="mb-3">
+        <label class="form-label" for="trainingModelType">Model type for this training run</label>
+        <select id="trainingModelType" class="form-select" style="max-width:360px">
+          <option value="spectral_analysis">Spectral Analysis</option>
+        </select>
+        <div id="modelTypeHelp" class="form-text">Model capabilities are loaded from the backend.</div>
+      </div>
 
       <p class="small text-secondary">
         Supported by the browser's audio decoder: MP3, MP4, M4A, MP4V.
@@ -92,6 +99,12 @@
         Generation duration and variation are configured on the
         <a href="./settings.html">Settings page</a>.
       </p>
+      <div class="mb-3">
+        <label class="form-label" for="trainedModelSelect">Trained model to generate with</label>
+        <select id="trainedModelSelect" class="form-select" style="max-width:480px">
+          <option value="">Connect to the backend and load the model library</option>
+        </select>
+      </div>
       <button id="generate" class="btn btn-success">Generate audio</button>
 
       <audio id="player" class="w-100 mt-3" controls></audio>
@@ -124,6 +137,26 @@
     </div>
   </section>
 
+
+  <section class="card mb-3">
+    <div class="card-body">
+      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div><h2 class="h5 mb-1">Model library</h2><p class="small text-secondary mb-0">Keep multiple trained models, switch the active model, and import or export portable model files.</p></div>
+        <button id="refreshModels" class="btn btn-outline-secondary btn-sm">Refresh library</button>
+      </div>
+      <div class="d-flex gap-2 align-items-center flex-wrap mt-3">
+        <input id="snapshotModelName" class="form-control" style="max-width:260px" type="text" maxlength="160" placeholder="Name this trained model">
+        <button id="saveModelSnapshot" class="btn btn-outline-success">Save active model as new</button>
+      </div>
+      <div class="d-flex gap-2 align-items-center flex-wrap mt-2">
+        <input id="libraryModelFile" class="form-control" style="max-width:360px" type="file" accept=".json,application/json">
+        <button id="importLibraryModel" class="btn btn-outline-primary">Import model</button>
+      </div>
+      <div id="libraryStatus" class="small text-secondary mt-2">Connect to the backend to view stored models.</div>
+      <div id="modelLibraryList" class="list-group mt-3" aria-live="polite"></div>
+    </div>
+  </section>
+
   <footer class="small text-secondary">
     Use only audio you have the rights to process.
     This baseline does not reproduce a source track intentionally.
@@ -131,6 +164,6 @@
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-<script type="module" src="./app.js?v=20261215-session-settings1"></script>
+<script type="module" src="./app.js?v=20261215-model-types3"></script>
 </body>
 </html>

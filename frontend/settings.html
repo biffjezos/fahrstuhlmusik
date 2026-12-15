@@ -18,15 +18,15 @@
 <main class="container py-4">
   <header class="mb-4">
     <h1 class="h3">Application settings</h1>
-    <p class="text-secondary">These values are kept in this browser tab's session and apply when you return to the main page.</p>
+    <p class="text-secondary">Common request settings and Spectral Analysis preprocessing are kept in this browser tab's session.</p>
   </header>
 
   <form id="settingsForm">
     <section class="card mb-3">
       <div class="card-body">
-        <h2 class="h5">Training requests</h2>
+        <h2 class="h5">Common training settings</h2>
         <div class="mb-3">
-          <label class="form-label" for="batchSize">Spectral frames per request</label>
+          <label class="form-label" for="batchSize">Frames per training request</label>
           <input id="batchSize" class="form-control" type="number" min="2" max="50000" step="1" required>
           <div class="form-text">Maximum 50,000 frames per request. The final request may contain fewer frames.</div>
         </div>
@@ -38,11 +38,11 @@
 
     <section class="card mb-3">
       <div class="card-body">
-        <h2 class="h5">Audio preprocessing</h2>
+        <h2 class="h5">Spectral Analysis · model-specific preprocessing</h2>
         <div class="row g-3">
           <div class="col-md-6">
-            <label class="form-label" for="sampleRate">Target sample rate (Hz)</label>
-            <input id="sampleRate" class="form-control" type="number" min="8000" max="48000" step="100" required>
+            <label class="form-label" for="sampleRate">Target sample rate (Hz) · currently fixed by backend</label>
+            <input id="sampleRate" class="form-control" type="number" min="22050" max="22050" step="1" readonly required>
           </div>
           <div class="col-md-6">
             <label class="form-label" for="fftSize">FFT size</label>
@@ -56,11 +56,11 @@
           <div class="col-md-6">
             <label class="form-label" for="hopSize">Hop size (samples)</label>
             <input id="hopSize" class="form-control" type="number" min="64" max="2048" step="1" required>
-            <div class="form-text">Usually a fraction of the FFT size; 256 is one quarter of 1,024.</div>
+            <div class="form-text">The current spectral backend requires exactly one quarter of the FFT size.</div>
           </div>
           <div class="col-md-6">
             <label class="form-label" for="maxFrequency">Maximum analysis frequency (Hz)</label>
-            <input id="maxFrequency" class="form-control" type="number" min="1000" max="20000" step="100" required>
+            <input id="maxFrequency" class="form-control" type="number" min="1000" max="11025" step="100" required>
           </div>
         </div>
       </div>
@@ -68,7 +68,7 @@
 
     <section class="card mb-3">
       <div class="card-body">
-        <h2 class="h5">Audio generation</h2>
+        <h2 class="h5">Common generation settings (where supported)</h2>
         <div class="row g-3">
           <div class="col-md-6">
             <label class="form-label" for="generationSeconds">Duration (seconds)</label>
@@ -92,6 +92,6 @@
   </form>
 </main>
 
-<script src="./settings.js?v=20261215-session-settings1"></script>
+<script src="./settings.js?v=20261215-model-types3"></script>
 </body>
 </html>

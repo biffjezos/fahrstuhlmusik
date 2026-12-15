@@ -179,6 +179,7 @@ $("saveConnection").onclick = () => {
       ? "Connection settings saved for this browser session."
       : "No backend URL saved. Local preprocessing is still available."
   );
+  if (backend) { loadModelTypes(); refreshModelLibrary(); }
 };
 
 $("checkConnection").onclick = async () => {
@@ -410,9 +411,10 @@ $("train").onclick = async () => {
     return status("trainStatus", "Configure the backend first.", true);
   }
 
-  const batchSize = getSettings().batchSize;
+  const selectedModelType = $("trainingModelType").value;
+  const settings = getSettings();
+  let trainingSessionId;
   const totalFrames = prepared.frames.length;
-  const totalBatches = Math.ceil(totalFrames / batchSize);
 
   $("train").disabled = true;
   updatedModel = null;
@@ -420,11 +422,37 @@ $("train").onclick = async () => {
   let completedFrames = 0;
 
   try {
+    const sessionResponse = await fetch(`${backend}/training-sessions`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({
+        model_type: selectedModelType,
+        preprocessing: {
+          sample_rate: settings.sampleRate,
+          fft_size: settings.fftSize,
+          hop_size: settings.hopSize,
+          max_frequency: settings.maxFrequency
+        }
+      })
+    });
+    if (!sessionResponse.ok) throw await responseError(sessionResponse, "Could not create training session");
+    const session = await sessionResponse.json();
+    trainingSessionId = session.training_session_id;
+    if (totalFrames < 2) {
+      throw new Error("At least two spectral frames are required for training.");
+    }
+    const batchSize = settings.batchSize;
+    const totalBatches = Math.ceil(totalFrames / batchSize);
+    // Distribute frames evenly so a final one-frame remainder is never sent;
+    // the backend correctly requires at least two frames in every batch.
+    const framesPerBatch = Math.ceil(totalFrames / totalBatches);
     for (let batch = 0; batch < totalBatches; batch++) {
-      const start = batch * batchSize;
-      const end = Math.min(start + batchSize, totalFrames);
+      const start = batch * framesPerBatch;
+      const end = Math.min(start + framesPerBatch, totalFrames);
 
       const payload = {
+        model_type: selectedModelType,
+        training_session_id: trainingSessionId,
         frames: prepared.frames.slice(start, end),
         metadata: batch === 0 ? prepared.metadata : []
       };
@@ -491,6 +519,9 @@ $("generate").onclick = async () => {
     );
   }
 
+  if (!$("trainedModelSelect").value) {
+    return status("generateStatus", "Select a trained model from the library first.", true);
+  }
   $("generate").disabled = true;
 
   try {
@@ -500,6 +531,7 @@ $("generate").onclick = async () => {
       method: "POST",
       headers: headers(),
       body: JSON.stringify({
+        model_id: $("trainedModelSelect").value,
         seconds: getSettings().generationSeconds,
         temperature: getSettings().temperature
       })
@@ -641,6 +673,174 @@ $("loadModel").onclick = async () => {
 };
 
 updateTrainingControls();
+
+
+async function loadModelTypes() {
+  if (!backend) return;
+  try {
+    const response = await fetch(`${backend}/model-types`, { headers: headers(false) });
+    if (!response.ok) throw await responseError(response, "Could not load model capabilities");
+    const types = await response.json();
+    const select = $("trainingModelType");
+    const previous = select.value;
+    select.replaceChildren();
+    for (const type of types) {
+      const option = document.createElement("option");
+      option.value = type.id;
+      option.textContent = type.available ? type.display_name : `${type.display_name} (not available yet)`;
+      option.disabled = !type.available || !type.training_supported;
+      option.title = type.description;
+      select.appendChild(option);
+    }
+    if ([...select.options].some(option => option.value === previous && !option.disabled)) select.value = previous;
+    const selected = types.find(type => type.id === select.value);
+    $("modelTypeHelp").textContent = selected
+      ? selected.description + (selected.preprocessing ? ` Default preprocessing: ${selected.preprocessing.sample_rate} Hz, FFT ${selected.preprocessing.fft_size}, hop ${selected.preprocessing.hop_size}.` : "")
+      : "No available training model type.";
+  } catch (error) {
+    $("modelTypeHelp").textContent = error.message;
+  }
+}
+$("trainingModelType").addEventListener("change", () => {
+  $("modelTypeHelp").textContent = $("trainingModelType").selectedOptions[0]?.title || "";
+});
+
+async function libraryRequest(path, options = {}) {
+  const response = await fetch(`${backend}${path}`, { ...options, headers: { ...headers(!!options.body), ...(options.headers || {}) } });
+  if (!response.ok) throw await responseError(response, "Model library request failed");
+  return response.status === 204 ? null : response;
+}
+
+function libraryMessage(message, bad = false) {
+  const node = $("libraryStatus");
+  if (node) { node.textContent = message; node.className = `small mt-2 ${bad ? "text-danger" : "text-secondary"}`; }
+}
+
+async function refreshModelLibrary() {
+  if (!backend) return libraryMessage("Save a backend URL first.", true);
+  $("refreshModels").disabled = true;
+  libraryMessage("Loading model library...");
+  try {
+    const response = await libraryRequest("/models");
+    const models = await response.json();
+    const trainedSelect = $("trainedModelSelect");
+    const previousSelection = trainedSelect.value;
+    trainedSelect.replaceChildren();
+    for (const model of models) {
+      if (model.type !== "spectral_analysis") continue;
+      const option = document.createElement("option");
+      option.value = model.model_id;
+      option.textContent = `${model.name} · ${model.model_id}${model.active ? " · Active" : ""}`;
+      option.selected = model.active || model.model_id === previousSelection;
+      trainedSelect.appendChild(option);
+    }
+    if (!trainedSelect.options.length) {
+      const option = document.createElement("option");
+      option.value = "";
+      option.textContent = "No compatible trained models available";
+      trainedSelect.appendChild(option);
+    }
+    const host = $("modelLibraryList");
+    host.replaceChildren();
+    if (!models.length) {
+      const empty = document.createElement("div");
+      empty.className = "small text-secondary py-2";
+      empty.textContent = "No models stored yet. Train a model or import a model artifact.";
+      host.appendChild(empty);
+    }
+    for (const model of models) {
+      const item = document.createElement("div");
+      item.className = "list-group-item d-flex justify-content-between align-items-center gap-3 flex-wrap";
+      const info = document.createElement("div");
+      const title = document.createElement("div");
+      title.className = "fw-semibold";
+      title.textContent = model.name;
+      const meta = document.createElement("div");
+      meta.className = "small text-secondary";
+      const createdValue = model.created_at;
+      const createdDate = createdValue ? new Date(Number.isFinite(Number(createdValue)) ? Number(createdValue) * 1000 : createdValue).toLocaleString() : "creation date unavailable";
+      const training = model.training || {};
+      const config = [training.sample_rate ? `${training.sample_rate} Hz` : "", training.fft_size ? `FFT ${training.fft_size}` : "", training.hop_size ? `hop ${training.hop_size}` : ""].filter(Boolean).join(" · ");
+      const dataset = training.dataset_description ? ` · ${training.dataset_description}` : "";
+      meta.textContent = `${model.type} · ID: ${model.model_id} · ${createdDate}${config ? ` · ${config}` : ""}${dataset}${model.active ? " · Active" : ""}`;
+      info.append(title, meta);
+      const actions = document.createElement("div");
+      actions.className = "d-flex gap-2 flex-wrap";
+      const makeButton = (label, style, action) => {
+        const button = document.createElement("button");
+        button.type = "button"; button.className = `btn btn-sm ${style}`; button.textContent = label;
+        button.onclick = async () => {
+          button.disabled = true;
+          try { await action(); } catch (error) { libraryMessage(error.message, true); }
+          finally { button.disabled = false; }
+        };
+        return button;
+      };
+      if (!model.active) actions.appendChild(makeButton("Use model", "btn-outline-success", async () => {
+        await libraryRequest(`/models/${encodeURIComponent(model.model_id)}/activate`, { method: "POST" });
+        libraryMessage(`Active model: ${model.name}`);
+        await refreshModelLibrary();
+      }));
+      actions.appendChild(makeButton("Export", "btn-outline-primary", async () => {
+        const response = await libraryRequest(`/models/${encodeURIComponent(model.model_id)}`);
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a"); link.href = url;
+        link.download = `${model.model_id}.json`; link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        libraryMessage(`Exported ${model.name}.`);
+      }));
+      if (!model.active) actions.appendChild(makeButton("Delete", "btn-outline-danger", async () => {
+        if (!confirm(`Delete model "${model.name}"? This cannot be undone.`)) return;
+        await libraryRequest(`/models/${encodeURIComponent(model.model_id)}`, { method: "DELETE" });
+        libraryMessage(`Deleted ${model.name}.`);
+        await refreshModelLibrary();
+      }));
+      item.append(info, actions); host.appendChild(item);
+    }
+    libraryMessage(`${models.length} model(s) in library.`);
+  } catch (error) { libraryMessage(error.message, true); }
+  finally { $("refreshModels").disabled = false; }
+}
+
+
+$("saveModelSnapshot").onclick = async () => {
+  if (!backend) return libraryMessage("Save a backend URL first.", true);
+  const name = $("snapshotModelName").value.trim();
+  if (!name) return libraryMessage("Enter a name for this model snapshot.", true);
+  $("saveModelSnapshot").disabled = true;
+  try {
+    const modelId = (globalThis.crypto?.randomUUID?.() || `model-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+    const response = await libraryRequest("/models/snapshot", {
+      method: "POST",
+      body: JSON.stringify({ model_id: modelId, name })
+    });
+    const result = await response.json();
+    libraryMessage(`Saved ${result.name} as a separate model. The active model was not changed.`);
+    $("snapshotModelName").value = "";
+    await refreshModelLibrary();
+  } catch (error) { libraryMessage(error.message, true); }
+  finally { $("saveModelSnapshot").disabled = false; }
+};
+
+$("refreshModels").onclick = refreshModelLibrary;
+$("importLibraryModel").onclick = async () => {
+  const file = $("libraryModelFile").files[0];
+  if (!backend) return libraryMessage("Save a backend URL first.", true);
+  if (!file) return libraryMessage("Choose a model JSON file first.", true);
+  $("importLibraryModel").disabled = true;
+  try {
+    const artifact = JSON.parse(await file.text());
+    const response = await libraryRequest("/models", { method: "POST", body: JSON.stringify(artifact) });
+    const result = await response.json();
+    libraryMessage(`Imported model ${result.model_id}. Existing models were not overwritten.`);
+    $("libraryModelFile").value = "";
+    await refreshModelLibrary();
+  } catch (error) { libraryMessage(error.message, true); }
+  finally { $("importLibraryModel").disabled = false; }
+};
+
+if (backend) { loadModelTypes(); refreshModelLibrary(); }
 
 window.addEventListener("error", (event) => {
   notify(event.error?.message || event.message || "An unexpected client-side error occurred.");
