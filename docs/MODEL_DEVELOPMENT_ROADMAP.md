@@ -43,7 +43,7 @@ The target is convincing, coherent long-form music. "Studio quality" is an evalu
 
 **Acceptance criteria:** A documented first neural model and representation are selected; a small end-to-end data preparation prototype produces validated training examples; resource estimates are backed by measurements on target hardware; dataset rights and split rules are explicit.
 
-**Next engineering increment:** Produce a deterministic canonical audio derivative with documented downmix and resampling rules while keeping original source objects and digests immutable. Then benchmark candidate codec/tokenizers and generator architectures on the same small, rights-cleared evaluation set before selecting the foundation model.
+**Next engineering increment:** Benchmark candidate codec/tokenizers and generator architectures on the same small, rights-cleared evaluation set before selecting the foundation model. Canonical preprocessing v1 now provides an immutable mono 22.05 kHz derivative while preserving source objects and digests.
 
 
 
@@ -166,3 +166,16 @@ loading complete recordings into memory. It is an ingestion inventory, not an
 audio-quality or rights audit.
 
 **Resumable upload follow-up (2026-12-15):** Added authenticated upload protocol v1 with manifest-bound session creation, sequential 4 MiB chunks, byte-offset conflict detection, durable staging/offset metadata, resume lookup, process-restart lock recovery, and a finalization step that reuses the existing full digest/WAV validation and atomic object/receipt publication. A regression test covers interrupted/resumed chunk transfer, stale offsets, and finalization. Session expiry/garbage collection remains open; general codec decoding and canonical resampling/downmixing are still outstanding.
+
+
+**Canonical preprocessing follow-up (2026-12-15):** Added authenticated
+`POST /datasets/:dataset_id/items/:item_id/preprocess`. It verifies the
+manifest-bound source object's SHA-256, then creates a separately stored,
+content-addressed mono 22.05 kHz signed-16-bit WAV derivative. Version
+`mono-22050-sinc32-v1` specifies arithmetic-mean channel downmix and a
+32-tap Hann-windowed sinc resampler with anti-alias cutoff adjustment. The
+implementation streams through a bounded sample window and leaves source
+objects and source receipts immutable. A deterministic stereo-to-mono,
+44.1-to-22.05 kHz regression test covers output metadata, frame count and
+repeatability. This does not select a neural codec/tokenizer or complete
+metadata/token preparation; those remain open.
