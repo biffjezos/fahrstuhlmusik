@@ -3,7 +3,9 @@ use anyhow::{anyhow, Result};
 use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::{collections::VecDeque, fs::File, io::BufReader, path::Path};
+use std::{collections::VecDeque, fs::File, io::BufReader, path::Path, sync::atomic::{AtomicU64, Ordering}, time::{SystemTime, UNIX_EPOCH}};
+
+static PREPROCESS_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub const CANONICAL_SAMPLE_RATE: u32 = 22_050;
 pub const CANONICAL_CHANNELS: u16 = 1;
@@ -138,7 +140,9 @@ pub fn preprocess_object(root: &Path, dataset_id: &str, item_id: &str, source_di
     }
     let staging = root.join("preprocessing-staging");
     std::fs::create_dir_all(&staging)?;
-    let temp = staging.join(format!("{}-{}-{}.wav", dataset_id, item_id, std::process::id()));
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let counter = PREPROCESS_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temp = staging.join(format!("{}-{}-{}-{nonce}-{counter}.wav", dataset_id, item_id, std::process::id()));
     let (frames, bytes) = canonicalize_wav(&source, &temp)?;
     let digest = sha256_file(&temp)?;
     let object_key = format!("canonical/{}/objects/{}/{}.wav", PREPROCESSING_VERSION, &digest[..2], digest);
@@ -165,8 +169,6 @@ pub fn preprocess_object(root: &Path, dataset_id: &str, item_id: &str, source_di
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
-
     #[test]
     fn canonicalizes_stereo_44100_to_mono_22050_deterministically() {
         let root = std::env::temp_dir().join(format!("canonical-audio-{}", std::process::id()));
