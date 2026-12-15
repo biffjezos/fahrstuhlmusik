@@ -137,6 +137,23 @@ struct GenerateRequest {
     seconds: Option<f32>,
     temperature: Option<f32>,
 }
+#[derive(Deserialize)]
+struct ParseFilenameMetadataRequest {
+    items: Vec<ParseFilenameMetadataItem>,
+}
+#[derive(Deserialize)]
+struct ParseFilenameMetadataItem {
+    item_id: String,
+    filename: String,
+    kind: dataset_manifest::FilenameKind,
+}
+#[derive(Deserialize)]
+struct AssignDatasetSplitsRequest {
+    seed: String,
+    train_ratio: f64,
+    validation_ratio: f64,
+    test_ratio: f64,
+}
 
 struct GpuEngine {
     context: Arc<CudaContext>,
@@ -206,7 +223,7 @@ impl GpuEngine {
         let pair_count = if model.transitions.len() >= 8192 {
             0
         } else {
-            ((frame_count - 1 + stride - 1) / stride)
+            ((frame_count - 1).div_ceil(stride))
                 .min(8192 - model.transitions.len())
         };
 
@@ -455,6 +472,7 @@ impl ModelRuntimeRegistry {
             .ok_or_else(|| anyhow!("Model type '{}' has no registered execution runtime.", model_type.as_str()))
     }
 
+    #[cfg(test)]
     fn supports(&self, model_type: ModelType) -> bool {
         self.runtimes.contains_key(&model_type)
     }
@@ -530,6 +548,135 @@ async fn validate_dataset_manifest(
         },
         "rights_review_required": true,
         "note": "Validation checks declarations and metadata only; it does not verify licenses or inspect audio bytes."
+    })).into_response()
+}
+
+
+async fn parse_dataset_filenames(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(dataset_id): Path<String>,
+    payload: std::result::Result<Json<ParseFilenameMetadataRequest>, JsonRejection>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    let Json(request) = match payload {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}")),
+    };
+    if request.items.is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "EMPTY_FILENAME_BATCH", "Provide at least one item filename.");
+    }
+    let mut manifest = match dataset_ingest::load_manifest(&s.dataset_dir, &dataset_id).await {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_MANIFEST_NOT_FOUND", format!("{error:#}")),
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut parsed_count = 0usize;
+    for entry in request.items {
+        if !seen.insert(entry.item_id.clone()) {
+            return api_error(StatusCode::BAD_REQUEST, "DUPLICATE_FILENAME_ITEM", format!("Item '{}' appears more than once.", entry.item_id));
+        }
+        let item = match manifest.items.iter_mut().find(|item| item.item_id == entry.item_id) {
+            Some(value) => value,
+            None => return api_error(StatusCode::NOT_FOUND, "DATASET_ITEM_NOT_FOUND", format!("Item '{}' is not in this manifest.", entry.item_id)),
+        };
+        let parsed = match dataset_manifest::parse_filename_metadata(&entry.filename, entry.kind) {
+            Ok(value) => value,
+            Err(error) => return api_error(StatusCode::UNPROCESSABLE_ENTITY, "FILENAME_METADATA_PARSE_FAILED", format!("{}: {error}", entry.item_id)),
+        };
+        for (key, value) in parsed {
+            item.metadata.entry(key).or_insert(value);
+        }
+        parsed_count += 1;
+    }
+    if let Err(error) = manifest.validate() {
+        return api_error(StatusCode::UNPROCESSABLE_ENTITY, "UPDATED_MANIFEST_INVALID", error);
+    }
+    if let Err(error) = dataset_ingest::save_manifest(&s.dataset_dir, &manifest).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "DATASET_MANIFEST_STORE_FAILED", format!("{error:#}"));
+    }
+    Json(serde_json::json!({
+        "updated": true,
+        "dataset_id": manifest.dataset_id,
+        "parsed_item_count": parsed_count,
+        "note": "Filename-derived descriptive metadata was added only where keys were absent; artist names are not stable artist IDs."
+    })).into_response()
+}
+
+async fn assign_dataset_splits(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(dataset_id): Path<String>,
+    payload: std::result::Result<Json<AssignDatasetSplitsRequest>, JsonRejection>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    let Json(request) = match payload {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}")),
+    };
+    let mut manifest = match dataset_ingest::load_manifest(&s.dataset_dir, &dataset_id).await {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_MANIFEST_NOT_FOUND", format!("{error:#}")),
+    };
+
+    // Keep the CPU-only grouping/sorting work outside the async request future.
+    // Besides avoiding executor stalls on large manifests, this keeps all
+    // synchronous assignment temporaries within the blocking task.
+    let seed = request.seed.clone();
+    let train_ratio = request.train_ratio;
+    let validation_ratio = request.validation_ratio;
+    let test_ratio = request.test_ratio;
+    let assignment = tokio::task::spawn_blocking(move || {
+        dataset_manifest::assign_splits(
+            &mut manifest.items,
+            &seed,
+            train_ratio,
+            validation_ratio,
+            test_ratio,
+        ).map_err(|error| error.to_string())?;
+        manifest.validate().map_err(|error| error.to_string())?;
+
+        let mut counts = [0usize; 3];
+        for item in &manifest.items {
+            match item.split {
+                dataset_manifest::DatasetSplit::Train => counts[0] += 1,
+                dataset_manifest::DatasetSplit::Validation => counts[1] += 1,
+                dataset_manifest::DatasetSplit::Test => counts[2] += 1,
+            }
+        }
+        Ok::<_, String>((manifest, counts))
+    }).await;
+
+    let (manifest, counts) = match assignment {
+        Ok(Ok(value)) => value,
+        Ok(Err(error)) => return api_error(StatusCode::UNPROCESSABLE_ENTITY, "DATASET_SPLIT_ASSIGNMENT_FAILED", error),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "DATASET_SPLIT_ASSIGNMENT_TASK_FAILED", format!("{error}")),
+    };
+    if let Err(error) = dataset_ingest::save_manifest(&s.dataset_dir, &manifest).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "DATASET_MANIFEST_STORE_FAILED", format!("{error:#}"));
+    }
+
+    Json(serde_json::json!({
+        "assigned": true,
+        "dataset_id": manifest.dataset_id,
+        "seed": request.seed,
+        "ratios": {
+            "train": request.train_ratio,
+            "validation": request.validation_ratio,
+            "test": request.test_ratio
+        },
+        "item_count": manifest.items.len(),
+        "splits": {
+            "train": counts[0],
+            "validation": counts[1],
+            "test": counts[2]
+        },
+        "rights_review_required": true,
+        "note": "Assignments are persisted, but artist identity and rights declarations still require human review before training."
     })).into_response()
 }
 
@@ -1245,6 +1392,8 @@ async fn main() -> Result<()> {
         .route("/health", get(health))
         .route("/model-types", get(model_types))
         .route("/datasets/validate", post(validate_dataset_manifest))
+        .route("/datasets/:dataset_id/splits/assign", post(assign_dataset_splits))
+        .route("/datasets/:dataset_id/metadata/parse-filenames", post(parse_dataset_filenames))
         .route("/datasets/:dataset_id/status", get(dataset_status))
         .route("/datasets/:dataset_id/items/:item_id/preprocess", post(preprocess_dataset_audio))
         .route("/datasets/:dataset_id/items/:item_id/audio", post(ingest_dataset_audio))

@@ -16,6 +16,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Lint backend with Clippy
+        run: cargo clippy --manifest-path backend/Cargo.toml --all-targets -- -D warnings
       - name: Test backend
         run: cargo test --manifest-path backend/Cargo.toml
 
@@ -32,3 +34,15 @@ jobs:
           node --check frontend/app.js
           node --check frontend/settings.js
           node --check frontend/initialize.js
+
+  frontend-wasm:
+    name: Frontend WASM Rust Clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Lint frontend WASM with Clippy
+        run: cargo clippy --manifest-path frontend/wasm/audio-preprocessor/Cargo.toml --target wasm32-unknown-unknown --all-targets -- -D warnings

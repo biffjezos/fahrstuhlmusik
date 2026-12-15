@@ -26,7 +26,7 @@ impl ModelType {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct TrainingMetadata {
     #[serde(default)]
     pub sample_rate: Option<u32>,
@@ -42,17 +42,6 @@ pub struct TrainingMetadata {
     pub parameters: BTreeMap<String, Value>,
 }
 
-impl Default for TrainingMetadata {
-    fn default() -> Self {
-        Self {
-            sample_rate: None,
-            fft_size: None,
-            hop_size: None,
-            dataset_description: None,
-            parameters: BTreeMap::new(),
-        }
-    }
-}
 
 /// Portable, versioned model-file envelope. The weights field is intentionally
 /// opaque at this layer: its schema is owned by the registered model type.

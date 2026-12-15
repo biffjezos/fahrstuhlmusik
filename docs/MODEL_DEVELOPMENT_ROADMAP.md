@@ -13,7 +13,7 @@ Convincing, coherent long-form music is the quality target. “Studio quality”
 - Existing CUDA kernels do not implement neural-network backpropagation, optimizer updates, neural inference, or codec decoding.
 - Arbitrary PyTorch/ONNX checkpoints are not supported. External pretrained models require an explicitly supported architecture, tensor format, codec dependencies, loader, and validation path.
 - No bundled pretrained foundation model has been selected.
-- Dataset rights and provenance are required. Do not train on recordings without documented permission or a suitable license.
+- Dataset rights and provenance are required for eventual release use. Rights clearance, reliable artist identity, and human corpus/benchmark review are explicitly on hold for the current engineering phase; this does not establish that any corpus is cleared for production use.
 
 ## Design constraints
 
@@ -37,9 +37,13 @@ Remaining work:
 - Define the first integrated neural generator: sequence modeling over the selected representation, metadata conditioning (e.g. genre, mood, tempo, key, instrumentation, duration), context strategy, positional/temporal handling, and long-form continuation.
 - Specify the architecture configuration schema and derive parameter counts from the architecture. Benchmark small configurations before choosing a larger target.
 - Define supported dtypes/precision modes, inference and training memory estimates, maximum context/sequence lengths, batch constraints, and minimum hardware requirements.
-- Complete the data contract: audio decoding, canonical sample format, codec tokenization, sequence packing, metadata normalization, rights/provenance, duplicate detection, and train/validation/test splits by recording and preferably artist.
+- Complete the data contract: audio decoding, canonical sample format, codec tokenization, sequence packing, metadata normalization, rights/provenance, duplicate detection, and train/validation/test split construction. Manifest validation now rejects cross-split duplicate audio and, when `metadata.artist_id` is supplied, cross-split artist leakage. Regression tests cover case/whitespace normalization, multiple recordings by one artist in a single split, and missing IDs; split assignment now has a deterministic, group-aware balancing helper that requires at least three independent groups and populates all three splits. Reliable artist identity, rights clearance, and human corpus/benchmark review are on hold by project decision. Filename-derived artist/title metadata is now supported for descriptive training metadata; parsed artist names are not treated as stable artist IDs.
 - Establish evaluation for coherence, diversity, conditioning adherence, artifacts, and complete-song structure. Include human listening evaluation; automated metrics alone are insufficient.
 - Record architecture and representation decisions, licenses/dependencies, preprocessing versions, and benchmark results.
+- [x] Parse common artist-title filenames into artist_name plus track_name or album_name, with optional version/variation and year metadata; persist through an authenticated manifest endpoint.
+- [ ] Add broader metadata enrichment and catalog lookup only if useful; automatic album-to-track splitting is deferred.
+- [x] Parse common artist-title filenames into artist_name plus track_name or album_name, with optional version/variation and year metadata; persist through an authenticated manifest endpoint.
+- [ ] Add broader metadata enrichment and catalog lookup only if useful; automatic album-to-track splitting is deferred.
 
 Acceptance criteria: a documented first neural model and representation are selected; a small end-to-end data-preparation prototype produces validated training examples; resource estimates are measured on target hardware; rights and split rules are explicit.
 
@@ -126,7 +130,7 @@ Acceptance criteria: CI passes; supported-hardware end-to-end tests pass; resour
 
 The following items are implemented and covered by the repository's tests/documentation:
 
-- [x] Versioned dataset manifest schema and validation tests (required fields, hash shape, duplicate IDs, cross-split duplicate content, required splits).
+- [x] Versioned dataset manifest schema and validation tests (required fields, hash shape, duplicate IDs, cross-split duplicate content, required splits, and optional artist-level split isolation).
 - [x] Authenticated `POST /datasets/validate` endpoint; validated manifests are persisted.
 - [x] Manifest-bound, bounded streaming WAV upload with SHA-256 verification, content-addressed source storage, and durable per-item receipts.
 - [x] WAV metadata validation against the manifest (sample rate, channels, duration tolerance) and full supported PCM/float payload decoding; malformed/truncated samples and non-finite float samples are rejected.
@@ -140,6 +144,7 @@ Known limits of this foundation:
 - No neural codec/tokenizer has been selected or implemented. No model-ready token sequences, normalized conditioning metadata, or training examples are produced yet.
 - Resumable upload sessions do not yet have expiry/garbage collection for abandoned sessions.
 - Manifest rights/provenance fields are declarations; this pipeline does not independently verify legal permission or license claims.
+- Artist-level split isolation only works when submitters provide stable, correct `metadata.artist_id` values; it does not identify artists, generate splits, or prevent leakage through aliases/collaborations.
 
 ## Authoritative status checklist
 
@@ -148,10 +153,13 @@ This checklist is the concise status summary. Detailed requirements and acceptan
 - [x] Initial dataset manifest contract and authenticated validation.
 - [x] Manifest persistence and manifest-bound source upload with digest verification.
 - [x] WAV payload validation, durable receipts, and corpus integrity/status reporting.
+- [x] Manifest-level leakage guard: identical audio cannot cross splits; optional `metadata.artist_id` values are normalized and constrained to one split.
+- [x] Deterministic group-aware split construction via `assign_splits`, integrated into authenticated `POST /datasets/:dataset_id/splits/assign`: seeded SHA-256 ordering, artist grouping, audio-digest fallback, ratio validation, minimum three independent groups, guaranteed representation in all three splits, post-assignment manifest validation, atomic persistence, and regression tests.
+- [x] Filename-derived descriptive metadata parsing for artist, track/album title, optional version/variation and year; authenticated manifest update endpoint.
 - [x] Resumable source upload protocol v1.
 - [x] Deterministic canonical WAV preprocessing v1 with immutable source preservation.
 - [ ] Select and benchmark the neural codec/tokenizer and generator architecture on a rights-cleared evaluation set.
-- [ ] Define and prototype tokenized training examples, conditioning metadata, sequence packing, and leakage-resistant splits.
+- [ ] Define and prototype tokenized training examples, conditioning metadata, sequence packing, and corpus-reviewed leakage-resistant splits.
 - [ ] Implement versioned binary neural artifacts, initialization, and supported import.
 - [ ] Implement the real neural GPU training runtime, job lifecycle, checkpointing, and resume.
 - [ ] Complete general codec decoding, preprocessing orchestration, metadata normalization, tokenization, and abandoned-session cleanup.
@@ -159,9 +167,17 @@ This checklist is the concise status summary. Detailed requirements and acceptan
 - [ ] Integrate the complete neural lifecycle into the UI.
 - [ ] Complete supported-hardware, end-to-end, and human listening validation.
 
+### Explicitly on hold (current phase)
+
+- [ ] Rights clearance and provenance review — on hold by user decision; not verified by the application.
+- [ ] Reliable artist identity resolution — on hold; filename-derived artist_name is descriptive only and does not populate artist_id.
+- [ ] Human corpus/split review and benchmarking — on hold; automated assignments and metrics remain unreviewed.
+
+These are deferred project gates, not completed tasks or evidence that the corpus is suitable for production training.
+
 ## Next engineering milestone
 
-Benchmark candidate codec/tokenizers and generator architectures against the same small, rights-cleared evaluation set. Record decoding compatibility, token rate/context requirements, output quality, throughput, VRAM use, dependency/license constraints, and long-form continuation behavior. Use those measurements to select one representation and architecture before implementing neural artifacts or training.
+Prepare a representative metadata-bearing corpus using the filename parser and existing manifest/preprocessing endpoints. For now, rights clearance, stable artist identity, and human corpus/benchmark review are on hold as requested; they remain explicit production-readiness requirements, not prerequisites for this metadata plumbing. The next implementation focus is a model-ready metadata/sequence example contract and a small end-to-end data-preparation prototype. Codec/tokenizer and generator benchmarking can follow when a suitable evaluation corpus and target GPU are available.
 
 ## Compute and quality policy
 
