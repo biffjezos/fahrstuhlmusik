@@ -38,7 +38,9 @@ COPY --from=builder /src/python /src/python
 RUN python3 -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
     && /opt/venv/bin/pip install --no-cache-dir torch torchaudio --index-url "${PYTORCH_INDEX_URL}" \
-    && /opt/venv/bin/pip install --no-cache-dir -r /src/python/requirements-codec.txt
+    && /opt/venv/bin/pip install --no-cache-dir -r /src/python/requirements-codec.txt \
+    && /opt/venv/bin/python -c "import numpy, safetensors, torch, torchaudio, encodec" \
+    && /opt/venv/bin/python -m py_compile /src/python/encodec_worker.py /src/python/neural_training_worker.py
 
 ENV PATH="/opt/venv/bin:${PATH}"
 
