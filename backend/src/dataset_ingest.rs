@@ -78,8 +78,8 @@ fn validate_wav(path: &Path, item: &DatasetItem) -> Result<u64> {
 
 /// Stream bytes to a temporary file, verify manifest digest and WAV metadata,
 /// then atomically publish the content-addressed object and item receipt.
-pub async fn ingest(body: Body, root: &Path, item: &DatasetItem) -> Result<IngestReceipt> {
-    if !valid_id(&item.item_id) { return Err(anyhow!("Invalid dataset item ID.")); }
+pub async fn ingest(body: Body, root: &Path, dataset_id: &str, item: &DatasetItem) -> Result<IngestReceipt> {
+    if !valid_id(dataset_id) || !valid_id(&item.item_id) { return Err(anyhow!("Invalid dataset or item ID.")); }
     if !valid_sha256(&item.audio_sha256) { return Err(anyhow!("Manifest item has an invalid SHA-256 digest.")); }
     let staging = root.join("staging");
     fs::create_dir_all(&staging).await?;
@@ -131,10 +131,9 @@ pub async fn ingest(body: Body, root: &Path, item: &DatasetItem) -> Result<Inges
         let _ = fs::remove_file(&temp).await; return Err(error.into());
     }
     let receipt = IngestReceipt {
-        dataset_id: String::new(), item_id: item.item_id.clone(), audio_sha256: digest,
+        dataset_id: dataset_id.to_owned(), item_id: item.item_id.clone(), audio_sha256: digest,
         bytes: total, object_key, sample_rate: item.sample_rate, channels: item.channels, duration_ms,
     };
-    // Dataset ID is populated by the caller's validated manifest association.
     Ok(receipt)
 }
 
@@ -168,11 +167,11 @@ mod tests {
         let bytes=fs::read(&wav_path).await.unwrap();
         let digest=hex_digest(&Sha256::digest(&bytes));
         let item=fixture_item(digest);
-        let receipt=ingest(Body::from(bytes.clone()),&root,&item).await.unwrap();
+        let receipt=ingest(Body::from(bytes.clone()),&root,"fixture-set",&item).await.unwrap();
         assert_eq!(receipt.bytes,bytes.len() as u64);
         assert!(root.join(&receipt.object_key).exists());
         let bad=DatasetItem { audio_sha256:"0".repeat(64), ..item.clone() };
-        assert!(ingest(Body::from(bytes),&root,&bad).await.is_err());
+        assert!(ingest(Body::from(bytes),&root,"fixture-set",&bad).await.is_err());
         let _=fs::remove_dir_all(root).await;
     }
     #[tokio::test] async fn persists_and_loads_manifest_items() {
@@ -181,8 +180,8 @@ mod tests {
         let manifest=DatasetManifest { manifest_version:DATASET_MANIFEST_VERSION,dataset_id:"fixture-set".into(),
             description:"fixture".into(),items:vec![
                 item.clone(),
-                DatasetItem { item_id:"validation".into(),split:DatasetSplit::Validation,..item.clone() },
-                DatasetItem { item_id:"test".into(),split:DatasetSplit::Test,..item.clone() }
+                DatasetItem { item_id:"validation".into(),audio_sha256:"b".repeat(64),split:DatasetSplit::Validation,..item.clone() },
+                DatasetItem { item_id:"test".into(),audio_sha256:"c".repeat(64),split:DatasetSplit::Test,..item.clone() }
             ] };
         save_manifest(&root,&manifest).await.unwrap();
         let loaded=load_manifest_item(&root,"fixture-set","wav-fixture").await.unwrap();
