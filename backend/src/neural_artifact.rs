@@ -59,16 +59,33 @@ fn next_random(state: &mut u64) -> u64 {
     *state ^= *state >> 12; *state ^= *state << 25; *state ^= *state >> 27;
     state.wrapping_mul(0x2545_f491_4f6c_dd1d)
 }
-fn write_payload(path: &Path, parameters: u64, seed: u64, hidden: u32) -> Result<()> {
+fn write_payload(path: &Path, config: &GeneratorConfig, parameters: u64, seed: u64) -> Result<()> {
     let file = File::options().write(true).create_new(true).open(path)?;
     let mut writer = BufWriter::with_capacity(1024 * 1024, file);
-    let scale = (2.0f32 / hidden.max(1) as f32).sqrt();
+    let scale = (2.0f32 / config.hidden_size.max(1) as f32).sqrt();
+    let d = u64::from(config.hidden_size);
+    let f = u64::from(config.feed_forward_size);
+    let block_size = 4 * d * d + 3 * d * f + 2 * d;
+    let matrix_parameters = 4 * d * d + 3 * d * f;
+    let embeddings = 2 * u64::from(config.codebook_count) * u64::from(config.codebook_size) * d;
+    let memory_start = embeddings + u64::from(config.layers) * block_size;
+    let memory_block_start = memory_start + u64::from(config.memory_tokens) * d;
     let mut state = seed.max(1);
     let mut buffer = Vec::with_capacity(256 * 1024);
-    for _ in 0..parameters {
-        let bits = (next_random(&mut state) >> 40) as u32;
-        let unit = bits as f32 / 16_777_215.0;
-        buffer.extend_from_slice(&((unit * 2.0 - 1.0) * scale).to_le_bytes());
+    for index in 0..parameters {
+        let in_block_norm = |start: u64, block_index: u64| {
+            let local = index.saturating_sub(start + block_index * block_size);
+            index >= start + block_index * block_size + matrix_parameters
+                && local < matrix_parameters + 2 * d
+        };
+        let is_norm = (0..u64::from(config.layers)).any(|layer| in_block_norm(embeddings, layer))
+            || in_block_norm(memory_block_start, 0);
+        let value = if is_norm { 1.0 } else {
+            let bits = (next_random(&mut state) >> 40) as u32;
+            let unit = bits as f32 / 16_777_215.0;
+            (unit * 2.0 - 1.0) * scale
+        };
+        buffer.extend_from_slice(&value.to_le_bytes());
         if buffer.len() >= 256 * 1024 { writer.write_all(&buffer)?; buffer.clear(); }
     }
     if !buffer.is_empty() { writer.write_all(&buffer)?; }
@@ -88,7 +105,7 @@ pub fn initialize(root: &Path, model_id: &str, config: GeneratorConfig, seed: u6
     let payload_temp = directory.join(format!(".payload-{}-{nonce}.tmp", std::process::id()));
     let artifact_temp = directory.join(format!(".artifact-{}-{nonce}.tmp", std::process::id()));
     let result = (|| {
-        write_payload(&payload_temp, parameter_count, seed, config.hidden_size)?;
+        write_payload(&payload_temp, &config, parameter_count, seed)?;
         let payload_sha256 = digest_file(&payload_temp)?;
         let payload_bytes = parameter_count.checked_mul(4).ok_or_else(|| anyhow!("Payload size overflow."))?;
         let manifest = NeuralArtifactManifest {
