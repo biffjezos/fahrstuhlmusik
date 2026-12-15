@@ -8,6 +8,7 @@ WORKDIR /src
 
 COPY Cargo.* ./
 COPY src ./src
+COPY python ./python
 
 RUN cargo generate-lockfile \
     && cargo build --release --locked --features cuda \
