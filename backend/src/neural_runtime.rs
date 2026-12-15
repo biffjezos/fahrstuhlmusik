@@ -54,6 +54,9 @@ pub fn frame_embeddings(
     if input_ids.is_empty() || hidden_size == 0 {
         return Err(anyhow!("Frame embedding input and hidden size must be non-empty."));
     }
+    if input_ids.iter().flatten().any(|token| *token > 1026) {
+        return Err(anyhow!("Frame input contains an unknown structural or codebook token ID."));
+    }
     let sequence = input_ids.len();
     let mut combined = Tensor::zeros((sequence, hidden_size), candle_core::DType::F32, device)?;
     for book in 0..4 {
@@ -239,6 +242,9 @@ pub fn full_song_forward(
     if flat_parameters.len() != expected || input_ids.is_empty() {
         return Err(anyhow!("Full-Song parameter count or input sequence length is invalid."));
     }
+    if memory_update_start >= input_ids.len() {
+        return Err(anyhow!("Memory update must include at least one current audio frame."));
+    }
     let hidden = config.hidden_size as usize;
     let feed_forward = config.feed_forward_size as usize;
     let memory_tokens = config.memory_tokens as usize;
@@ -262,8 +268,7 @@ pub fn full_song_forward(
     for block in blocks { combined = transformer_block(&combined, block, config.attention_heads as usize, feed_forward)?; }
     let memory_output = combined.narrow(0, 0, memory_tokens)?;
     let audio_output = combined.narrow(0, memory_tokens, input_ids.len())?;
-    if memory_update_start >= input_ids.len() { return Err(anyhow!("Memory update must include at least one current audio frame.")); }
-    let current_audio = audio_output.narrow(0, memory_update_start, input_ids.len() - memory_update_start)?;
+        let current_audio = audio_output.narrow(0, memory_update_start, input_ids.len() - memory_update_start)?;
     let summary = current_audio.mean_keepdim(0)?;
     let memory_input = memory_output.broadcast_add(&summary)?;
     let updated_memory = transformer_block(&memory_input, memory_block, config.attention_heads as usize, feed_forward)?;
