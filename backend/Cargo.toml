@@ -23,7 +23,7 @@ symphonia = { version = "=0.5.5", features = ["flac", "mp3", "ogg", "vorbis", "w
 # Rust-native neural runtime. Burn provides the trainable/autodiff model
 # implementation; Candle provides tensor execution and transformer building
 # blocks, including the dedicated candle-transformers crate.
-burn = "0.20"
+burn = { version = "0.20", features = ["flex"] }
 candle-core = "0.9.1"
 candle-nn = "0.9.1"
 candle-transformers = "0.9.1"
