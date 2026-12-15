@@ -219,9 +219,12 @@ def main():
     parser.add_argument("--learning-rate", type=float, default=1e-4)
     parser.add_argument("--device", default="auto")
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--checkpoint-every", type=int, default=10)
     args = parser.parse_args()
     if not 1 <= args.epochs <= 100 or not 1e-7 <= args.learning_rate <= 1e-2:
         raise ValueError("Epochs or learning rate are outside supported limits.")
+    if not 1 <= args.checkpoint_every <= 1000:
+        raise ValueError("checkpoint-every must be between 1 and 1000 optimizer steps.")
     args.job_dir.mkdir(parents=True, exist_ok=True)
     header, initial, _ = read_artifact(args.artifact)
     if args.resume and (args.job_dir / "checkpoint.fst").exists():
@@ -255,6 +258,9 @@ def main():
             total_loss = 0.0
             for index, example in enumerate(train_examples):
                 if (args.job_dir / "cancel").exists():
+                    if step > 0:
+                        write_artifact(args.job_dir / "checkpoint.fst", header, model.flat)
+                        save_optimizer(optimizer_path, optimizer, step)
                     write_json(args.job_dir / "status.json", {"state": "cancelled", "step": step, "completed_steps": epoch * len(train_examples) + index, "device": str(device)})
                     return
                 item_id = example["item_id"]
@@ -274,9 +280,11 @@ def main():
                 memory_by_item[item_id] = next_memory.detach()
                 step += 1
                 total_loss += float(loss.detach().cpu())
-                # Atomic weights and optimizer state checkpoints after every optimizer step.
-                write_artifact(args.job_dir / "checkpoint.fst", header, model.flat)
-                save_optimizer(optimizer_path, optimizer, step)
+                # Atomic periodic checkpoints; progress is still recorded each step.
+                is_last_step = epoch == args.epochs - 1 and index == len(train_examples) - 1
+                if step % args.checkpoint_every == 0 or is_last_step:
+                    write_artifact(args.job_dir / "checkpoint.fst", header, model.flat)
+                    save_optimizer(optimizer_path, optimizer, step)
                 write_json(args.job_dir / "status.json", {"state": "running", "epoch": epoch + 1, "step": step, "completed_steps": epoch * len(train_examples) + index + 1, "total_steps": args.epochs * len(train_examples), "device": str(device), "loss": total_loss / (index + 1), "elapsed_seconds": time.perf_counter() - started})
             # Sequential validation; memory resets at each recording.
             write_json(args.job_dir / "status.json", {"state": "validating", "epoch": epoch + 1, "step": step, "device": str(device)})
@@ -295,7 +303,7 @@ def main():
                     val_count += 1
                     memory_by_item[example["item_id"]] = next_memory.detach()
             best_validation = val_total / max(val_count, 1)
-            write_json(args.job_dir / "status.json", {"state": "checkpointing", "epoch": epoch + 1, "step": step, "device": str(device), "loss": total_loss / len(train_examples), "validation_loss": best_validation})
+            write_json(args.job_dir / "status.json", {"state": "checkpointing", "epoch": epoch + 1, "step": step, "checkpoint_step": step, "device": str(device), "loss": total_loss / len(train_examples), "validation_loss": best_validation})
         final_path = args.job_dir / "final.fst"
         final_header = write_artifact(final_path, header, model.flat)
         write_json(args.job_dir / "status.json", {"state": "completed", "step": step, "device": str(device), "validation_loss": best_validation, "artifact": str(final_path), "artifact_sha256": final_header["payload_sha256"], "elapsed_seconds": time.perf_counter() - started})
