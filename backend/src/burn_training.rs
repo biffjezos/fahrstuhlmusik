@@ -234,6 +234,19 @@ pub struct BurnFrameTransformer {
 }
 
 impl BurnFrameTransformer {
+    /// Validate and load an on-disk Full-Song Safetensors artifact directly
+    /// into Burn trainable parameters.
+    pub fn from_safetensors_artifact(
+        path: &Path,
+        expected_model_id: Option<&str>,
+        device: &Device,
+    ) -> Result<(crate::neural_artifact::NeuralArtifactManifest, Self)> {
+        let (manifest, flat_parameters) =
+            crate::neural_artifact::load_f32_parameters(path, expected_model_id)?;
+        let model = Self::from_flat_parameters(&flat_parameters, &manifest.config, device)?;
+        Ok((manifest, model))
+    }
+
     /// Build Burn trainable parameters from the exact flat Safetensors v1
     /// order shared with the Python reference and Candle inference runtime.
     /// The caller must provide an already integrity-checked F32 parameter
@@ -405,6 +418,30 @@ mod tests {
         assert!(BurnFrameTransformer::from_flat_parameters(
             &flat[..flat.len() - 1], &config, &device,
         ).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn burn_loads_validated_safetensors_artifact_end_to_end() -> Result<()> {
+        use crate::generator_architecture::GeneratorConfig;
+        let root = std::env::temp_dir().join(format!("burn-full-song-loader-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let config = GeneratorConfig {
+            layers: 2, hidden_size: 128, attention_heads: 8,
+            feed_forward_size: 256, context_frames: 300, chunk_frames: 300,
+            memory_tokens: 8, ..GeneratorConfig::default()
+        };
+        let receipt = crate::neural_artifact::initialize(&root, "burn-loader-test", config, 13)?;
+        let artifact_path = Path::new(&receipt.artifact_path);
+        let device = Device::flex();
+        let (manifest, model) = BurnFrameTransformer::from_safetensors_artifact(
+            artifact_path, Some("burn-loader-test"), &device,
+        )?;
+        assert_eq!(manifest.model_id, "burn-loader-test");
+        let (logits, memory) = model.forward_with_memory(tiny_inputs(&device), None, 1);
+        assert!(logits.iter().all(|head| head.dims() == [1, 3, 1024]));
+        assert_eq!(memory.dims(), [1, 8, 128]);
+        let _ = std::fs::remove_dir_all(root);
         Ok(())
     }
 
