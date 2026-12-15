@@ -11,6 +11,64 @@ let updatedModel = null;
 $("backendUrl").value = backend;
 $("backendToken").value = token;
 
+function notify(message, type = "danger", title = "") {
+  let host = $("notificationHost");
+  if (!host) {
+    host = document.createElement("div");
+    host.id = "notificationHost";
+    host.className = "toast-container position-fixed top-0 end-0 p-3";
+    host.style.zIndex = "1090";
+    document.body.appendChild(host);
+  }
+
+  const toast = document.createElement("div");
+  toast.className = `toast align-items-center text-bg-${type} border-0`;
+  toast.setAttribute("role", "alert");
+  toast.setAttribute("aria-live", "assertive");
+  toast.setAttribute("aria-atomic", "true");
+
+  const row = document.createElement("div");
+  row.className = "d-flex";
+  const body = document.createElement("div");
+  body.className = "toast-body";
+  const heading = title ? `${title}: ` : "";
+  body.textContent = `${heading}${String(message || "An unexpected error occurred.")}`;
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "btn-close btn-close-white me-2 m-auto";
+  close.setAttribute("data-bs-dismiss", "toast");
+  close.setAttribute("aria-label", "Close");
+  row.append(body, close);
+  toast.appendChild(row);
+  host.appendChild(toast);
+
+  if (window.bootstrap?.Toast) {
+    const instance = window.bootstrap.Toast.getOrCreateInstance(toast, { delay: 8000 });
+    toast.addEventListener("hidden.bs.toast", () => toast.remove(), { once: true });
+    instance.show();
+  } else {
+    toast.classList.add("show");
+    toast.style.display = "block";
+    toast.style.marginBottom = ".5rem";
+    close.onclick = () => toast.remove();
+  }
+}
+
+async function responseError(response, context) {
+  let message = "";
+  const raw = await response.text();
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      message = parsed?.error?.message || parsed?.message || "";
+    } catch {
+      message = raw;
+    }
+  }
+  if (!message) message = response.statusText || "Request failed.";
+  return new Error(`${context}: HTTP ${response.status} — ${message}`);
+}
+
 function status(id, message, bad = false) {
   const element = $(id);
 
@@ -21,6 +79,7 @@ function status(id, message, bad = false) {
 
   element.textContent = message;
   element.className = `small mt-2 ${bad ? "text-danger" : "text-secondary"}`;
+  if (bad) notify(message);
 }
 
 function headers(json = true) {
@@ -70,14 +129,8 @@ async function fetchUpdatedModel() {
     headers: headers(false)
   });
 
-  if (response.status === 401) {
-    throw new Error("HTTP 401 Unauthorized — the client token does not match the backend API_TOKEN.");
-  }
-
   if (!response.ok) {
-    throw new Error(
-      `Could not retrieve updated model: HTTP ${response.status} ${await response.text()}`
-    );
+    throw await responseError(response, "Backend request failed");
   }
 
   const model = await response.json();
@@ -126,13 +179,9 @@ $("checkConnection").onclick = async () => {
       headers: headers(false)
     });
 
-    if (response.status === 401) {
-      throw new Error("HTTP 401 Unauthorized — the saved client token does not match the backend API_TOKEN.");
-    }
-
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${await response.text()}`);
-    }
+    throw await responseError(response, "Backend request failed");
+  }
 
     const model = await response.json();
 
@@ -366,15 +415,9 @@ $("train").onclick = async () => {
         body: JSON.stringify(payload)
       });
 
-      if (response.status === 401) {
-        throw new Error("HTTP 401 Unauthorized — client token does not match backend API_TOKEN.");
-      }
-
       if (!response.ok) {
-        throw new Error(
-          `Training batch ${batch + 1} failed: HTTP ${response.status} ${await response.text()}`
-        );
-      }
+    throw await responseError(response, "Backend request failed");
+  }
 
       status(
         "trainStatus",
@@ -437,15 +480,9 @@ $("generate").onclick = async () => {
       })
     });
 
-    if (response.status === 401) {
-      throw new Error("HTTP 401 Unauthorized — client token does not match backend API_TOKEN.");
-    }
-
     if (!response.ok) {
-      throw new Error(
-        `Generation failed: HTTP ${response.status} ${await response.text()}`
-      );
-    }
+    throw await responseError(response, "Backend request failed");
+  }
 
     status("generateStatus", "Receiving generated audio...");
 
@@ -482,15 +519,9 @@ $("saveModel").onclick = async () => {
       headers: headers(false)
     });
 
-    if (response.status === 401) {
-      throw new Error("HTTP 401 Unauthorized — client token does not match backend API_TOKEN.");
-    }
-
     if (!response.ok) {
-      throw new Error(
-        `Model download failed: HTTP ${response.status} ${await response.text()}`
-      );
-    }
+    throw await responseError(response, "Backend request failed");
+  }
 
     updatedModel = await response.json();
 
@@ -556,15 +587,9 @@ $("loadModel").onclick = async () => {
       body: JSON.stringify(model)
     });
 
-    if (response.status === 401) {
-      throw new Error("HTTP 401 Unauthorized — client token does not match backend API_TOKEN.");
-    }
-
     if (!response.ok) {
-      throw new Error(
-        `Model upload failed: HTTP ${response.status} ${await response.text()}`
-      );
-    }
+    throw await responseError(response, "Backend request failed");
+  }
 
     status(
       "modelStatus",
@@ -591,3 +616,12 @@ $("loadModel").onclick = async () => {
 };
 
 updateTrainingControls();
+
+
+window.addEventListener("error", (event) => {
+  notify(event.error?.message || event.message || "An unexpected client-side error occurred.");
+});
+window.addEventListener("unhandledrejection", (event) => {
+  const reason = event.reason;
+  notify(reason instanceof Error ? reason.message : String(reason || "An unexpected asynchronous error occurred."));
+});
