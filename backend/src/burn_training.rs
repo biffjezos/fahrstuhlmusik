@@ -7,7 +7,7 @@
 use burn::{
     module::Module,
     nn::{Linear, LinearConfig},
-    tensor::{Device, Tensor},
+    tensor::{activation::silu, Device, Tensor},
 };
 
 #[derive(Module, Debug)]
@@ -27,7 +27,7 @@ impl BurnSwiGlu {
     }
 
     pub fn forward(&self, input: Tensor<2>) -> Tensor<2> {
-        let gated = self.gate.forward(input.clone()).silu() * self.up.forward(input);
+        let gated = silu(self.gate.forward(input.clone())) * self.up.forward(input);
         self.down.forward(gated)
     }
 }
