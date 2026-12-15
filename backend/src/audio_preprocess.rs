@@ -10,7 +10,7 @@ static PREPROCESS_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub const CANONICAL_SAMPLE_RATE: u32 = 22_050;
 pub const CANONICAL_CHANNELS: u16 = 1;
-pub const PREPROCESSING_VERSION: &str = "mono-22050-sinc32-v1";
+pub const PREPROCESSING_VERSION: &str = "mono-22050-sinc32-v2";
 const LEFT_TAPS: i64 = 15;
 const RIGHT_TAPS: i64 = 16;
 
