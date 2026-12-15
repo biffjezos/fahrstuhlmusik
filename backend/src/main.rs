@@ -1009,7 +1009,7 @@ async fn start_full_song_training(
     if job_dir.exists() && !request.resume {
         return api_error(StatusCode::CONFLICT, "TRAINING_JOB_EXISTS", "Use resume=true with the existing job ID or choose a new job ID.");
     }
-    if request.resume && !job_dir.join("checkpoint.fst").exists() {
+    if request.resume && (!job_dir.join("checkpoint.fst").exists() || !job_dir.join("optimizer-state.npz").exists()) {
         return api_error(StatusCode::CONFLICT, "TRAINING_CHECKPOINT_NOT_FOUND", "No durable checkpoint exists for this job ID.");
     }
     if let Err(error) = fs::create_dir_all(&job_dir) {
