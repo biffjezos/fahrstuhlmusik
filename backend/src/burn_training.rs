@@ -15,7 +15,7 @@ use burn::{
         Embedding, EmbeddingConfig, Linear, LinearConfig, RmsNorm, RmsNormConfig,
         RotaryEncoding, RotaryEncodingConfig,
     },
-    optim::ModuleOptimizer,
+    optim::{AdamConfig, ModuleOptimizer},
     tensor::{
         activation::silu,
         module::attention,
@@ -514,7 +514,7 @@ impl BurnFrameTransformer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use burn::optim::{AdamConfig, GradientsParams};
+    use burn::optim::GradientsParams;
 
     fn tiny_inputs(device: &Device) -> [Tensor<2, Int>; 4] {
         [
