@@ -60,6 +60,15 @@ def cuda_sync(device: torch.device) -> None:
         torch.cuda.synchronize(device)
 
 
+def _gpu_utilization(device: torch.device):
+    if device.type != "cuda":
+        return None
+    try:
+        return int(torch.cuda.utilization(device))
+    except (RuntimeError, AttributeError):
+        return None
+
+
 def runtime_metrics(device: torch.device, started: float, audio_seconds: float, operation_seconds: float, model_load_seconds: float) -> dict:
     cuda_sync(device)
     elapsed = max(time.perf_counter() - started, 1e-9)
@@ -77,6 +86,7 @@ def runtime_metrics(device: torch.device, started: float, audio_seconds: float, 
         "peak_process_rss_bytes": peak_rss_bytes,
         "peak_cuda_allocated_bytes": int(torch.cuda.max_memory_allocated(device)) if device.type == "cuda" else None,
         "peak_cuda_reserved_bytes": int(torch.cuda.max_memory_reserved(device)) if device.type == "cuda" else None,
+        "gpu_utilization_percent": _gpu_utilization(device),
     }
 
 
