@@ -158,18 +158,24 @@ Known limits of this foundation:
 
 The implementation plan has seven major steps. Steps 1 and 4 are in progress/partially implemented; Steps 2, 3, 5, 6, and 7 have not started. The following list is the authoritative set of remaining active engineering tasks.
 
-**9 active tasks remain:**
+**9 active tasks remain, reordered into three delivery milestones:**
 
-1. **Select the production audio representation and neural codec/tokenizer.** Benchmark a compatible encoder/decoder on target GPU hardware with an evaluation corpus approved for that purpose. The PCM8/μ-law8 results are reference baselines only.
-2. **Select and specify the generator architecture.** Define conditioning, context/temporal strategy, long-form continuation, configuration schema, parameter counts, dtype/precision, VRAM and throughput requirements.
-3. **Complete codec-specific tokenization and training-data packing.** Convert canonical windows into persisted token sequences and packed model examples, with versioned codec identity, boundary tokens, masks, conditioning, split isolation, and validation. The current packer is only a streaming chunking prototype for scalar-baseline token IDs.
-4. **Complete scalable preprocessing orchestration.** Add resumable/chunked processing, bounded queues/backpressure, caching, per-item processing status, and safe expiry/garbage collection of abandoned uploads and temporary data.
-5. **Implement versioned neural artifacts and initialization/import.** Add architecture/config manifests, safe binary tensor storage, integrity/compatibility checks, seeded random initialization, and explicitly supported import.
-6. **Implement the real neural GPU training runtime.** Add forward/backward passes, optimizer updates, resource preflight, job lifecycle, progress/cancellation, durable checkpoints, and resume/recovery.
-7. **Implement neural inference and long-form generation.** Add model/codec-compatible conditioning, continuation, sampling controls, decoding, output validation, and durable generated outputs.
-8. **Integrate the neural lifecycle into the UI.** Support initialization/import, dataset preparation, training/resume/cancel, model revision selection, generation, and playback/download while preserving Spectral Analysis.
-9. **Complete technical validation, hardware benchmarking, and release readiness.** Add end-to-end tests, supported-CUDA measurements, regression/security/build checks, and document unverified quality claims.
+**Milestone 1 — Build a trainable model**
+1. **Select the audio representation and neural codec/tokenizer.** Integrate learned codec candidates and benchmark rate/quality, encode/decode throughput and latency, target-GPU VRAM, long-form token/context cost, and licensing. Scalar PCM8/μ-law8 baselines are references only; the codec-evaluation response now exposes a blocked selection gate and enumerates missing evidence.
+2. **Specify the generator architecture.** Define conditioning, context/temporal strategy, long-form continuation, configuration schema, parameter counts, dtype/precision, VRAM and throughput requirements.
+3. **Complete codec-specific tokenization and training-data packing.** Persist versioned token sequences and packed model examples with codec identity, boundary tokens, masks, conditioning, split isolation, and validation.
+4. **Implement versioned neural artifacts and initialization/import.** Add architecture/config manifests, safe binary tensor storage, integrity/compatibility checks, seeded random initialization, and explicitly supported import.
+5. **Implement the real neural GPU training runtime.** Add forward/backward passes, optimizer updates, resource preflight, job lifecycle, progress/cancellation, durable checkpoints, and resume/recovery.
 
+**Milestone 2 — Make the model usable and measurable**
+6. **Implement neural inference and long-form generation.** Add model/codec-compatible conditioning, continuation, sampling controls, decoding, output validation, and durable generated outputs.
+7. **Complete technical validation, hardware benchmarking, and release readiness.** Add end-to-end tests, supported-CUDA measurements, regression/security/build checks, and document unverified quality claims.
+
+**Milestone 3 — Production operations and app integration**
+8. **Complete scalable preprocessing orchestration.** Add resumable/chunked processing, bounded queues/backpressure, caching, per-item processing status, and safe expiry/garbage collection of abandoned uploads and temporary data.
+9. **Integrate the neural lifecycle into the UI.** Support initialization/import, dataset preparation, training/resume/cancel, model revision selection, generation, and playback/download while preserving Spectral Analysis.
+
+Milestone 1 is the current priority. Its first task is in progress: the existing CPU scalar-baseline endpoint now reports an explicit codec-selection gate, but learned-codec candidate integration and target-GPU evidence are still required.
 Completed foundation:
 - [x] Versioned dataset manifest, authenticated validation/persistence, source WAV ingestion, digest verification, receipts, and corpus integrity/status.
 - [x] Resumable source upload protocol v1 and deterministic canonical WAV preprocessing v1.
@@ -189,6 +195,10 @@ Completed foundation:
 These are deferred project gates, not completed tasks or evidence that the corpus is suitable for production training.
 
 ## Next engineering milestone
+
+The reordered execution plan has three milestones: (1) build a trainable model, (2) make it usable and measurable, and (3) production operations and app integration. The immediate priority is Milestone 1, Task 1: select the audio representation and neural codec/tokenizer using learned-codec candidates, reproducible quality/rate measurements, and target-GPU throughput/latency/VRAM. The PCM8/μ-law8 endpoint remains a CPU reference baseline; its response now exposes a blocked selection gate and the evidence required before any production choice. Do not treat the current corpus as rights-cleared. Rights clearance, stable artist identity, and human corpus review remain explicitly on hold; they are deferred project gates, not completed tasks.
+
+
 
 The current engineering stage is a data-contract and codec-evaluation prototype. The authenticated sequence-example endpoint creates canonical-audio-backed 10-second windows; the codec baseline endpoint compares PCM8/μ-law8 and reports streaming 4,096-token packing statistics. A bounded, order-preserving packer with buffer recycling is now implemented and tested. The next coding task is to strengthen preprocessing orchestration: resumable/chunked processing, bounded queues/backpressure, caching, per-item status, and safe expiry/garbage collection of abandoned uploads and temporary data. In parallel, a production codec decision still requires a pinned learned codec/decoder, target-GPU measurements, and an evaluation corpus approved for that purpose. Rights clearance, stable artist identity, and human corpus review remain explicitly on hold; therefore no current corpus is represented as rights-cleared and no production codec decision should be inferred from baseline metrics.
 
