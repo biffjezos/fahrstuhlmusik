@@ -160,7 +160,8 @@ The single-sequence Candle forward path executes the Full-Song frame Transformer
 - [x] Begin replacing the custom model artifact format with Safetensors, shared by Rust and the transitional Python worker.
 - [ ] Connect the Burn Transformer to the canonical flat Safetensors v1 layout and prove exact reference split-half RoPE parity.
 - [x] Add the trainable Burn recurrent-memory bank and chunk-level audio-conditioned memory-update block (prototype).
-- [ ] Add metadata/section conditioning and four-head teacher-forced cross-entropy.
+- [x] Add a four-head categorical cross-entropy helper over the four 1,024-way Burn logits.
+- [ ] Integrate shifted teacher-forcing targets, per-example loss masks, metadata/section conditioning, and dataset batching into the Burn training path.
 - [ ] Implement native Rust dataset batching and training orchestration around the Burn model, including per-recording rolling context and recurrent memory.
 - [ ] Implement and gradient-check reverse-mode automatic differentiation for every trainable operation, including causal attention and memory update.
 - [ ] Implement native Rust AdamW, gradient clipping, optimizer-state serialization, deterministic training, checkpoint/resume, and cancellation-safe job lifecycle.
