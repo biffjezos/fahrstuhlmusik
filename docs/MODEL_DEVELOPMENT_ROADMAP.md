@@ -141,7 +141,7 @@ The following items are implemented and covered by the repository's tests/docume
 Known limits of this foundation:
 
 - Canonical preprocessing v1 accepts the currently supported WAV input formats; it is not general-purpose codec decoding.
-- No neural codec/tokenizer has been selected or implemented. No model-ready token sequences, normalized conditioning metadata, or training examples are produced yet.
+- No neural codec/tokenizer has been selected or implemented. Versioned codec-neutral sequence examples now reference verified canonical audio using fixed sample-frame windows and normalized conditioning metadata; they are not codec tokens, embeddings, or model-ready training tensors.
 - Resumable upload sessions do not yet have expiry/garbage collection for abandoned sessions.
 - Manifest rights/provenance fields are declarations; this pipeline does not independently verify legal permission or license claims.
 - Artist-level split isolation only works when submitters provide stable, correct `metadata.artist_id` values; it does not identify artists, generate splits, or prevent leakage through aliases/collaborations.
@@ -158,11 +158,12 @@ This checklist is the concise status summary. Detailed requirements and acceptan
 - [x] Filename-derived descriptive metadata parsing for artist, track/album title, optional version/variation and year; authenticated manifest update endpoint.
 - [x] Resumable source upload protocol v1.
 - [x] Deterministic canonical WAV preprocessing v1 with immutable source preservation.
+- [x] Versioned codec-neutral sequence-example preparation endpoint: canonical audio references, 10-second sample-frame windows, train/validation/test labels, normalized genre/mood/key/instrumentation/tempo conditioning, digest/version provenance, atomic JSONL index, and integration tests. This is a data contract/prototype, not codec tokenization.
 - [ ] Select and benchmark the neural codec/tokenizer and generator architecture on a rights-cleared evaluation set.
-- [ ] Define and prototype tokenized training examples, conditioning metadata, sequence packing, and corpus-reviewed leakage-resistant splits.
+- [ ] Select a codec/tokenizer, then convert the versioned audio-window examples into validated token sequences and model-ready packed training examples; corpus review remains on hold.
 - [ ] Implement versioned binary neural artifacts, initialization, and supported import.
 - [ ] Implement the real neural GPU training runtime, job lifecycle, checkpointing, and resume.
-- [ ] Complete general codec decoding, preprocessing orchestration, metadata normalization, tokenization, and abandoned-session cleanup.
+- [ ] Complete general codec decoding, broader preprocessing orchestration, codec tokenization, model-ready sequence packing, and abandoned-session cleanup.
 - [ ] Implement neural inference, codec decoding, and long-form generation.
 - [ ] Integrate the complete neural lifecycle into the UI.
 - [ ] Complete supported-hardware, end-to-end, and human listening validation.
@@ -177,7 +178,7 @@ These are deferred project gates, not completed tasks or evidence that the corpu
 
 ## Next engineering milestone
 
-Prepare a representative metadata-bearing corpus using the filename parser and existing manifest/preprocessing endpoints. For now, rights clearance, stable artist identity, and human corpus/benchmark review are on hold as requested; they remain explicit production-readiness requirements, not prerequisites for this metadata plumbing. The next implementation focus is a model-ready metadata/sequence example contract and a small end-to-end data-preparation prototype. Codec/tokenizer and generator benchmarking can follow when a suitable evaluation corpus and target GPU are available.
+The first metadata/sequence-example contract and data-preparation prototype are implemented. The authenticated `POST /datasets/:dataset_id/examples/prepare` endpoint verifies and canonicalizes each ingested item, creates contiguous 10-second sample-frame windows, normalizes supported conditioning metadata, and atomically persists a versioned JSONL index. These are codec-neutral window descriptors, not tokenized model inputs. Next: evaluate and select a codec/tokenizer, then implement tokenization and sequence packing against this stable contract. Codec benchmarking, rights clearance, stable artist identity, and human corpus review remain dependent on a suitable evaluation corpus and target GPU or are explicitly on hold by project decision.
 
 ## Compute and quality policy
 
