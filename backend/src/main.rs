@@ -102,19 +102,25 @@ impl PreprocessingConfig {
 #[derive(Deserialize)]
 struct CreateTrainingSessionRequest {
     model_type: ModelType,
-    preprocessing: PreprocessingConfig,
+    preprocessing: serde_json::Value,
 }
 #[derive(Clone)]
 struct TrainingSession {
     model_type: ModelType,
-    preprocessing: PreprocessingConfig,
+    preprocessing: serde_json::Value,
     active_model_id: String,
 }
 #[derive(Deserialize)]
 struct TrainRequest {
     model_type: ModelType,
     training_session_id: String,
-    frames: Vec<Vec<f32>>,
+    #[serde(default)]
+    frames: Option<Vec<Vec<f32>>>,
+    /// Model-specific training payload. Spectral Analysis uses an array of
+    /// spectral frames; future runtimes may define token or tensor payloads.
+    #[serde(default)]
+    input: Option<serde_json::Value>,
+    #[serde(default)]
     metadata: Vec<serde_json::Value>,
 }
 #[derive(Deserialize)]
@@ -359,7 +365,9 @@ trait ModelRuntime: Send + Sync {
     fn model_type(&self) -> ModelType;
     fn sample_rate(&self) -> u32;
     fn validate_weights(&self, weights: &serde_json::Value) -> Result<()>;
-    fn train(&self, gpu: &GpuEngine, weights: &mut serde_json::Value, frames: &[Vec<f32>]) -> Result<()>;
+    fn validate_preprocessing(&self, config: &serde_json::Value) -> Result<()>;
+    fn validate_training_input(&self, input: &serde_json::Value, config: &serde_json::Value) -> Result<usize>;
+    fn train(&self, gpu: &GpuEngine, weights: &mut serde_json::Value, input: &serde_json::Value) -> Result<()>;
     fn generate(&self, gpu: &GpuEngine, weights: &serde_json::Value, seconds: f32, temperature: f32) -> Result<Vec<f32>>;
 }
 
@@ -377,12 +385,36 @@ impl ModelRuntime for SpectralAnalysisRuntime {
         Ok(())
     }
 
-    fn train(&self, gpu: &GpuEngine, weights: &mut serde_json::Value, frames: &[Vec<f32>]) -> Result<()> {
+    fn validate_preprocessing(&self, config: &serde_json::Value) -> Result<()> {
+        let config: PreprocessingConfig = serde_json::from_value(config.clone())?;
+        config.validate()
+    }
+
+    fn validate_training_input(&self, input: &serde_json::Value, config: &serde_json::Value) -> Result<usize> {
+        let config: PreprocessingConfig = serde_json::from_value(config.clone())?;
+        config.validate()?;
+        let frames: Vec<Vec<f32>> = serde_json::from_value(input.clone())?;
+        if frames.len() < 2 || frames.len() > 50000 {
+            return Err(anyhow!("Expected 2..50000 spectral frames."));
+        }
+        let expected_bins = config.fft_size as usize / 2 + 1;
+        if frames.iter().any(|frame| frame.len() != expected_bins || frame.iter().any(|value| !value.is_finite())) {
+            return Err(anyhow!("Spectral frame dimensions or values do not match the preprocessing configuration."));
+        }
+        Ok(frames.len())
+    }
+
+    fn train(&self, gpu: &GpuEngine, weights: &mut serde_json::Value, input: &serde_json::Value) -> Result<()> {
+        let frames: Vec<Vec<f32>> = serde_json::from_value(input.clone())?;
         let mut model: Model = serde_json::from_value(weights.clone())?;
         if !valid_spectral_model(&model) {
             return Err(anyhow!("Invalid Spectral Analysis weights."));
         }
-        gpu.train(&mut model, frames)?;
+        let bins = frames[0].len();
+        if model.bins != bins {
+            model = Model { bins, mean: vec![0.0; bins], ..Model::default() };
+        }
+        gpu.train(&mut model, &frames)?;
         *weights = serde_json::to_value(model)?;
         Ok(())
     }
@@ -464,10 +496,11 @@ async fn create_training_session(
     if let Err(error) = s.registry.resolve(request.model_type) {
         return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_TYPE_UNAVAILABLE", error);
     }
-    if let Err(error) = s.runtimes.resolve(request.model_type) {
-        return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_RUNTIME_UNAVAILABLE", format!("{error:#}"));
-    }
-    if let Err(error) = request.preprocessing.validate() {
+    let runtime = match s.runtimes.resolve(request.model_type) {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_RUNTIME_UNAVAILABLE", format!("{error:#}")),
+    };
+    if let Err(error) = runtime.validate_preprocessing(&request.preprocessing) {
         return api_error(StatusCode::BAD_REQUEST, "INVALID_PREPROCESSING", format!("{error:#}"));
     }
     let session_id = format!("train-{}-{}", std::process::id(),
@@ -793,42 +826,33 @@ async fn train(
         return api_error(StatusCode::BAD_REQUEST, "INVALID_FRAME_COUNT", "Expected 2..50000 frames");
     }
 
-    let bins = req.frames[0].len();
-
-    if bins != (session.preprocessing.fft_size as usize / 2 + 1) {
-        return api_error(StatusCode::BAD_REQUEST, "PREPROCESSING_MISMATCH", "Frame dimensions do not match the training session FFT size.");
-    }
-    if bins < 2
-        || bins > 2049
-        || req.frames.iter().any(|f| {
-            f.len() != bins || f.iter().any(|x| !x.is_finite())
-        })
-    {
-        return api_error(StatusCode::BAD_REQUEST, "INVALID_FRAMES", "Invalid spectral frame dimensions or values");
-    }
-
-    let mut model = s.model.write().await;
-
-    if model.bins != bins {
-        *model = Model {
-            bins,
-            mean: vec![0.0; bins],
-            ..Model::default()
-        };
-    }
-
-    // Dispatch through the registered model runtime. The handler does not
-    // know the model's internal weight schema or training implementation.
     let runtime = match s.runtimes.resolve(req.model_type) {
         Ok(value) => value,
         Err(error) => return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_RUNTIME_UNAVAILABLE", format!("{error:#}")),
     };
+    let input = match (req.input, req.frames) {
+        (Some(input), _) => input,
+        (None, Some(frames)) => match serde_json::to_value(frames) {
+            Ok(value) => value,
+            Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_TRAINING_INPUT", format!("{error:#}")),
+        },
+        (None, None) => return api_error(StatusCode::BAD_REQUEST, "MISSING_TRAINING_INPUT", "Provide a model-specific 'input' payload or legacy 'frames' array."),
+    };
+    let training_items = match runtime.validate_training_input(&input, &session.preprocessing) {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_TRAINING_INPUT", format!("{error:#}")),
+    };
+
+    let mut model = s.model.write().await;
+
+    // Model-specific payload decoding and any architecture-dependent reset
+    // are owned by the selected runtime, not by this HTTP handler.
     let mut weights = match serde_json::to_value(&*model) {
         Ok(value) => value,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "MODEL_SERIALIZATION_FAILED", format!("{error:#}")),
     };
-    if let Err(e) = runtime.train(&s.gpu, &mut weights, &req.frames) {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "MODEL_TRAINING_FAILED", format!("{} training failed: {e:#}", req.model_type.as_str()));
+    if let Err(error) = runtime.train(&s.gpu, &mut weights, &input) {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "MODEL_TRAINING_FAILED", format!("{} training failed: {error:#}", req.model_type.as_str()));
     }
     *model = match serde_json::from_value(weights) {
         Ok(value) => value,
@@ -836,7 +860,7 @@ async fn train(
     };
 
     let version = model.version;
-    let frames_learned = req.frames.len();
+    let frames_learned = training_items;
 
     if let Err(e) = persist_model(&s, &model).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, "MODEL_PERSISTENCE_FAILED", format!("Model persistence failed: {e:#}"));
@@ -1071,6 +1095,15 @@ mod model_runtime_tests {
         });
         assert!(runtime.validate_weights(&valid).is_ok());
         assert!(runtime.validate_weights(&json!({"unexpected": true})).is_err());
+
+        let preprocessing = json!({
+            "sample_rate": 22050, "fft_size": 256, "hop_size": 64, "max_frequency": 4000
+        });
+        assert!(runtime.validate_preprocessing(&preprocessing).is_ok());
+        let frames = json!([[0.0; 129], [0.1; 129]]);
+        assert_eq!(runtime.validate_training_input(&frames, &preprocessing).unwrap(), 2);
+        let invalid = json!([[0.0; 128], [0.1; 128]]);
+        assert!(runtime.validate_training_input(&invalid, &preprocessing).is_err());
     }
 }
 
