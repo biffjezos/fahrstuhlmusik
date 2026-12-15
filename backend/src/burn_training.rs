@@ -8,6 +8,7 @@
 //! its own trainable parameters.
 
 use anyhow::{anyhow, Result};
+use std::path::Path;
 use burn::{
     module::{Module, Param},
     nn::{
