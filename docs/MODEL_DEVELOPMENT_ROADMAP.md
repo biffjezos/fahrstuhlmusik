@@ -29,11 +29,11 @@ Convincing, coherent long-form music is the quality target. “Studio quality”
 
 ### Step 1 — Select the neural representation, architecture, and data contract
 
-**Status: in progress.** The dataset manifest and initial source-audio handling are implemented, but the neural representation, codec/tokenizer, generator architecture, conditioning schema, and target-hardware benchmark are not selected. No end-to-end tokenized training-example prototype exists yet.
+**Status: in progress.** The dataset manifest, canonical WAV pipeline, codec-neutral sequence examples, scalar quantizer baselines, and a bounded 4,096-token packing prototype are implemented. The baseline packer measures token/sequence counts but does not persist training tokens. No production neural codec/tokenizer, decoder, generator architecture, or target-hardware benchmark has been selected.
 
 Remaining work:
 
-- Evaluate practical audio representations for long-form music generation, including compatible neural codecs/tokenizers and decoding requirements. A reproducible scalar-quantizer baseline endpoint now records bitrate, reconstruction error, and CPU throughput against canonical audio; a learned codec and decoder still need to be benchmarked on target GPU before selecting the production representation.
+- Evaluate practical audio representations for long-form music generation, including compatible neural codecs/tokenizers and decoding requirements. A reproducible scalar-quantizer endpoint now records bitrate, reconstruction error, CPU throughput, and bounded 4,096-token sequence-packing statistics against canonical audio. These are engineering baselines only; a learned codec and decoder still need target-GPU evaluation before selecting a production representation.
 - Define the first integrated neural generator: sequence modeling over the selected representation, metadata conditioning (e.g. genre, mood, tempo, key, instrumentation, duration), context strategy, positional/temporal handling, and long-form continuation.
 - Specify the architecture configuration schema and derive parameter counts from the architecture. Benchmark small configurations before choosing a larger target.
 - Define supported dtypes/precision modes, inference and training memory estimates, maximum context/sequence lengths, batch constraints, and minimum hardware requirements.
@@ -42,12 +42,12 @@ Remaining work:
 - Record architecture and representation decisions, licenses/dependencies, preprocessing versions, and benchmark results.
 - [x] Parse common artist-title filenames into artist_name plus track_name or album_name, with optional version/variation and year metadata; persist through an authenticated manifest endpoint.
 - [ ] Add broader metadata enrichment and catalog lookup only if useful; automatic album-to-track splitting is deferred.
-- [x] Parse common artist-title filenames into artist_name plus track_name or album_name, with optional version/variation and year metadata; persist through an authenticated manifest endpoint.
-- [ ] Add broader metadata enrichment and catalog lookup only if useful; automatic album-to-track splitting is deferred.
 
 Acceptance criteria: a documented first neural model and representation are selected; a small end-to-end data-preparation prototype produces validated training examples; resource estimates are measured on target hardware; rights and split rules are explicit.
 
 ### Step 2 — Implement neural artifacts and model initialization/import
+
+**Status: not started.**
 
 - Extend the artifact contract with architecture ID/version/configuration, parameter count, tensor dtype, weight format/version, tokenizer/codec identity and version, conditioning schema, preprocessing version, initialization seed/scheme, provenance, and training state.
 - Store tensor weights in a safe binary checkpoint format. Define integrity checks, size limits, path safety, atomic writes, and compatibility/migration behavior.
@@ -60,6 +60,8 @@ Acceptance criteria: a documented first neural model and representation are sele
 Acceptance criteria: a neural model can be initialized reproducibly, downloaded, uploaded, validated, and reloaded with identical architecture/configuration/tensors. Invalid, corrupted, oversized, incompatible, and unsupported artifacts are rejected without damaging existing library entries.
 
 ### Step 3 — Implement the neural GPU training runtime
+
+**Status: not started.**
 
 - Add a dedicated Full-Song runtime behind the existing runtime/registry abstraction. It owns architecture construction, tensor loading, training-input validation, training, checkpoint serialization, and training-state reporting.
 - Implement real forward/backward passes and optimizer updates on the GPU. Prefer a maintained deep-learning backend/framework over extending spectral CUDA kernels into a bespoke general-purpose neural framework.
@@ -74,7 +76,7 @@ Acceptance criteria: on supported CUDA hardware, a small neural configuration co
 
 ### Step 4 — Complete the production data ingestion and preprocessing pipeline
 
-**Status: partially implemented.** The application now has a manifest-bound WAV ingestion path, resumable uploads, corpus integrity reporting, and a versioned canonical WAV derivative. These are useful source-ingestion foundations, not a codec/tokenization or training-ready dataset pipeline.
+**Status: partially implemented.** The application has manifest-bound WAV ingestion, resumable uploads, integrity reporting, canonical WAV derivatives, codec-neutral sequence examples, scalar codec baselines, and a bounded baseline-token packing prototype. General audio decoding, production codec tokenization, persisted model-ready examples, and scalable preprocessing orchestration remain incomplete.
 
 Remaining work:
 
@@ -90,6 +92,8 @@ Acceptance criteria: a user can prepare a documented corpus through the applicat
 
 ### Step 5 — Implement neural inference, decoding, and long-form generation
 
+**Status: not started.**
+
 - Implement inference for the registered neural architecture using the same model/codec versions as training.
 - Validate and map conditioning inputs for genre, mood, tempo, key, instrumentation, duration, and supported prompts.
 - Implement long-form generation with a tested context/continuation strategy, boundary handling, overlap/continuity, sampling controls, deterministic seeds, and graceful stop conditions.
@@ -101,6 +105,8 @@ Acceptance criteria: a user can prepare a documented corpus through the applicat
 Acceptance criteria: a trained neural artifact reloads after service restart and generates a complete playable track. Seeded runs are reproducible to the documented extent, and long-form continuation meets the listening-evaluation criteria.
 
 ### Step 6 — Integrate the complete model lifecycle into the UI
+
+**Status: not started.**
 
 - Extend the initializer with Full-Song only when Steps 1–2 are executable. Expose supported architecture settings, derived parameter count, disk/VRAM estimates, initialization mode, and warnings.
 - Extend model library cards/details with architecture, revision, parameter count, dtype, codec/tokenizer, training state, provenance, and compatibility status.
@@ -114,6 +120,8 @@ Acceptance criteria: a trained neural artifact reloads after service restart and
 Acceptance criteria: a user can complete initialize/import → upload → dataset preparation → train/resume → select trained revision → generate → play/download without undocumented API calls. Unsupported states are clearly communicated.
 
 ### Step 7 — Validate, benchmark, and release
+
+**Status: not started.**
 
 - Add unit/integration tests for architecture configuration, parameter counting, artifact integrity, tensor shape/dtype validation, codec compatibility, preprocessing, training sessions, checkpoints, resume, inference, and generation.
 - Add regression tests for existing Spectral Analysis artifacts, training, and generation.
@@ -141,33 +149,36 @@ The following items are implemented and covered by the repository's tests/docume
 Known limits of this foundation:
 
 - Canonical preprocessing v1 accepts the currently supported WAV input formats; it is not general-purpose codec decoding.
-- No neural codec/tokenizer has been selected or implemented. Versioned codec-neutral sequence examples now reference verified canonical audio using fixed sample-frame windows and normalized conditioning metadata; they are not codec tokens, embeddings, or model-ready training tensors. An authenticated baseline evaluation compares uniform PCM8 and μ-law8 scalar quantizers for bitrate, distortion, and CPU throughput; these are reference baselines, not production codecs.
+- No neural codec/tokenizer has been selected or implemented. Versioned codec-neutral sequence examples reference verified canonical audio using fixed sample-frame windows and normalized conditioning metadata. The PCM8/μ-law8 baseline evaluator now also streams candidate token IDs through a bounded 4,096-token packer and reports sequence counts; it does not persist tokens or define BOS/EOS, padding, attention masks, cross-window packing, embeddings, or model-ready tensors. These remain reference baselines, not production codecs.
 - Resumable upload sessions do not yet have expiry/garbage collection for abandoned sessions.
 - Manifest rights/provenance fields are declarations; this pipeline does not independently verify legal permission or license claims.
 - Artist-level split isolation only works when submitters provide stable, correct `metadata.artist_id` values; it does not identify artists, generate splits, or prevent leakage through aliases/collaborations.
 
 ## Authoritative status checklist
 
-This checklist is the concise status summary. Detailed requirements and acceptance criteria remain in the implementation steps above.
+The implementation plan has seven major steps. Steps 1 and 4 are in progress/partially implemented; Steps 2, 3, 5, 6, and 7 have not started. The following list is the authoritative set of remaining active engineering tasks.
 
-- [x] Initial dataset manifest contract and authenticated validation.
-- [x] Manifest persistence and manifest-bound source upload with digest verification.
-- [x] WAV payload validation, durable receipts, and corpus integrity/status reporting.
-- [x] Manifest-level leakage guard: identical audio cannot cross splits; optional `metadata.artist_id` values are normalized and constrained to one split.
-- [x] Deterministic group-aware split construction via `assign_splits`, integrated into authenticated `POST /datasets/:dataset_id/splits/assign`: seeded SHA-256 ordering, artist grouping, audio-digest fallback, ratio validation, minimum three independent groups, guaranteed representation in all three splits, post-assignment manifest validation, atomic persistence, and regression tests.
-- [x] Filename-derived descriptive metadata parsing for artist, track/album title, optional version/variation and year; authenticated manifest update endpoint.
-- [x] Resumable source upload protocol v1.
-- [x] Deterministic canonical WAV preprocessing v1 with immutable source preservation.
-- [x] Versioned codec-neutral sequence-example preparation endpoint: canonical audio references, 10-second sample-frame windows, train/validation/test labels, normalized genre/mood/key/instrumentation/tempo conditioning, digest/version provenance, atomic JSONL index, and integration tests. This is a data contract/prototype, not codec tokenization.
-- [x] Add an authenticated, reproducible PCM8/μ-law8 scalar-quantizer baseline evaluation over verified canonical audio, reporting bitrate, reconstruction error, and CPU throughput; keep results explicitly non-selective for production.
-- [ ] Select and benchmark the neural codec/tokenizer and generator architecture on a rights-cleared evaluation set.
-- [ ] Select a codec/tokenizer, then convert the versioned audio-window examples into validated token sequences and model-ready packed training examples; corpus review remains on hold.
-- [ ] Implement versioned binary neural artifacts, initialization, and supported import.
-- [ ] Implement the real neural GPU training runtime, job lifecycle, checkpointing, and resume.
-- [ ] Complete general codec decoding, broader preprocessing orchestration, codec tokenization, model-ready sequence packing, and abandoned-session cleanup.
-- [ ] Implement neural inference, codec decoding, and long-form generation.
-- [ ] Integrate the complete neural lifecycle into the UI.
-- [ ] Complete supported-hardware, end-to-end, and human listening validation.
+**10 active tasks remain:**
+
+1. **Select the production audio representation and neural codec/tokenizer.** Benchmark a compatible encoder/decoder on target GPU hardware with an evaluation corpus approved for that purpose. The PCM8/μ-law8 results are reference baselines only.
+2. **Select and specify the generator architecture.** Define conditioning, context/temporal strategy, long-form continuation, configuration schema, parameter counts, dtype/precision, VRAM and throughput requirements.
+3. **Complete codec-specific tokenization and training-data packing.** Convert canonical windows into persisted token sequences and packed model examples, with versioned codec identity, boundary tokens, masks, conditioning, split isolation, and validation. The current packer is only a streaming chunking prototype for scalar-baseline token IDs.
+4. **Broaden source audio decoding and validation.** Add documented formats beyond the currently supported WAV inputs, with duration, sample-rate, channel, and corruption checks.
+5. **Complete scalable preprocessing orchestration.** Add resumable/chunked processing, bounded queues/backpressure, caching, per-item processing status, and safe expiry/garbage collection of abandoned uploads and temporary data.
+6. **Implement versioned neural artifacts and initialization/import.** Add architecture/config manifests, safe binary tensor storage, integrity/compatibility checks, seeded random initialization, and explicitly supported import.
+7. **Implement the real neural GPU training runtime.** Add forward/backward passes, optimizer updates, resource preflight, job lifecycle, progress/cancellation, durable checkpoints, and resume/recovery.
+8. **Implement neural inference and long-form generation.** Add model/codec-compatible conditioning, continuation, sampling controls, decoding, output validation, and durable generated outputs.
+9. **Integrate the neural lifecycle into the UI.** Support initialization/import, dataset preparation, training/resume/cancel, model revision selection, generation, and playback/download while preserving Spectral Analysis.
+10. **Complete technical validation, hardware benchmarking, and release readiness.** Add end-to-end tests, supported-CUDA measurements, regression/security/build checks, and document unverified quality claims.
+
+Completed foundation:
+- [x] Versioned dataset manifest, authenticated validation/persistence, source WAV ingestion, digest verification, receipts, and corpus integrity/status.
+- [x] Resumable source upload protocol v1 and deterministic canonical WAV preprocessing v1.
+- [x] Leakage checks and deterministic group-aware split assignment.
+- [x] Filename-derived descriptive artist/track/album metadata parsing.
+- [x] Versioned codec-neutral sequence-example JSONL preparation with canonical audio references and normalized conditioning.
+- [x] Authenticated PCM8/μ-law8 baseline evaluation with bitrate, distortion, throughput, and 4,096-token streaming packing statistics.
+- [x] Regression coverage and documentation for the above.
 
 ### Explicitly on hold (current phase)
 
@@ -179,7 +190,7 @@ These are deferred project gates, not completed tasks or evidence that the corpu
 
 ## Next engineering milestone
 
-The first metadata/sequence-example contract and data-preparation prototype are implemented. The authenticated `POST /datasets/:dataset_id/examples/prepare` endpoint verifies and canonicalizes each ingested item, creates contiguous 10-second sample-frame windows, normalizes supported conditioning metadata, and atomically persists a versioned JSONL index. These are codec-neutral window descriptors, not tokenized model inputs. Next: evaluate and select a codec/tokenizer, then implement tokenization and sequence packing against this stable contract. Codec benchmarking, rights clearance, stable artist identity, and human corpus review remain dependent on a suitable evaluation corpus and target GPU or are explicitly on hold by project decision.
+The current engineering stage is a data-contract and codec-evaluation prototype. The authenticated sequence-example endpoint creates canonical-audio-backed 10-second windows; the codec baseline endpoint compares PCM8/μ-law8 and reports streaming 4,096-token packing statistics. Next: complete a codec-independent packed-sequence contract and tests, then evaluate a real learned codec/decoder on target GPU before implementing production tokenization. Rights clearance, stable artist identity, and human corpus review remain explicitly on hold; therefore no current corpus is represented as rights-cleared and no production codec decision should be inferred from baseline metrics.
 
 ## Compute and quality policy
 
