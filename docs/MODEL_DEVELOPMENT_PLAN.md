@@ -12,7 +12,7 @@ This file is the concise entry point for the active neural-model implementation 
 
 ## Latest completed milestone
 
-The ingestion path now packet-decodes WAV, FLAC, MP3, and Ogg/Vorbis using Symphonia, validates decoded sample rate/channel count/duration and sample integrity, and keeps source bytes immutable. Canonical preprocessing now uses version `mono-22050-sinc32-v2` to decode supported source formats before deterministic mono 22.05 kHz WAV conversion.
+The ingestion path now packet-decodes WAV, FLAC, MP3, and Ogg/Vorbis using Symphonia, validates decoded sample rate/channel count/duration and sample integrity, caps decoded staging at one hour and 2 GiB, and keeps source bytes immutable. Canonical preprocessing now uses version `mono-22050-sinc32-v2` to decode supported source formats before deterministic mono 22.05 kHz WAV conversion.
 
 ## Next engineering milestone
 
