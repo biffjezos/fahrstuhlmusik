@@ -164,11 +164,11 @@ The implementation plan has seven major steps. Steps 1 and 4 are in progress/par
 2. **Select and specify the generator architecture.** Define conditioning, context/temporal strategy, long-form continuation, configuration schema, parameter counts, dtype/precision, VRAM and throughput requirements.
 3. **Complete codec-specific tokenization and training-data packing.** Convert canonical windows into persisted token sequences and packed model examples, with versioned codec identity, boundary tokens, masks, conditioning, split isolation, and validation. The current packer is only a streaming chunking prototype for scalar-baseline token IDs.
 4. **Complete scalable preprocessing orchestration.** Add resumable/chunked processing, bounded queues/backpressure, caching, per-item processing status, and safe expiry/garbage collection of abandoned uploads and temporary data.
-6. **Implement versioned neural artifacts and initialization/import.** Add architecture/config manifests, safe binary tensor storage, integrity/compatibility checks, seeded random initialization, and explicitly supported import.
-7. **Implement the real neural GPU training runtime.** Add forward/backward passes, optimizer updates, resource preflight, job lifecycle, progress/cancellation, durable checkpoints, and resume/recovery.
-8. **Implement neural inference and long-form generation.** Add model/codec-compatible conditioning, continuation, sampling controls, decoding, output validation, and durable generated outputs.
-9. **Integrate the neural lifecycle into the UI.** Support initialization/import, dataset preparation, training/resume/cancel, model revision selection, generation, and playback/download while preserving Spectral Analysis.
-10. **Complete technical validation, hardware benchmarking, and release readiness.** Add end-to-end tests, supported-CUDA measurements, regression/security/build checks, and document unverified quality claims.
+5. **Implement versioned neural artifacts and initialization/import.** Add architecture/config manifests, safe binary tensor storage, integrity/compatibility checks, seeded random initialization, and explicitly supported import.
+6. **Implement the real neural GPU training runtime.** Add forward/backward passes, optimizer updates, resource preflight, job lifecycle, progress/cancellation, durable checkpoints, and resume/recovery.
+7. **Implement neural inference and long-form generation.** Add model/codec-compatible conditioning, continuation, sampling controls, decoding, output validation, and durable generated outputs.
+8. **Integrate the neural lifecycle into the UI.** Support initialization/import, dataset preparation, training/resume/cancel, model revision selection, generation, and playback/download while preserving Spectral Analysis.
+9. **Complete technical validation, hardware benchmarking, and release readiness.** Add end-to-end tests, supported-CUDA measurements, regression/security/build checks, and document unverified quality claims.
 
 Completed foundation:
 - [x] Versioned dataset manifest, authenticated validation/persistence, source WAV ingestion, digest verification, receipts, and corpus integrity/status.
