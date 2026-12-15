@@ -185,7 +185,7 @@ pub fn prepare(root: &Path, manifest: &crate::dataset_manifest::DatasetManifest,
             labels.push([EOS_TOKEN; CODEBOOKS]);
             // Next-frame prediction within the chunk only; the final frame's
             // next target is EOS, retained as an explicit supervised target.
-            loss_mask[chunk.len()] = 1;
+            loss_mask[chunk.len()] = 0;
             let local_boundaries = boundaries.iter().filter(|&&b| b as usize >= start && (b as usize) < start + chunk.len())
                 .map(|&b| (b as usize).saturating_sub(start) as u32).collect();
             let local_scales = scales.iter().enumerate().filter(|(i, _)| boundaries[*i] as usize >= start && (boundaries[*i] as usize) < start + chunk.len())
