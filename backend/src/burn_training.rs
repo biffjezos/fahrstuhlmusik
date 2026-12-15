@@ -259,7 +259,8 @@ mod tests {
             .expect("four codebook heads");
         let gradients = GradientsParams::from_grads(loss.backward(), &model);
         model = optimizer.step(1e-4, model, gradients);
-        let (after, next_memory) = model.forward_with_memory(tiny_inputs(&device), Some(memory.detach()), 1);
+        let supplied_memory = Tensor::<3>::zeros([1, 4, 16], &device);
+        let (after, next_memory) = model.forward_with_memory(tiny_inputs(&device), Some(supplied_memory), 1);
         assert!(after.iter().all(|head| head.dims() == [1, 3, 1024]));
         assert_eq!(next_memory.dims(), [1, 4, 16]);
     }
