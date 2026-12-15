@@ -6,7 +6,7 @@ use crate::generator_architecture::{GeneratorConfig, Precision};
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{fs::{self, File}, io::{Read, Write, BufReader, BufWriter}, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
+use std::{fs::{self, File}, io::{Read, Write, BufReader, BufWriter}, path::Path, sync::atomic::{AtomicU64, Ordering}};
 
 const MAGIC: &[u8; 8] = b"FSTENSR1";
 const FORMAT_VERSION: u32 = 1;
