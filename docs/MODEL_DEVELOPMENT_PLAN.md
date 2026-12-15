@@ -141,11 +141,12 @@ The first Safetensors slice is implemented on this branch. Endpoints remain `POS
 - [x] Add Candle tensor primitives for Full-Song dense projections, RMSNorm, and the SwiGLU residual feed-forward path, using the existing row-major parameter convention.
 - [x] Use Candle Transformers' `LogitsProcessor` for validated 1,024-way EnCodec codebook sampling.
 - [x] Add CPU reference tests for projection layout, RMSNorm, residual identity, sampler bounds, and a Burn autodiff gradient fixture.
-- [ ] Implement the complete causal attention/RoPE Transformer, embedding and output-head operations, recurrent memory update, and conditioning in the shared model contract.
+- [x] Implement the single-sequence Candle forward path: four codebook embeddings/heads, causal multi-head attention with split-half RoPE, SwiGLU blocks, and audio-conditioned recurrent memory updates.
+- [ ] Add global metadata and time-aligned section conditioning to the forward path and training examples.
 - [ ] Implement Burn-backed end-to-end training, optimizer/checkpoint state, cancellation/resume, and deterministic parity tests.
 - [ ] Validate framework dependencies and primitives with the repository CI before expanding the runtime surface.
 
-This is an initial, deliberately small framework integration slice. It does not yet execute the Full-Song model or train its Safetensors parameter vector; the Python trainer remains the active training implementation until the remaining parity gates pass.
+The single-sequence Candle forward path now executes the Full-Song frame Transformer and recurrent-memory update against the canonical flat Safetensors parameter layout. It is not yet a trainable end-to-end runtime: the Python trainer remains active, conditioning and batched inference are pending, and optimizer/checkpoint/job lifecycle parity is not implemented.
 
 ### Milestone 1, Task 5 — Python trainer is transitional; Rust-native rewrite pending
 
