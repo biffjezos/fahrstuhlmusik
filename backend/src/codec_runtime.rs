@@ -185,8 +185,6 @@ fn validate_worker_summary(summary: &WorkerSummary, spec: &CodecSpec) -> Result<
         || summary.runtime.audio_seconds_per_wall_second <= 0.0
         || !summary.runtime.model_load_seconds.is_finite()
         || summary.runtime.model_load_seconds < 0.0
-        || !summary.tokens_per_second.is_finite()
-        || summary.tokens_per_second <= 0.0
         || summary.runtime.gpu_utilization_percent.is_some_and(|value| value > 100)
     {
         return Err(anyhow!("EnCodec worker returned metadata incompatible with the selected codec specification."));
