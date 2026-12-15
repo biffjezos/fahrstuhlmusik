@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Training Quickguide · Trip-Hop Lab</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="./styles.css" rel="stylesheet">
+</head>
+<body>
+<nav class="navbar navbar-dark bg-dark"><div class="container">
+  <a class="navbar-brand" href="./index.html">Trip-Hop Lab</a>
+  <a class="link-light small" href="./index.html">Back to training</a>
+</div></nav>
+<main class="container py-4" style="max-width:900px">
+  <h1 class="h3">Training quickguide</h1>
+  <p class="text-secondary">How to connect the GPU server and train with the functionality currently available in the app.</p>
+  <div class="alert alert-warning">
+    <strong>Important distinction:</strong> The current Training page can run the experimental Spectral Analysis trainer. The complete Full-Song neural training workflow is not yet connected to the UI. A successful Spectral Analysis run is not a trained Full-Song music model.
+  </div>
+  <h2 class="h5 mt-4">1. Prepare the Vast.ai server</h2>
+  <ol>
+    <li>Deploy the backend container on a Vast.ai instance with an NVIDIA CUDA GPU and the NVIDIA runtime enabled.</li>
+    <li>Expose TCP port <code>8080</code> and mount persistent storage at <code>/app/data</code>.</li>
+    <li>Configure the variables from <code>vast/template.env</code>. Set a unique <code>API_TOKEN</code> and the exact frontend origin in <code>ALLOWED_ORIGIN</code>. Keep <code>CODEC_DEVICE=cuda</code>.</li>
+    <li>Start the instance. With <code>CLOUDFLARE_TUNNEL=quick</code>, copy the HTTPS address printed as <code>FAHRSTUHL ADDRESS</code>.</li>
+  </ol>
+  <p>Do not enter a Vast.ai account API key in the browser. The browser needs the application's <code>API_TOKEN</code>.</p>
+  <h2 class="h5 mt-4">2. Connect the app</h2>
+  <ol>
+    <li>Open the <a href="./index.html">Training page</a>.</li>
+    <li>Enter the backend HTTPS URL and application token.</li>
+    <li>Choose <strong>Save connection</strong>, then <strong>Check backend</strong>. Resolve any authentication, CORS, or GPU-startup error before proceeding.</li>
+  </ol>
+  <h2 class="h5 mt-4">3. Run the currently available Spectral Analysis training</h2>
+  <ol>
+    <li>Select audio files in the Training material section. The current picker accepts MP3, M4A, M4V, and MP4.</li>
+    <li>Set analysis parameters on the Settings page. The backend requires 22,050 Hz, a supported power-of-two FFT size, and a hop size equal to one quarter of the FFT size.</li>
+    <li>Choose <strong>Spectral Analysis</strong>. Optionally select a compatible model from the model library to continue training it.</li>
+    <li>Choose <strong>Preprocess files locally</strong>. The browser decodes audio and runs the WASM spectral feature transform locally.</li>
+    <li>When preprocessing succeeds, choose <strong>Upload and train</strong>. The UI sends spectral-frame batches to <code>POST /train</code>; the backend runs the registered Spectral Analysis update on CUDA and persists the active model.</li>
+    <li>Check the returned model version and learned-frame count. Use the model library to save a named snapshot or export the model artifact.</li>
+  </ol>
+  <p class="text-secondary small">MP4/M4V audio-track decoding depends on browser media-decoder support and has not been validated across browsers.</p>
+  <h2 class="h5 mt-4">4. Full-Song neural training workflow (backend APIs; UI integration still missing)</h2>
+  <ol>
+    <li>Build a dataset manifest from the selected files: source SHA-256, duration, sample rate, channels, train/validation/test split, provenance, rights basis, and optional metadata.</li>
+    <li>Validate it with <code>POST /datasets/validate</code>.</li>
+    <li>Upload each declared source using the one-shot or resumable upload endpoints; the server verifies its digest.</li>
+    <li>Check <code>GET /datasets/:dataset_id/status</code> until all items are ingested.</li>
+    <li>Prepare EnCodec tokens with <code>POST /datasets/:dataset_id/codec-tokens/prepare</code>.</li>
+    <li>Prepare model-ready examples with <code>POST /datasets/:dataset_id/codec-training-examples/prepare</code>.</li>
+    <li>Initialize a Full-Song model with <code>POST /models/full-song/initialize</code>.</li>
+    <li>Start training with <code>POST /models/full-song/train</code> and poll <code>GET /models/full-song/training-jobs/:job_id</code> for status.</li>
+  </ol>
+  <div class="alert alert-info">
+    <strong>You should not have to create a manifest manually.</strong> The intended UI must generate it from a multi-file queue, convert video inputs to audio, calculate hashes, let you edit metadata and rights fields, assign splits, and upload the files automatically. The current Training page does not yet implement that dataset workflow.
+  </div>
+  <h2 class="h5 mt-4">5. Operational checks</h2>
+  <ul>
+    <li>Confirm CUDA is available inside the container before using GPU credits.</li>
+    <li>Keep <code>/app/data</code> on persistent storage for model files, dataset objects, upload sessions, and job state.</li>
+    <li>Start with a small, rights-cleared dataset. Keep artist groups together across train, validation, and test splits.</li>
+    <li>Keep the instance running until the job finishes and its checkpoint/artifact is saved.</li>
+  </ul>
+  <p class="small text-secondary mt-4">This guide documents repository functionality; it is not evidence that a Vast.ai deployment or an end-to-end Full-Song training run has passed a smoke test.</p>
+</main>
+</body>
+</html>
