@@ -237,3 +237,34 @@ verify rights, or guarantee close item-count ratios when artist groups are
 large. Review artist IDs, source/rights evidence, and resulting split counts
 before training. Repeating the request with the same manifest, seed, and ratios
 reproduces the same assignments.
+
+
+## Filename-derived artist and title metadata
+
+The authenticated endpoint
+`POST /datasets/<dataset-id>/metadata/parse-filenames` can populate descriptive
+metadata for a batch of manifest items. Each entry supplies the manifest
+`item_id`, original filename, and whether the file represents a `track` or
+an `album`. Example:
+
+```json
+{
+  "items": [
+    {"item_id":"track-001","filename":"Massive Attack - Teardrop (Live Version).flac","kind":"track"},
+    {"item_id":"album-001","filename":"Portishead - Dummy Remastered (1994).wav","kind":"album"}
+  ]
+}
+```
+
+Track entries produce `artist_name`, `track_name`, and, when present,
+`track_version` or `release_year`. Album entries produce `artist_name`,
+`album_name`, and optional `album_variation` and `release_year`.
+The parser accepts a filename with an extension and requires the first
+` - ` separator. It handles common trailing variation labels such as
+Remix, Remastered, Live, Deluxe, and Instrumental. It does not split album
+audio into tracks, query external music catalogs, or infer tracklists.
+
+Existing metadata values are preserved; parsed values only fill missing keys.
+The endpoint validates and persists the updated manifest. Filename-derived
+`artist_name` is descriptive metadata only and is deliberately not copied to
+`artist_id`, which remains an independently supplied grouping identifier.
