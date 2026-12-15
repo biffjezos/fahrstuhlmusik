@@ -93,7 +93,7 @@ Task 4 is complete for the initial native FSTENSOR1 format and float32 parameter
 - [x] Add a PyTorch functional causal frame Transformer matching the architecture parameter layout: four codebook embeddings/heads, RMSNorm, RoPE, causal attention, SwiGLU blocks, and recurrent memory tokens.
 - [x] Add teacher-forced four-codebook cross-entropy training over ordered 2-second chunks, carrying detached learned memory state between chunks for each recording.
 - [x] Add AdamW updates, gradient clipping, train/validation split separation, per-chunk loss/progress, and finite-loss checks.
-- [x] Add CUDA/CPU device selection and CUDA free-memory preflight; serialize Full-Song GPU jobs with a single-owner guard.
+- [x] Add CUDA/CPU device selection and CUDA free-memory preflight; bound CPU worker threads and serialize Full-Song GPU jobs with a single-owner guard.
 - [x] Add durable FSTENSOR1 weight checkpoints and safe NumPy optimizer-state checkpoints every 10 optimizer steps and at the final step (or cancellation); support resuming weights and optimizer moments.
 - [x] Add persistent job states, progress/status lookup, cancellation requests, structured failure reporting, and immutable completed model revisions.
 - [x] Add a CPU PyTorch integration test in CI that exercises loss reduction, durable checkpoints, optimizer-state resume, and cancellation.
