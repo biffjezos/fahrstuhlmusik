@@ -108,7 +108,7 @@
         <div class="dataset-layout">
           <div>
             <div class="step-number">A</div><h3>Load audio and video files</h3>
-            <p class="panel-description">Choose MP3, M4A, WAV, FLAC, MP4 or M4V files. The browser decodes them locally and converts the audio track to WAV before upload.</p>
+            <p class="panel-description">Choose MP3, M4A, WAV, FLAC, MP4 or M4V files. The browser decodes the media locally; the Rust/WASM preprocessor converts decoded PCM to WAV before upload.</p>
             <label class="field-label" for="datasetAudioFiles">Training recordings</label>
             <input id="datasetAudioFiles" type="file" accept=".mp3,.m4a,.wav,.flac,.ogg,.mp4,.m4v,.mp4v,audio/*,video/mp4,video/x-m4v" multiple class="form-control file-input">
             <div id="datasetFileList" class="mt-3" aria-live="polite"></div>
