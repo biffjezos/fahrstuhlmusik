@@ -1,4 +1,5 @@
 //! Deterministic canonical WAV preprocessing. Source objects are never modified.
+use crate::audio_decode::decode_to_float_wav;
 use anyhow::{anyhow, Result};
 use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
 use serde::Serialize;
@@ -128,6 +129,18 @@ pub fn sha256_file(path: &Path) -> Result<String> {
     Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// Decode a supported source format to a temporary float WAV, then apply the
+/// versioned canonical downmix/resampling pipeline.
+pub fn canonicalize_audio(source: &Path, destination: &Path) -> Result<(u64, u64)> {
+    let decoded = destination.with_extension("decoded.wav");
+    let result = (|| {
+        decode_to_float_wav(source, &decoded)?;
+        canonicalize_wav(&decoded, destination)
+    })();
+    let _ = std::fs::remove_file(decoded);
+    result
+}
+
 /// Build or reuse the immutable canonical derivative for a verified source object.
 pub fn preprocess_object(root: &Path, dataset_id: &str, item_id: &str, source_digest: &str) -> Result<CanonicalAudioReceipt> {
     if source_digest.len() != 64 || !source_digest.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -143,7 +156,7 @@ pub fn preprocess_object(root: &Path, dataset_id: &str, item_id: &str, source_di
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
     let counter = PREPROCESS_COUNTER.fetch_add(1, Ordering::Relaxed);
     let temp = staging.join(format!("{}-{}-{}-{nonce}-{counter}.wav", dataset_id, item_id, std::process::id()));
-    let (frames, bytes) = canonicalize_wav(&source, &temp)?;
+    let (frames, bytes) = canonicalize_audio(&source, &temp)?;
     let digest = sha256_file(&temp)?;
     let object_key = format!("canonical/{}/objects/{}/{}.wav", PREPROCESSING_VERSION, &digest[..2], digest);
     let destination = root.join(&object_key);
