@@ -104,8 +104,10 @@ Authorization: Bearer <API_TOKEN>
 ```
 
 The response lists each manifest item and reports `missing`, `ingested`,
-`receipt_unreadable`, `receipt_invalid`, `receipt_mismatch`, or
-`object_missing`. It includes aggregate item, ingested and missing counts.
+`receipt_unreadable`, `receipt_invalid`, `receipt_mismatch`, `object_missing`,
+`object_corrupt`, or `object_unreadable`. The backend streams each referenced
+object through SHA-256 verification before counting it as ingested; it does not
+load the entire recording into memory. It includes aggregate item, ingested and missing counts.
 The endpoint cross-checks receipt identity, digest and expected content-addressed
 object key against the manifest; it does not decode audio again or certify
 audio quality or licensing. A receipt is considered ingested only while its

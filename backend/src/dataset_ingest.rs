@@ -6,7 +6,7 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}, time::{SystemTime, UNIX_EPOCH}};
-use tokio::{fs, io::AsyncWriteExt};
+use tokio::{fs, io::{AsyncReadExt, AsyncWriteExt}};
 
 pub const MAX_AUDIO_BYTES: u64 = 512 * 1024 * 1024;
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -58,6 +58,18 @@ pub async fn load_manifest_item(root: &Path, dataset_id: &str, item_id: &str) ->
     if manifest.dataset_id != dataset_id { return Err(anyhow!("Stored manifest dataset ID does not match request.")); }
     manifest.items.into_iter().find(|item| item.item_id == item_id)
         .ok_or_else(|| anyhow!("Item '{item_id}' is not declared in the dataset manifest."))
+}
+
+async fn object_matches_digest(path: &Path, expected: &str) -> Result<bool> {
+    let mut file = fs::File::open(path).await?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).await?;
+        if read == 0 { break; }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hex_digest(&hasher.finalize()).eq_ignore_ascii_case(expected))
 }
 
 fn validate_wav(path: &Path, item: &DatasetItem) -> Result<u64> {
@@ -121,11 +133,20 @@ pub async fn dataset_status(root: &Path, dataset_id: &str) -> Result<DatasetStat
                         || !receipt.audio_sha256.eq_ignore_ascii_case(&item.audio_sha256)
                         || receipt.object_key != expected_key {
                         "receipt_mismatch"
-                    } else if !fs::try_exists(root.join(&expected_key)).await.unwrap_or(false) {
-                        "object_missing"
                     } else {
-                        ingested_count += 1;
-                        "ingested"
+                        let object_path = root.join(&expected_key);
+                        if !fs::try_exists(&object_path).await.unwrap_or(false) {
+                            "object_missing"
+                        } else {
+                            match object_matches_digest(&object_path, &item.audio_sha256).await {
+                                Ok(true) => {
+                                    ingested_count += 1;
+                                    "ingested"
+                                }
+                                Ok(false) => "object_corrupt",
+                                Err(_) => "object_unreadable",
+                            }
+                        }
                     }
                 }
             }
@@ -284,6 +305,18 @@ mod tests {
         assert!(ingest(Body::from(bytes),&root,"fixture-set",&bad).await.is_err());
         let _=fs::remove_dir_all(root).await;
     }
+    #[tokio::test] async fn object_integrity_check_detects_corruption() {
+        let root = std::env::temp_dir().join(format!("fahrstuhlmusik-object-check-{}-{}",std::process::id(),TEMP_COUNTER.fetch_add(1,Ordering::Relaxed)));
+        fs::create_dir_all(&root).await.unwrap();
+        let path = root.join("object.wav");
+        fs::write(&path, b"verified audio bytes").await.unwrap();
+        let digest = hex_digest(&Sha256::digest(b"verified audio bytes"));
+        assert!(object_matches_digest(&path, &digest).await.unwrap());
+        fs::write(&path, b"corrupted audio bytes").await.unwrap();
+        assert!(!object_matches_digest(&path, &digest).await.unwrap());
+        let _ = fs::remove_dir_all(root).await;
+    }
+
     #[tokio::test] async fn persists_and_loads_manifest_items() {
         let root=std::env::temp_dir().join(format!("fahrstuhlmusik-manifest-{}-{}",std::process::id(),TEMP_COUNTER.fetch_add(1,Ordering::Relaxed)));
         let item=fixture_item("a".repeat(64));

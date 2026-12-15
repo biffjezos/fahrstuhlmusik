@@ -158,6 +158,12 @@ Step 1 is **in progress**. The first metadata manifest contract and its unit tes
 
 **Dataset observability follow-up (2026-12-15):** Added authenticated
 `GET /datasets/:dataset_id/status`. It enumerates manifest items, checks
-durable receipts against declared item IDs and SHA-256 digests, verifies the
-expected content-addressed object exists, and reports missing or inconsistent
-records. It is an ingestion inventory, not an audio-quality or rights audit.
+durable receipts against declared item IDs and SHA-256 digests, and streams
+each referenced content-addressed object through SHA-256 verification. It
+reports missing, unreadable, malformed, mismatched, or corrupt records without
+loading complete recordings into memory. It is an ingestion inventory, not an
+audio-quality or rights audit.
+
+**Next reliability increment (2026-12-15):** Add resumable uploads and general
+audio decoding/resampling/channel normalization, then benchmark candidate
+codec/tokenizers against a rights-cleared fixture corpus.
