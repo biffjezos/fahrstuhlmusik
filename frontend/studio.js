@@ -138,11 +138,11 @@ function renderConvertedFiles() {
     const details = document.createElement("div");
     const name = document.createElement("strong"); name.textContent = item.original_filename;
     const meta = document.createElement("div"); meta.className = "small-muted";
-    meta.textContent = `${item.duration_seconds.toFixed(1)} sec · ${item.sample_rate} Hz · ${item.channels} ch · ${formatBytes(item.wav.size)} WAV`;
+    const artist = item.metadata?.artist_name || "Artist not identified";\n    const title = item.metadata?.track_name || item.original_filename.replace(/\\.[^.]+$/, "");\n    meta.textContent = `${artist} · ${title} · ${item.duration_seconds.toFixed(1)} sec · ${item.sample_rate} Hz · ${item.channels} ch · ${formatBytes(item.wav.size)} WAV`;
     details.append(name, meta);
     const status = document.createElement("span"); status.className = "tag-muted";
     status.textContent = item.was_video ? "VIDEO → AUDIO → WAV" : "AUDIO → WAV";
-    row.append(details, status); host.appendChild(row);
+    const remove = document.createElement("button");\n    remove.type = "button"; remove.className = "btn-quiet"; remove.textContent = "Remove";\n    remove.addEventListener("click", () => {\n      convertedDatasetItems = convertedDatasetItems.filter(entry => entry.item_id !== item.item_id);\n      studioManifest = null; tokenizationReport = null;\n      try { const manifest = JSON.parse(studio$("datasetManifestEditor").value || "{}"); manifest.items = (manifest.items || []).filter(entry => entry.item_id !== item.item_id); studio$("datasetManifestEditor").value = JSON.stringify(manifest, null, 2); } catch {}\n      renderConvertedFiles();\n      studioStatus("datasetStatus", `${convertedDatasetItems.length} file(s) remaining. Validate the updated manifest before upload.`);\n    });\n    row.append(details, status, remove); host.appendChild(row);
   }
 }
 studio$("datasetAudioFiles")?.addEventListener("change", async (event) => {
@@ -162,7 +162,7 @@ studio$("datasetAudioFiles")?.addEventListener("change", async (event) => {
       studioStatus("datasetStatus", `Decoding ${file.name} locally (${index + 1}/${files.length})…`);
       const decoded = await context.decodeAudioData(await file.arrayBuffer());
       const wav = wavFromAudioBuffer(decoded);
-      const itemId = safeItemId(file.name, index);
+      if (convertedDatasetItems.some(item => item.original_filename === file.name)) continue;\n      const itemId = safeItemId(file.name, convertedDatasetItems.length);
       const stem = file.name.replace(/\.[^.]+$/, "");
       const artistTitle = stem.split(" - ");
       const artist = artistTitle.length > 1 ? artistTitle[0].trim() : "";
