@@ -18,6 +18,51 @@ These are the model-critical tasks. Complete them in order where dependencies re
 4. **Implement versioned neural artifacts and initialization/import.** Add safe tensor storage, architecture/config manifests, integrity and compatibility validation, and reproducible seeded initialization; support import only for explicitly compatible formats.
 5. **Implement the real neural GPU training runtime.** Add forward/backward passes, optimizer updates, runtime device selection and resource preflight, job lifecycle/progress/cancellation, durable checkpoints, and resume/recovery.
 
+### Milestone 1.a — Build the Rust-native ML stack (no Burn, Candle, LibTorch, or Python)
+
+This sub-milestone makes the Full-Song training and inference path fully Rust-native. Implement only the operations and kernels required by this project's architecture; this is a purpose-built runtime, not a general-purpose tensor framework. Keep Safetensors as the serialization format—it stores weights and metadata, while the runtime performs computation.
+
+1. **Purpose-built Rust tensor engine (CPU first).**
+   - Define tensor storage, shape/stride conventions, dtype handling (initially float32), views, allocation and bounded memory management.
+   - Implement the operations the Full-Song model actually needs: embedding lookup/gather, matrix multiplication/linear layers, elementwise operations, reductions, softmax, RMSNorm, RoPE, causal masking/attention, SwiGLU, cross-entropy, and recurrent-memory updates.
+   - Add efficient CPU kernels and parallel execution where useful. Avoid implementing unrelated general-purpose tensor APIs.
+   - Add reverse-mode autodiff for the differentiable operations used by the model, with explicit gradient storage/accumulation and finite-value checks.
+
+2. **Implement the Full-Song model on that engine.**
+   - Implement the complete forward graph: four codebook embeddings and output heads, RMSNorm, RoPE, causal attention, SwiGLU blocks, rolling context, and recurrent memory.
+   - Implement the corresponding backward graph and ensure every trainable parameter receives finite, non-zero gradients on controlled fixtures.
+   - Preserve the architecture/configuration contract and map parameters to stable, named Safetensors tensors (rather than the current flat parameter buffer).
+
+3. **Implement native training and optimization.**
+   - Implement four-head next-frame loss, AdamW, weight decay, gradient clipping, learning-rate scheduling, and deterministic random-number handling.
+   - Implement batching/data loading from the persisted training examples, train/validation separation, and sequential recurrent-memory handling.
+   - Persist model weights and optimizer state; support deterministic checkpoint/resume, job progress, cancellation, and recovery.
+
+4. **Add a native GPU backend.**
+   - Retain the CPU implementation as the correctness reference.
+   - Use the existing Rust CUDA integration to manage devices, allocations, transfers, and kernels for the operations that benefit from GPU execution.
+   - Validate CPU/CUDA numerical parity, memory limits, failure handling, and actual target-device execution. GPU acceleration follows CPU correctness; it must not be required to validate the initial engine.
+
+5. **Port EnCodec to Rust.**
+   - Implement the pinned 48 kHz stereo, 6 kbps EnCodec architecture, including encoder, decoder, residual vector quantization, segmentation, normalization scales, and token I/O.
+   - Map the compatible pretrained weights into the named Safetensors representation.
+   - Verify token and audio behavior against pinned reference fixtures, including encode/decode parity and stereo handling.
+
+6. **Remove Python from the production ML path.**
+   - Replace the Full-Song Python/PyTorch training worker and the EnCodec Python worker with their Rust implementations.
+   - Move any remaining required dataset/token processing into Rust where it belongs.
+   - Remove PyTorch, NumPy training-state dependencies, the Python worker bridge, `CODEC_PYTHON`, and Python runtime requirements only after equivalent Rust functionality and tests pass.
+   - Keep transitional Python tooling out of the production execution path during migration; do not claim Python removal until both training and codec workflows run end to end in Rust.
+
+7. **Verification and completion gates.**
+   - Unit-test tensor operations and compare gradients with finite-difference checks.
+   - Test complete model forward/backward passes, finite gradients, deterministic loss reduction, and optimizer resume equivalence.
+   - Test CPU/CUDA parity within documented tolerances and exercise CUDA on supported hardware.
+   - Test EnCodec against pinned reference token/audio fixtures.
+   - Demonstrate the complete workflow—prepare examples, train, checkpoint, resume, load weights, generate tokens, and decode playable audio—with no Python process or ML framework involved.
+
+**Scope and sequencing:** start with the narrow CPU tensor operations needed by Full-Song, then autodiff and model integration; add optimizer/training lifecycle, CUDA acceleration, and the Rust EnCodec port. Safetensors is already the chosen storage format and is not a substitute for any of these compute components. The effort estimate below remains a planning estimate and should be revised against measured implementation progress.
+
 **Milestone 1 exit criteria:** a small Full-Song neural configuration can be initialized, supplied with codec-specific training examples, execute real optimizer steps that reduce loss on a controlled fixture, checkpoint, resume, and reload on a supported deployment. The existing Spectral Analysis runtime remains unaffected.
 
 ### Milestone 2 — Make the model usable and validate it
