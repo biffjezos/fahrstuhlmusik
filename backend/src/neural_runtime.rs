@@ -94,8 +94,8 @@ pub fn four_codebook_logits(
 
 /// Apply the reference split-half RoPE convention to [heads, sequence, head_dim].
 fn apply_rope_heads(input: &Tensor) -> Result<Tensor> {
-    let (heads, sequence, head_dim) = input.dims3()?;
-    if head_dim == 0 || head_dim % 2 != 0 {
+    let (_heads, sequence, head_dim) = input.dims3()?;
+    if head_dim == 0 || !head_dim.is_multiple_of(2) {
         return Err(anyhow!("RoPE requires a non-zero even attention head dimension."));
     }
     let half = head_dim / 2;
@@ -129,7 +129,7 @@ pub fn causal_attention_residual(
     attention_heads: usize,
 ) -> Result<Tensor> {
     let dims = input.dims();
-    if dims.len() != 2 || attention_heads == 0 || dims[1] % attention_heads != 0 {
+    if dims.len() != 2 || attention_heads == 0 || !dims[1].is_multiple_of(attention_heads) {
         return Err(anyhow!("Causal attention expects [sequence, hidden] with hidden divisible by attention heads."));
     }
     let (sequence, hidden) = (dims[0], dims[1]);
