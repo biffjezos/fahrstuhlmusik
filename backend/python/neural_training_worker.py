@@ -235,6 +235,8 @@ def main():
     config = header["config"]
     device_name = "cuda" if args.device == "auto" and torch.cuda.is_available() else ("cpu" if args.device == "auto" else args.device)
     device = torch.device(device_name)
+    if device.type == "cpu":
+        torch.set_num_threads(max(1, int(os.environ.get("NEURAL_CPU_THREADS", "1"))))
     if device.type == "cuda":
         if not torch.cuda.is_available():
             raise RuntimeError("CUDA requested but unavailable in the PyTorch runtime.")
