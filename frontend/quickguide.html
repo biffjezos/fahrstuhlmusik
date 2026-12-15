@@ -51,6 +51,7 @@
       <li>Choose epochs and learning rate. Start with one epoch for an initial smoke run.</li>
       <li>Click <strong>Start training</strong> and monitor job state, step and loss.</li>
       <li>Check that the job completes and writes a checkpoint to persistent storage. For a supported interrupted job, enter its ID and select resume.</li>
+      <li>The worker saves a durable checkpoint every 10 optimizer steps (and at the final step) for resume. When the job reaches <strong>completed</strong>, click <strong>Download trained model</strong> to retrieve the final <code>.safetensors</code> revision.</li>
     </ol>
   </div>
   <div class="panel mt-3">
