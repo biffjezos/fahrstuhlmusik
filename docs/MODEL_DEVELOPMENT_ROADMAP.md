@@ -13,7 +13,7 @@ Convincing, coherent long-form music is the quality target. “Studio quality”
 - Existing CUDA kernels do not implement neural-network backpropagation, optimizer updates, neural inference, or codec decoding.
 - Arbitrary PyTorch/ONNX checkpoints are not supported. External pretrained models require an explicitly supported architecture, tensor format, codec dependencies, loader, and validation path.
 - No bundled pretrained foundation model has been selected.
-- Dataset rights and provenance are required. Do not train on recordings without documented permission or a suitable license.
+- Dataset rights and provenance are required for eventual release use. Rights clearance, reliable artist identity, and human corpus/benchmark review are explicitly on hold for the current engineering phase; this does not establish that any corpus is cleared for production use.
 
 ## Design constraints
 
@@ -37,9 +37,11 @@ Remaining work:
 - Define the first integrated neural generator: sequence modeling over the selected representation, metadata conditioning (e.g. genre, mood, tempo, key, instrumentation, duration), context strategy, positional/temporal handling, and long-form continuation.
 - Specify the architecture configuration schema and derive parameter counts from the architecture. Benchmark small configurations before choosing a larger target.
 - Define supported dtypes/precision modes, inference and training memory estimates, maximum context/sequence lengths, batch constraints, and minimum hardware requirements.
-- Complete the data contract: audio decoding, canonical sample format, codec tokenization, sequence packing, metadata normalization, rights/provenance, duplicate detection, and train/validation/test split construction. Manifest validation now rejects cross-split duplicate audio and, when `metadata.artist_id` is supplied, cross-split artist leakage. Regression tests cover case/whitespace normalization, multiple recordings by one artist in a single split, and missing IDs; split assignment now has a deterministic, group-aware balancing helper that requires at least three independent groups and populates all three splits. Reliable artist identity and corpus-specific split review remain open; the deterministic helper is now exposed through an authenticated manifest-backed assignment endpoint that persists and revalidates the resulting splits.
+- Complete the data contract: audio decoding, canonical sample format, codec tokenization, sequence packing, metadata normalization, rights/provenance, duplicate detection, and train/validation/test split construction. Manifest validation now rejects cross-split duplicate audio and, when `metadata.artist_id` is supplied, cross-split artist leakage. Regression tests cover case/whitespace normalization, multiple recordings by one artist in a single split, and missing IDs; split assignment now has a deterministic, group-aware balancing helper that requires at least three independent groups and populates all three splits. Reliable artist identity, rights clearance, and human corpus/benchmark review are on hold by project decision. Filename-derived artist/title metadata is now supported for descriptive training metadata; parsed artist names are not treated as stable artist IDs.
 - Establish evaluation for coherence, diversity, conditioning adherence, artifacts, and complete-song structure. Include human listening evaluation; automated metrics alone are insufficient.
 - Record architecture and representation decisions, licenses/dependencies, preprocessing versions, and benchmark results.
+- [x] Parse common artist-title filenames into artist_name plus track_name or album_name, with optional version/variation and year metadata; persist through an authenticated manifest endpoint.
+- [ ] Add broader metadata enrichment and catalog lookup only if useful; automatic album-to-track splitting is deferred.
 
 Acceptance criteria: a documented first neural model and representation are selected; a small end-to-end data-preparation prototype produces validated training examples; resource estimates are measured on target hardware; rights and split rules are explicit.
 
