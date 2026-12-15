@@ -92,3 +92,21 @@ content-addressed; the response includes the observed audio metadata.
 This is not yet a general-purpose decoder/resampler or a resumable upload
 protocol. WAV container validation is not a substitute for listening/quality
 checks, and rights declarations still require human review.
+
+
+## Dataset ingestion status
+
+Use the authenticated endpoint:
+
+```http
+GET /datasets/<dataset-id>/status
+Authorization: Bearer <API_TOKEN>
+```
+
+The response lists each manifest item and reports `missing`, `ingested`,
+`receipt_unreadable`, `receipt_invalid`, `receipt_mismatch`, or
+`object_missing`. It includes aggregate item, ingested and missing counts.
+The endpoint cross-checks receipt identity, digest and expected content-addressed
+object key against the manifest; it does not decode audio again or certify
+audio quality or licensing. A receipt is considered ingested only while its
+corresponding object exists.
