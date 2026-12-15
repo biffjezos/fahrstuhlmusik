@@ -1,4 +1,7 @@
+mod model_registry;
+
 use anyhow::{anyhow, Result};
+use model_registry::{ModelRegistry, ModelType};
 use axum::{
     extract::{rejection::JsonRejection, State},
     http::{HeaderMap, HeaderValue, StatusCode},
@@ -310,6 +313,7 @@ struct AppState {
     gpu: Arc<GpuEngine>,
     token: Option<String>,
     path: PathBuf,
+    registry: Arc<ModelRegistry>,
 }
 
 fn authorized(headers: &HeaderMap, token: &Option<String>) -> bool {
@@ -321,6 +325,10 @@ fn authorized(headers: &HeaderMap, token: &Option<String>) -> bool {
             .map(|v| v == format!("Bearer {t}"))
             .unwrap_or(false),
     }
+}
+
+async fn model_types() -> Json<Vec<model_registry::ModelTypeInfo>> {
+    Json(ModelRegistry::default().list())
 }
 
 async fn health(State(s): State<AppState>) -> Json<serde_json::Value> {
@@ -423,6 +431,10 @@ async fn train(
         return StatusCode::UNAUTHORIZED.into_response();
     }
 
+    if let Err(error) = s.registry.resolve(ModelType::SpectralAnalysis) {
+        return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_TYPE_UNAVAILABLE", error);
+    }
+
     if req.frames.len() < 2 || req.frames.len() > 50000 {
         return api_error(StatusCode::BAD_REQUEST, "INVALID_FRAME_COUNT", "Expected 2..50000 frames");
     }
@@ -512,6 +524,10 @@ async fn generate(
         return StatusCode::UNAUTHORIZED.into_response();
     }
 
+    if let Err(error) = s.registry.resolve(ModelType::SpectralAnalysis) {
+        return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_TYPE_UNAVAILABLE", error);
+    }
+
     let model = s.model.read().await.clone();
 
     if model.frames_learned == 0 {
@@ -572,6 +588,7 @@ async fn main() -> Result<()> {
         gpu,
         token: std::env::var("API_TOKEN").ok(),
         path,
+        registry: Arc::new(ModelRegistry::default()),
     };
 
     let allowed_origin = std::env::var("ALLOWED_ORIGIN")
@@ -596,6 +613,7 @@ async fn main() -> Result<()> {
 
     let app = Router::new()
         .route("/health", get(health))
+        .route("/model-types", get(model_types))
         .route("/model", get(model_get).post(model_post))
         .route("/train", post(train))
         .route("/generate", post(generate))
