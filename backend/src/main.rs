@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     fs,
-    path::{Path, PathBuf},
+    path::{Path as FsPath, PathBuf},
     process::Command,
     sync::Arc,
 };
@@ -1025,7 +1025,7 @@ async fn start_full_song_training(
     let resume = request.resume;
     let python = std::env::var("CODEC_PYTHON").unwrap_or_else(|_| "python3".to_owned());
     let device = std::env::var("CODEC_DEVICE").unwrap_or_else(|_| "auto".to_owned());
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("python/neural_training_worker.py");
+    let script = FsPath::new(env!("CARGO_MANIFEST_DIR")).join("python/neural_training_worker.py");
     tokio::task::spawn_blocking(move || {
         let output = Command::new(python).arg(script)
             .arg("--artifact").arg(worker_artifact)
