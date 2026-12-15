@@ -104,7 +104,6 @@ fn mulaw8(sample: i16) -> i16 {
 fn evaluate_candidate(
     path: &Path,
     item_id: &str,
-    candidate: &'static str,
     quantize: fn(i16) -> i16,
 ) -> Result<(Accumulator, std::time::Duration)> {
     let file = fs::File::open(path)?;
@@ -126,8 +125,8 @@ fn evaluate_candidate(
 }
 
 fn evaluate_wav(path: &Path, item_id: &str, split: String, source_digest: String, canonical_digest: String) -> Result<ItemEvaluation> {
-    let (linear, linear_elapsed) = evaluate_candidate(path, item_id, "linear-pcm8-baseline-v1", linear_pcm8)?;
-    let (mulaw, mulaw_elapsed) = evaluate_candidate(path, item_id, "mu-law8-baseline-v1", mulaw8)?;
+    let (linear, linear_elapsed) = evaluate_candidate(path, item_id, linear_pcm8)?;
+    let (mulaw, mulaw_elapsed) = evaluate_candidate(path, item_id, mulaw8)?;
     let sample_count = linear.samples;
     if mulaw.samples != sample_count {
         return Err(anyhow!("Codec baseline passes produced inconsistent sample counts for item '{item_id}'."));
