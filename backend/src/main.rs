@@ -11,7 +11,7 @@ mod generator_architecture;
 mod sequence_packing;
 mod codec_training_data;
 mod neural_artifact;
-mod neural_runtime;
+pub mod neural_runtime;
 
 use dataset_manifest::DatasetManifest;
 
