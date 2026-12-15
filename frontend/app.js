@@ -27,8 +27,8 @@ function getSettings() {
   }
 }
 
-$("backendUrl").value = backend;
-$("backendToken").value = token;
+if ($("backendUrl")) $("backendUrl").value = backend;
+if ($("backendToken")) $("backendToken").value = token;
 
 function notify(message, type = "danger", title = "") {
   let host = $("notificationHost");
@@ -163,7 +163,7 @@ async function fetchUpdatedModel() {
   return model;
 }
 
-$("saveConnection").onclick = () => {
+if ($("saveConnection")) $("saveConnection").onclick = () => {
   backend = $("backendUrl").value.trim().replace(/\/+$/, "");
   token = $("backendToken").value.trim();
 
@@ -182,7 +182,7 @@ $("saveConnection").onclick = () => {
   if (backend) { loadModelTypes(); refreshModelLibrary(); }
 };
 
-$("checkConnection").onclick = async () => {
+if ($("checkConnection")) $("checkConnection").onclick = async () => {
   if (!backend) {
     return status(
       "connectionStatus",
