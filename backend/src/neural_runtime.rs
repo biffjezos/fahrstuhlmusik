@@ -28,7 +28,7 @@ pub fn linear(input: &Tensor, weights: &[f32], output_size: usize) -> Result<Ten
 
 /// RMSNorm over the hidden dimension, matching the epsilon used by the
 /// transitional reference implementation.
-pub fn rms_norm(input: &Tensor, weights: &[f32], epsilon: f64) -> Result<Tensor> {
+pub fn rms_norm(input: &Tensor, weights: &[f32], epsilon: f32) -> Result<Tensor> {
     let dims = input.dims();
     if dims.len() != 2 || dims[1] == 0 || weights.len() != dims[1] {
         return Err(anyhow!("Full-Song RMSNorm expects [sequence, hidden] and one scale per hidden unit."));
