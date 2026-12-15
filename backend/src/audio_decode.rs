@@ -2,6 +2,9 @@
 use anyhow::{anyhow, Result};
 use hound::{SampleFormat, WavSpec, WavWriter};
 use std::{fs::File, path::Path};
+const MAX_DECODED_AUDIO_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_DURATION_SECONDS: u64 = 3_600;
+
 use symphonia::{
     core::{
         audio::SampleBuffer,
@@ -79,13 +82,24 @@ pub fn decode_to_float_wav(source: &Path, destination: &Path) -> Result<DecodedA
         if !interleaved.len().is_multiple_of(channels as usize) {
             return Err(anyhow!("Decoder produced an incomplete audio frame."));
         }
+        let packet_frames = (interleaved.len() / channels as usize) as u64;
+        let next_frames = frames.checked_add(packet_frames)
+            .ok_or_else(|| anyhow!("Decoded audio frame count overflow."))?;
+        let decoded_bytes = next_frames
+            .saturating_mul(channels as u64)
+            .saturating_mul(std::mem::size_of::<f32>() as u64);
+        if next_frames > sample_rate as u64 * MAX_DURATION_SECONDS + sample_rate as u64 / 10
+            || decoded_bytes > MAX_DECODED_AUDIO_BYTES
+        {
+            return Err(anyhow!("Decoded audio exceeds the one-hour duration or 2 GiB staging limit."));
+        }
         for sample in interleaved {
             if !sample.is_finite() {
                 return Err(anyhow!("Audio contains a non-finite decoded sample."));
             }
             writer.write_sample(*sample)?;
         }
-        frames = frames.saturating_add((interleaved.len() / channels as usize) as u64);
+        frames = next_frames;
     }
     if frames == 0 {
         return Err(anyhow!("Audio stream contains no decoded samples."));
