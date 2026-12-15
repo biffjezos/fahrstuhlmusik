@@ -1,7 +1,6 @@
 """CPU integration tests for the Full-Song PyTorch worker."""
 from __future__ import annotations
 
-import hashlib
 import json
 import subprocess
 import sys
