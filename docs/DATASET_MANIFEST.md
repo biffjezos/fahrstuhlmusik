@@ -102,3 +102,22 @@ decode audio, inspect embedded metadata, prove licensing, or yet verify that
 the digest matches an item in a previously submitted manifest. The receipt is
 the durable link between dataset/item IDs and the verified object. Keep rights
 evidence and complete human review before training.
+
+
+## Manifest-bound WAV uploads
+
+Submit a valid manifest to `POST /datasets/validate` first. The backend
+persists that validated manifest under `DATA_DIR/datasets/manifests`. Upload
+an item only when it is declared in that manifest. The request's
+`X-Content-SHA256` must match the item's declared digest, and the server
+independently recomputes the digest while streaming the body.
+
+The current ingestion prototype deliberately accepts readable WAV files only.
+It verifies the WAV sample rate, channel count and duration against the
+manifest (duration tolerance: 100 ms) before publishing the object. Unsupported
+or corrupt WAV data and metadata mismatches are rejected. Verified files remain
+content-addressed; the response includes the observed audio metadata.
+
+This is not yet a general-purpose decoder/resampler or a resumable upload
+protocol. WAV container validation is not a substitute for listening/quality
+checks, and rights declarations still require human review.
