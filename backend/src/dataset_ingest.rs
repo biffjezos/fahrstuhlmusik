@@ -93,6 +93,22 @@ pub async fn create_upload_session(root: &Path, dataset_id: &str, item: &Dataset
     Ok(session)
 }
 
+pub async fn upload_progress(root: &Path, dataset_id: &str, item_id: &str, upload_id: &str) -> Result<UploadProgress> {
+    let dir = upload_dir(root, dataset_id, item_id, upload_id)?;
+    let _lock = lock_upload(&dir).await?;
+    let session = read_upload_session(&dir).await?;
+    if session.dataset_id != dataset_id || session.item_id != item_id || session.upload_id != upload_id {
+        return Err(anyhow!("Upload session identity does not match request."));
+    }
+    let part = dir.join("payload.part");
+    let actual = fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
+    if actual < session.offset {
+        return Err(anyhow!("Upload staging file is shorter than its committed offset."));
+    }
+    Ok(UploadProgress { upload_id: upload_id.to_owned(), offset: session.offset,
+        chunk_size: session.chunk_size, max_bytes: session.max_bytes })
+}
+
 /// Append exactly the next chunk. The persisted offset is the resume cursor.
 pub async fn append_upload_chunk(root: &Path, dataset_id: &str, item_id: &str, upload_id: &str, offset: u64, bytes: Bytes) -> Result<UploadProgress> {
     if bytes.is_empty() || bytes.len() > UPLOAD_CHUNK_BYTES {
