@@ -49,17 +49,18 @@ These are the model-critical tasks. Complete them in order where dependencies re
 - [x] Add a Python encode/decode worker pinned to `encodec==0.1.1`; PyTorch/torchaudio wheels remain deployment-specific.
 - [x] Add the Rust runtime adapter and authenticated `POST /datasets/:dataset_id/codec-tokens/prepare` endpoint.
 - [x] Make device selection deployment-configurable through `CODEC_DEVICE=auto|cpu|cuda` and Python selection configurable through `CODEC_PYTHON`.
+- [x] Instrument actual encode/decode jobs with model-load and operation time, end-to-end worker time, audio duration, real-time factor, audio-seconds per wall-second, token throughput, peak process RSS, device identity, CUDA peak allocated/reserved memory, and GPU utilization when available; aggregate per-dataset wall time and encode time.
 - [x] Keep PCM8/μ-law8 as optional scalar reference baselines only; they do not gate codec selection.
 - [ ] Add a stereo-preserving codec preprocessing path. Current canonical preprocessing is mono, so the first worker duplicates mono to stereo; this is a known temporary limitation before full-stereo training.
 
-No hardware benchmark is required or claimed. The initial codec and token layout are fixed so downstream architecture and training-data work can proceed consistently across machines. Hardware-specific profiling may be done later when actual deployment configurations are known.
+No comparative hardware benchmark is required or claimed. Runtime telemetry is collected during ordinary jobs on the actual selected host/device and is informational, not a codec-selection gate. The initial codec and token layout are fixed so downstream architecture and training-data work can proceed consistently across machines.
 
 ## Implemented foundation
 
 - Versioned dataset manifests, authenticated validation/persistence, WAV/FLAC/MP3/Ogg-Vorbis streaming ingestion, integrity verification, resumable uploads, and canonical mono 22.05 kHz preprocessing v2.
 - Leakage checks and deterministic group-aware split assignment; filename-derived descriptive artist/track/album metadata.
 - Versioned codec-neutral sequence-example JSONL preparation and a bounded order-preserving token sequence packer.
-- EnCodec 48 kHz discrete tokenization worker and Rust API adapter, with content-addressed FSCODEC1 token artifacts and CPU/CUDA device selection.
+- EnCodec 48 kHz discrete tokenization worker and Rust API adapter, with content-addressed FSCODEC1 token artifacts, CPU/CUDA device selection, and live encode/decode runtime/resource telemetry.
 - Optional authenticated PCM8/μ-law8 reference evaluation.
 - The existing Spectral Analysis runtime remains the only executable generator/training runtime. Neural codec tokenization is now available, but no neural generator or neural training loop has been implemented.
 
