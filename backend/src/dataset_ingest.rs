@@ -11,7 +11,7 @@ use tokio::{fs, io::AsyncWriteExt};
 pub const MAX_AUDIO_BYTES: u64 = 512 * 1024 * 1024;
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct IngestReceipt {
     pub dataset_id: String,
     pub item_id: String,
