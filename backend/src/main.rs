@@ -10,6 +10,7 @@ mod codec_runtime;
 mod generator_architecture;
 mod sequence_packing;
 mod codec_training_data;
+mod neural_artifact;
 
 use dataset_manifest::DatasetManifest;
 
@@ -111,6 +112,13 @@ impl PreprocessingConfig {
         }
         Ok(())
     }
+}
+#[derive(Deserialize)]
+struct InitializeFullSongRequest {
+    model_id: String,
+    seed: u64,
+    #[serde(default)]
+    config: Option<generator_architecture::GeneratorConfig>,
 }
 #[derive(Deserialize)]
 struct CreateTrainingSessionRequest {
@@ -929,6 +937,78 @@ async fn finalize_dataset_upload(
     }
 }
 
+async fn initialize_full_song(
+    State(s): State<AppState>, headers: HeaderMap,
+    payload: std::result::Result<Json<InitializeFullSongRequest>, JsonRejection>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    let Json(request) = match payload {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}")),
+    };
+    let root = s.dataset_dir.clone();
+    let config = request.config.unwrap_or_default();
+    match tokio::task::spawn_blocking(move || neural_artifact::initialize(&root, &request.model_id, config, request.seed)).await {
+        Ok(Ok(receipt)) => (StatusCode::CREATED, Json(receipt)).into_response(),
+        Ok(Err(error)) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "FULL_SONG_INITIALIZATION_FAILED", format!("{error:#}")),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "FULL_SONG_INITIALIZATION_TASK_FAILED", format!("{error:#}")),
+    }
+}
+
+async fn import_full_song_artifact(
+    State(s): State<AppState>, headers: HeaderMap, Path(model_id): Path<String>, body: Body,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    if model_id.is_empty() || model_id.len() > 96
+        || !model_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_ID", "Model ID contains unsupported characters.");
+    }
+    let bytes = match to_bytes(body, 512 * 1024 * 1024).await {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, "ARTIFACT_UPLOAD_FAILED", format!("{error}")),
+    };
+    let root = s.dataset_dir.clone();
+    match tokio::task::spawn_blocking(move || -> Result<neural_artifact::NeuralArtifactManifest> {
+        let directory = root.join("models").join("full-song").join(&model_id);
+        fs::create_dir_all(&directory)?;
+        let temporary = directory.join("import.fst.tmp");
+        let destination = directory.join("weights.fst");
+        fs::write(&temporary, &bytes)?;
+        let manifest = match neural_artifact::validate(&temporary, Some(&model_id)) {
+            Ok(value) => value,
+            Err(error) => { let _ = fs::remove_file(&temporary); return Err(error); }
+        };
+        fs::rename(&temporary, &destination)?;
+        Ok(manifest)
+    }).await {
+        Ok(Ok(manifest)) => Json(serde_json::json!({"imported": true, "manifest": manifest})).into_response(),
+        Ok(Err(error)) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "FULL_SONG_ARTIFACT_INVALID", format!("{error:#}")),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "FULL_SONG_ARTIFACT_IMPORT_TASK_FAILED", format!("{error:#}")),
+    }
+}
+
+async fn validate_full_song_artifact(
+    State(s): State<AppState>, headers: HeaderMap, Path(model_id): Path<String>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    if model_id.is_empty() || model_id.len() > 96
+        || !model_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_ID", "Model ID contains unsupported characters.");
+    }
+    let path = s.dataset_dir.join("models").join("full-song").join(&model_id).join("weights.fst");
+    match tokio::task::spawn_blocking(move || neural_artifact::validate(&path, Some(&model_id))).await {
+        Ok(Ok(manifest)) => Json(manifest).into_response(),
+        Ok(Err(error)) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "FULL_SONG_ARTIFACT_INVALID", format!("{error:#}")),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "FULL_SONG_ARTIFACT_VALIDATION_FAILED", format!("{error:#}")),
+    }
+}
+
 async fn full_song_architecture() -> std::result::Result<Json<generator_architecture::ArchitectureReport>, Response> {
     generator_architecture::architecture_report()
         .map(Json)
@@ -1495,6 +1575,9 @@ async fn main() -> Result<()> {
         .route("/health", get(health))
         .route("/model-types", get(model_types))
         .route("/models/full-song/architecture", get(full_song_architecture))
+        .route("/models/full-song/initialize", post(initialize_full_song))
+        .route("/models/full-song/import/:model_id", post(import_full_song_artifact))
+        .route("/models/full-song/:model_id/artifact", get(validate_full_song_artifact))
         .route("/datasets/validate", post(validate_dataset_manifest))
         .route("/datasets/:dataset_id/splits/assign", post(assign_dataset_splits))
         .route("/datasets/:dataset_id/metadata/parse-filenames", post(parse_dataset_filenames))
