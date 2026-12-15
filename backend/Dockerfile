@@ -30,6 +30,8 @@ RUN apt-get update \
         python3-venv \
     && rm -rf /var/lib/apt/lists/*
 
+COPY --from=builder /src/python /src/python
+
 # Install a self-contained Python environment for the transitional EnCodec
 # and Full-Song workers. Override PYTORCH_INDEX_URL for a different supported
 # CPU/CUDA wheel channel when building a deployment image.
@@ -54,8 +56,6 @@ WORKDIR /app
 COPY --from=builder \
     /src/target/release/trip-hop-backend \
     /app/trip-hop-backend
-COPY --from=builder /src/python /src/python
-
 # Normalize the entrypoint line endings and permissions.
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
