@@ -128,6 +128,8 @@ impl DatasetManifest {
 
 
 /// Assign deterministic, leakage-resistant splits while keeping each artist group intact.
+/// Uses seeded SHA-256 ordering and greedily balances item counts against the requested ratios.
+/// Every split receives at least one independent group when at least three groups exist.
 /// Items without an artist ID are grouped by their audio digest, so duplicate audio
 /// cannot be assigned to different splits. At least three independent groups are required.
 pub fn assign_splits(
@@ -338,107 +340,5 @@ mod tests {
         let mut value = manifest();
         value.manifest_version += 1;
         assert!(value.validate().unwrap_err().contains("Unsupported dataset manifest"));
-    }
-}
-
-
-/// Assign deterministic group-aware splits before manifest validation.
-///
-/// Items with the same non-empty `metadata.artist_id` are assigned together;
-/// items without an artist ID are grouped by their source audio digest.
-/// The thresholds are integer basis points (10,000 = 100%). This helper does
-/// not establish artist identity or rights; callers must supply trustworthy
-/// metadata and review the resulting split counts.
-pub fn assign_grouped_splits(
-    items: &mut [DatasetItem],
-    seed: &str,
-    train_basis_points: u16,
-    validation_basis_points: u16,
-) -> Result<(), String> {
-    if seed.trim().is_empty() {
-        return Err("Split assignment seed must not be empty.".into());
-    }
-    if train_basis_points == 0
-        || validation_basis_points == 0
-        || u32::from(train_basis_points) + u32::from(validation_basis_points) >= 10_000
-    {
-        return Err("Train and validation proportions must be non-zero and sum to less than 10000 basis points.".into());
-    }
-
-    let train_end = u32::from(train_basis_points);
-    let validation_end = train_end + u32::from(validation_basis_points);
-    let mut group_splits = HashMap::<String, DatasetSplit>::new();
-
-    for item in items {
-        let group = match item.metadata.get("artist_id") {
-            Some(value) if !value.trim().is_empty() => {
-                format!("artist:{}", value.trim().to_lowercase())
-            }
-            _ => format!("audio:{}", item.audio_sha256.to_ascii_lowercase()),
-        };
-        let split = *group_splits.entry(group.clone()).or_insert_with(|| {
-            use sha2::{Digest, Sha256};
-            let mut hasher = Sha256::new();
-            hasher.update(seed.as_bytes());
-            hasher.update([0]);
-            hasher.update(group.as_bytes());
-            let digest = hasher.finalize();
-            let bucket = u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]) % 10_000;
-            if bucket < train_end {
-                DatasetSplit::Train
-            } else if bucket < validation_end {
-                DatasetSplit::Validation
-            } else {
-                DatasetSplit::Test
-            }
-        });
-        item.split = split;
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod split_assignment_tests {
-    use super::*;
-
-    fn item(id: &str, digest: char, artist: Option<&str>) -> DatasetItem {
-        let mut metadata = HashMap::new();
-        if let Some(artist) = artist {
-            metadata.insert("artist_id".into(), artist.into());
-        }
-        DatasetItem {
-            item_id: id.into(),
-            audio_sha256: digest.to_string().repeat(64),
-            duration_ms: 180_000,
-            sample_rate: 44_100,
-            channels: 2,
-            split: DatasetSplit::Train,
-            provenance: "Reviewed source record".into(),
-            rights_basis: "Documented permission".into(),
-            metadata,
-        }
-    }
-
-    #[test]
-    fn assignment_is_deterministic_and_keeps_artist_groups_together() {
-        let mut first = vec![
-            item("a-1", 'a', Some("Artist A")),
-            item("a-2", 'b', Some(" artist a ")),
-            item("b-1", 'c', Some("Artist B")),
-            item("solo", 'd', None),
-        ];
-        let mut second = first.clone();
-        assign_grouped_splits(&mut first, "corpus-v1", 8000, 1000).unwrap();
-        assign_grouped_splits(&mut second, "corpus-v1", 8000, 1000).unwrap();
-        assert_eq!(first, second);
-        assert_eq!(first[0].split, first[1].split);
-    }
-
-    #[test]
-    fn assignment_rejects_invalid_proportions_and_empty_seed() {
-        let mut items = vec![item("one", 'a', None)];
-        assert!(assign_grouped_splits(&mut items, " ", 8000, 1000).is_err());
-        assert!(assign_grouped_splits(&mut items, "seed", 0, 1000).is_err());
-        assert!(assign_grouped_splits(&mut items, "seed", 8000, 2000).is_err());
     }
 }
