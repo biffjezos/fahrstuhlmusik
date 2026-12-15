@@ -240,4 +240,31 @@ mod tests {
     #[test] fn special_tokens_are_outside_codec_vocabulary() {
         assert_eq!(BOS_TOKEN, 1024); assert_eq!(EOS_TOKEN, 1025); assert_eq!(PAD_TOKEN, 1026);
     }
+
+    #[test]
+    fn parses_fscodec_codebook_major_payload_into_frame_major_tokens() {
+        let path = std::env::temp_dir().join(format!("fscodec-order-{}.fsc", std::process::id()));
+        let header = serde_json::json!({
+            "format_version":1,"codec_id":"facebook/encodec_48khz","codec_package":"encodec==0.1.1",
+            "sample_rate":48000,"channels":2,"bandwidth_kbps":6.0,"codebook_size":1024,
+            "codebook_count":4,"frame_rate":150,"segment_seconds":1.0,"overlap_fraction":0.01,
+            "normalization":"per-segment-rms-scale","original_sample_count":640,
+            "segments":[{"frame_count":2,"scale":1.0}],"token_frame_count":2
+        });
+        let encoded = serde_json::to_vec(&header).unwrap();
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"FSCODEC1");
+        bytes.extend_from_slice(&(encoded.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&encoded);
+        // Codebook-major values: book0=[0,1], book1=[10,11], ...
+        for book in 0..4u16 {
+            for frame in 0..2u16 {
+                bytes.extend_from_slice(&(book * 10 + frame).to_le_bytes());
+            }
+        }
+        fs::write(&path, bytes).unwrap();
+        let (_, segments) = parse_container(&path).unwrap();
+        assert_eq!(segments[0], vec![[0, 10, 20, 30], [1, 11, 21, 31]]);
+        let _ = fs::remove_file(path);
+    }
 }
