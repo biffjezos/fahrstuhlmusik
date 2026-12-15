@@ -65,7 +65,7 @@ Task 1 is complete: the selected codec, versioned token layout, decoder input po
 - [x] Expose the architecture report at `GET /models/full-song/architecture`.
 - [x] Document the architecture, reference dimensions, estimate limitations, and what is not yet implemented.
 
-Task 2 is complete as an architecture/configuration specification. The model's tensor operations, memory-update kernels, conditioning targets, training data masks, optimizer, training loop, and runtime resource preflight remain implementation work in Tasks 3–5. The reference profile is device-independent and is not a hardware recommendation.
+Task 2 is complete as an architecture/configuration specification. The architecture's training-example masks and conditioning alignment are now defined in Task 3; native artifacts are implemented in Task 4; PyTorch tensor operations, memory updates, optimizer, training loop, and runtime preflight are being implemented and validated in Task 5. The reference profile is device-independent and is not a hardware recommendation.
 
 ### Milestone 1, Task 3 progress — complete: EnCodec training examples
 
@@ -111,7 +111,7 @@ Task 5 is not yet complete against its acceptance criteria. The code path is imp
 - Native FSTENSOR1 Full-Song float32 artifact format, deterministic seeded initialization, SHA-256/compatibility validation, and authenticated initialize/import/validate APIs.
 - EnCodec-specific FSCODEC1 validation and persisted 2-second, four-codebook training examples with BOS/EOS, masks, split isolation, conditioning, segment metadata, and recurrent-memory boundary markers.
 - Optional authenticated PCM8/μ-law8 reference evaluation.
-- The existing Spectral Analysis runtime remains the only executable generator/training runtime. Neural codec tokenization is now available, but no neural generator or neural training loop has been implemented.
+- Spectral Analysis remains the only model registered in the generic runtime/library UI. Full-Song now has a dedicated experimental PyTorch training API and worker, but it is not integrated into the generic model registry or frontend, and neural inference/decoding is not implemented.
 
 ## Explicitly on hold
 
