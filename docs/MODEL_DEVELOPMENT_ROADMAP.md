@@ -27,6 +27,10 @@ The target is convincing, coherent long-form music. "Studio quality" is an evalu
 
 **Progress (2026-12-15):** A versioned dataset-manifest contract exists in `backend/src/dataset_manifest.rs`, with unit tests for required fields, hash shape, duplicate IDs, cross-split duplicate content, and required splits. The authenticated `POST /datasets/validate` endpoint now validates submitted manifests and returns corpus/split summaries. The request contract is documented in `docs/DATASET_MANIFEST.md`. These checks validate declarations only: the server does not yet ingest audio, recompute hashes, decode/tokenize files, or verify license claims. The manifest is not wired into preprocessing or training.
 
+
+
+**Additional progress (2026-12-15):** Added authenticated raw-audio upload at `POST /datasets/:dataset_id/items/:item_id/audio`. It streams request chunks to disk while computing SHA-256, rejects empty uploads and digest mismatches, caps each item at 512 MiB, stores verified bytes by content hash, and writes a per-item receipt under `DATA_DIR/datasets/records`. Unit tests cover safe IDs, digest validation, successful storage and mismatch rejection. See `docs/DATASET_MANIFEST.md`. This is a byte-ingestion slice only: it does not yet cross-check uploads against a submitted manifest, decode/resample audio, or resume interrupted uploads.
+
 **Still open:** The neural audio representation, codec/tokenizer, model architecture, conditioning schema, and target-hardware benchmark have not been selected. Do not treat this step as complete.
 
 - Evaluate practical audio representations for long-form music generation, including compatible neural audio codecs/tokenizers and their decoding requirements. Select one supported representation for the first implementation rather than building several at once.
@@ -134,10 +138,11 @@ Step 1 is **in progress**. The first metadata manifest contract and its unit tes
 
 - [x] Add an initial versioned, rights-aware dataset manifest schema and validation tests.
 - [x] Expose authenticated metadata validation and document the manifest request/response contract.
+- [x] Add bounded streaming audio upload with SHA-256 verification, content-addressed storage and durable item receipts.
 - [ ] Select and prototype the neural audio representation, architecture and data contract.
 - [ ] Implement binary neural artifacts, initialization and supported import.
 - [ ] Implement real neural GPU training runtime and resumable jobs.
-- [ ] Implement reproducible dataset ingestion and preprocessing.
+- [ ] Connect upload receipts to validated manifest entries; add manifest-digest enforcement, audio decoding, resampling/channel normalization, and resumable preprocessing.
 - [ ] Implement neural inference, codec decoding and long-form generation.
 - [ ] Integrate the complete neural lifecycle into the UI.
 - [ ] Complete supported-hardware, end-to-end and listening validation.
