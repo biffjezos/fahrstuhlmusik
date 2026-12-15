@@ -412,6 +412,7 @@ $("train").onclick = async () => {
   }
 
   const selectedModelType = $("trainingModelType").value;
+  const selectedTrainingModelId = $("trainingModelSelect")?.value || "";
   const settings = getSettings();
   let trainingSessionId;
   const totalFrames = prepared.frames.length;
@@ -422,6 +423,14 @@ $("train").onclick = async () => {
   let completedFrames = 0;
 
   try {
+    if (selectedTrainingModelId) {
+      status("trainStatus", "Loading the selected model into the active training slot...");
+      const activateResponse = await fetch(`${backend}/models/${encodeURIComponent(selectedTrainingModelId)}/activate`, {
+        method: "POST",
+        headers: headers(false)
+      });
+      if (!activateResponse.ok) throw await responseError(activateResponse, "Could not activate selected training model");
+    }
     const sessionResponse = await fetch(`${backend}/training-sessions`, {
       method: "POST",
       headers: headers(),
@@ -724,15 +733,29 @@ async function refreshModelLibrary() {
     const response = await libraryRequest("/models");
     const models = await response.json();
     const trainedSelect = $("trainedModelSelect");
+    const trainingSelect = $("trainingModelSelect");
     const previousSelection = trainedSelect.value;
+    const previousTrainingSelection = trainingSelect.value;
+    trainingSelect.replaceChildren();
+    const defaultTrainingOption = document.createElement("option");
+    defaultTrainingOption.value = "";
+    defaultTrainingOption.textContent = "Default active model (new training)";
+    trainingSelect.appendChild(defaultTrainingOption);
     trainedSelect.replaceChildren();
     for (const model of models) {
       if (model.type !== "spectral_analysis") continue;
+      const trainingOption = document.createElement("option");
+      trainingOption.value = model.model_id;
+      trainingOption.textContent = `${model.name} · ${model.model_id}${model.active ? " · Active" : ""}`;
+      trainingSelect.appendChild(trainingOption);
       const option = document.createElement("option");
       option.value = model.model_id;
       option.textContent = `${model.name} · ${model.model_id}${model.active ? " · Active" : ""}`;
       option.selected = model.active || model.model_id === previousSelection;
       trainedSelect.appendChild(option);
+    }
+    if ([...trainingSelect.options].some(option => option.value === previousTrainingSelection)) {
+      trainingSelect.value = previousTrainingSelection;
     }
     if (!trainedSelect.options.length) {
       const option = document.createElement("option");
@@ -798,7 +821,7 @@ async function refreshModelLibrary() {
       }));
       item.append(info, actions); host.appendChild(item);
     }
-    libraryMessage(`${models.length} model(s) in library.`);
+    libraryMessage(`${models.length} model(s) in library. Training selection is limited to model types supported by this backend.`);
   } catch (error) { libraryMessage(error.message, true); }
   finally { $("refreshModels").disabled = false; }
 }
