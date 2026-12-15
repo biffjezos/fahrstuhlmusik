@@ -1,14 +1,25 @@
-# Vast.ai deployment template
+# Vast.ai GPU deployment
 
-1. Build/push the backend image from `backend/` to a container registry.
-2. In Vast.ai, create a template using that image.
-3. Select a CUDA-capable GPU instance and enable the NVIDIA runtime.
+1. Build and publish the backend image from `backend/Dockerfile`. Use the image tag from the successful GitHub Actions image-build run.
+2. Create a Vast.ai template using the published image.
+3. Select an NVIDIA CUDA-capable GPU and enable the NVIDIA runtime.
 4. Expose TCP port `8080`.
-5. Set `PORT=8080`, `DATA_DIR=/app/data`, and a strong random `API_TOKEN`.
-6. Mount persistent volume storage at `/app/data`.
-7. Set instance to `public`
-7. Start the instance and use its HTTPS reverse proxy or put a TLS reverse proxy in front of port 8080.
+5. Mount persistent storage at `/app/data`.
+6. Copy every setting from `template.env` into the Vast.ai template. Replace:
+   - `API_TOKEN` with a long random application secret.
+   - `ALLOWED_ORIGIN` with the exact GitHub Pages origin (scheme + host only, no path or trailing slash).
+7. Keep `CODEC_DEVICE=cuda`. CPU fallback is not supported.
+8. With `CLOUDFLARE_TUNNEL=quick`, the entrypoint starts a temporary Cloudflare tunnel and prints the public HTTPS URL in the instance log. If you use your own HTTPS reverse proxy, set `CLOUDFLARE_TUNNEL` to an empty value and configure the proxy to reach port 8080.
+9. Start the instance. Enter the printed backend URL and the same application `API_TOKEN` in the frontend.
 
-The app's browser field expects the backend URL and the **application API token**. Do not put a Vast.ai account API token in the browser. A Vast.ai account token is a control-plane credential and should remain server-side.
+## Environment variables
 
-This is a reproducible deployment recipe, not a pre-created Vast.ai template ID. The image must first be built and published to a registry you control.
+- `PORT`: HTTP port (8080).
+- `DATA_DIR`: persistent application data path (/app/data).
+- `API_TOKEN`: application bearer token; not your Vast.ai account API key.
+- `ALLOWED_ORIGIN`: exact browser frontend origin; required by the backend CORS configuration.
+- `CLOUDFLARE_TUNNEL`: `quick` for a temporary Cloudflare URL, or empty when using your own HTTPS proxy.
+- `CODEC_DEVICE`: must be `cuda`.
+- `CODEC_PYTHON`: Python interpreter installed in the image (/opt/venv/bin/python).
+
+The backend image packages the Rust CUDA server and the EnCodec/Full-Song Python workers. The image build validates imports and Python syntax, but deployment still needs a real Vast.ai GPU smoke test. Keep `/app/data` persistent so datasets, model artifacts and training checkpoints survive instance restarts.
