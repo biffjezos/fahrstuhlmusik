@@ -1,5 +1,6 @@
 mod model_registry;
 mod model_library;
+mod dataset_manifest;
 
 use anyhow::{anyhow, Result};
 use model_registry::{ModelArtifact, ModelRegistry, ModelType, TrainingMetadata, CURRENT_FORMAT_VERSION};
