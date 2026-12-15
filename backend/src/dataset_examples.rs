@@ -5,11 +5,12 @@
 use crate::{audio_preprocess, dataset_manifest::{DatasetManifest, DatasetItem}};
 use anyhow::{anyhow, Context, Result};
 use serde::Serialize;
-use std::{collections::BTreeMap, fs, io::Write, path::{Path, PathBuf}};
+use std::{fs, io::Write, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
+
+static EXAMPLE_WRITE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub const EXAMPLE_SCHEMA_VERSION: u32 = 1;
 pub const WINDOW_SECONDS: u64 = 10;
-pub const CONDITIONING_KEYS: [&str; 5] = ["genre", "mood", "key", "instrumentation", "tempo_bpm"];
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ConditioningMetadata {
@@ -131,7 +132,8 @@ pub fn prepare_examples(root: &Path, manifest: &DatasetManifest) -> Result<Prepa
     fs::create_dir_all(&directory)?;
     let relative_path = format!("examples/{dataset_id}/sequence-examples-v{EXAMPLE_SCHEMA_VERSION}.jsonl");
     let destination: PathBuf = root.join(&relative_path);
-    let temporary = directory.join(format!(".sequence-examples-{}-{}.tmp", std::process::id(), window_count));
+    let counter = EXAMPLE_WRITE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temporary = directory.join(format!(".sequence-examples-{}-{}-{}.tmp", std::process::id(), window_count, counter));
     let file = fs::OpenOptions::new().write(true).create_new(true).open(&temporary)?;
     let mut writer = std::io::BufWriter::new(file);
     for example in &examples {
