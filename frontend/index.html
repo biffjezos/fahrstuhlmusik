@@ -1,177 +1,229 @@
-
 <!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Trip-Hop Lab</title>
+  <meta name="theme-color" content="#10110f">
+  <title>Fahrstuhlmusik — Music Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-  <link href="./styles.css" rel="stylesheet">
+  <link href="./styles.css?v=20261215-studio1" rel="stylesheet">
 </head>
 <body>
-<nav class="navbar navbar-dark bg-dark">
-  <div class="container">
-    <span class="navbar-brand">Trip-Hop Lab</span>
-    <div class="d-flex align-items-center gap-3">
-      <a class="link-light small" href="./initialize.html">Initialize model</a>
-      <a class="link-light small" href="./settings.html">Settings</a>
-      <span class="small text-secondary">spectral music workshop</span>
+<div class="app-shell">
+  <aside class="sidebar">
+    <a class="brand" href="./index.html"><span class="brand-mark">f<span>m</span></span><span>fahrstuhl<span class="brand-light">musik</span></span></a>
+    <div class="workspace-label">WORKSPACE</div>
+    <nav class="side-nav" aria-label="Main navigation">
+      <a class="active" href="#studio"><span class="nav-icon">◈</span> Studio</a>
+      <a href="#datasets"><span class="nav-icon">▤</span> Datasets</a>
+      <a href="#training"><span class="nav-icon">⌁</span> Training</a>
+      <a href="#models"><span class="nav-icon">◫</span> Model library</a>
+      <a href="#pipeline"><span class="nav-icon">⌘</span> Pipeline</a>
+    </nav>
+    <div class="workspace-label side-bottom-label">CONFIGURATION</div>
+    <nav class="side-nav">
+      <a href="./settings.html"><span class="nav-icon">⚙</span> Settings</a>
+      <a href="./initialize.html"><span class="nav-icon">✳</span> Baseline initializer</a>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="status-orb"></div>
+      <div><strong>Experimental studio</strong><small>Neural workflow in progress</small></div>
     </div>
-  </div>
-</nav>
+  </aside>
 
-<main class="container py-4">
-  <header class="mb-4">
-    <h1 class="h3">Train a continuous sound</h1>
-    <p class="text-secondary">A small experimental trip-hop / dub / downtempo music model.</p>
-  </header>
+  <main class="main-content">
+    <header class="topbar">
+      <div class="crumb">WORKSPACE <span>/</span> MUSIC STUDIO</div>
+      <div class="topbar-actions">
+        <span class="version-chip">BUILD · EXPERIMENTAL</span>
+        <a class="icon-link" href="./settings.html" aria-label="Settings">⚙</a>
+      </div>
+    </header>
 
-  <section class="card mb-3">
-    <div class="card-body">
-      <h2 class="h5">Backend connection <span class="badge text-bg-secondary">Only needed for upload and generation</span></h2>
-
-      <div class="row g-2">
-        <div class="col-md-7">
-          <label class="form-label" for="backendUrl">Backend URL</label>
-          <input id="backendUrl" class="form-control" placeholder="https://your-vast-instance.example">
+    <section id="studio" class="hero-section">
+      <div class="hero-copy">
+        <div class="eyebrow"><span class="eyebrow-line"></span> YOUR GENERATIVE AUDIO WORKSPACE</div>
+        <h1>Make something<br><em>that moves.</em></h1>
+        <p>Shape datasets, train your own music models, and turn learned patterns into sound.</p>
+        <div class="hero-actions">
+          <a class="btn-primary-custom" href="#generation">Open the studio <span>↗</span></a>
+          <a class="text-link" href="#pipeline">Explore the pipeline <span>↓</span></a>
         </div>
+      </div>
+      <div class="hero-art" aria-label="Abstract audio waveform artwork">
+        <div class="art-glow"></div><div class="art-ring ring-one"></div><div class="art-ring ring-two"></div>
+        <div class="wave-bars"><i style="--h:57px"></i><i style="--h:71px"></i><i style="--h:76px"></i><i style="--h:69px"></i><i style="--h:52px"></i><i style="--h:32px"></i><i style="--h:17px"></i><i style="--h:12px"></i><i style="--h:17px"></i><i style="--h:30px"></i><i style="--h:41px"></i><i style="--h:45px"></i><i style="--h:40px"></i><i style="--h:28px"></i><i style="--h:16px"></i><i style="--h:12px"></i><i style="--h:20px"></i><i style="--h:37px"></i><i style="--h:57px"></i><i style="--h:72px"></i><i style="--h:76px"></i><i style="--h:69px"></i><i style="--h:54px"></i><i style="--h:39px"></i><i style="--h:31px"></i><i style="--h:33px"></i><i style="--h:42px"></i><i style="--h:53px"></i><i style="--h:57px"></i><i style="--h:51px"></i><i style="--h:36px"></i><i style="--h:17px"></i><i style="--h:4px"></i><i style="--h:2px"></i><i style="--h:11px"></i><i style="--h:29px"></i><i style="--h:47px"></i><i style="--h:57px"></i><i style="--h:58px"></i><i style="--h:50px"></i><i style="--h:39px"></i><i style="--h:32px"></i></div>
+        <div class="art-caption"><span>FM / 001</span><span>GENERATIVE FREQUENCIES</span></div>
+      </div>
+    </section>
 
-        <div class="col-md-5">
-          <label class="form-label" for="backendToken">Application token</label>
-          <input id="backendToken" type="password" class="form-control" placeholder="Backend API token">
+    <section class="connection-strip">
+      <div class="connection-title"><span class="connection-dot"></span><div><strong>Backend connection</strong><small id="connectionStatus">Not connected · configure your GPU backend to train or generate.</small></div></div>
+      <div class="connection-fields">
+        <input id="backendUrl" class="form-control" placeholder="https://your-backend.example" aria-label="Backend URL">
+        <input id="backendToken" class="form-control" type="password" placeholder="API token" aria-label="API token">
+        <button id="saveConnection" class="btn-quiet">Save</button>
+        <button id="checkConnection" class="btn-outline-custom">Test connection</button>
+      </div>
+    </section>
+
+    <section class="section-block" id="generation">
+      <div class="section-heading">
+        <div><div class="eyebrow">01 / CREATE</div><h2>Generation studio</h2><p>Choose a trained model and render an audio sketch.</p></div>
+        <span class="section-note">CURRENTLY AVAILABLE · SPECTRAL BASELINE</span>
+      </div>
+      <div class="studio-grid">
+        <div class="panel generation-panel">
+          <div class="panel-top"><span class="panel-kicker">RENDER ENGINE</span><span class="live-pill"><i></i> READY WHEN CONNECTED</span></div>
+          <label class="field-label" for="trainedModelSelect">Model</label>
+          <select id="trainedModelSelect" class="form-select dark-input"><option value="">Connect to backend and load model library</option></select>
+          <div class="generation-settings">
+            <div><span class="field-label">Duration</span><strong id="durationSummary">12 sec</strong></div>
+            <div><span class="field-label">Variation</span><strong id="temperatureSummary">0.8</strong></div>
+            <a href="./settings.html">Adjust settings ↗</a>
+          </div>
+          <button id="generate" class="btn-generate">Generate audio <span>↗</span></button>
+          <div id="generateStatus" class="inline-status">Select a trained model to begin.</div>
+          <audio id="player" class="audio-player" controls></audio>
+          <div class="fine-print">Full-Song neural inference is not yet exposed by the backend. This renderer currently uses the registered Spectral Analysis baseline.</div>
+        </div>
+        <div class="panel visual-panel">
+          <div class="panel-kicker">SIGNAL / VISUALIZER</div>
+          <div class="visualizer"><div class="visualizer-grid"></div><div class="visualizer-wave"><i style="--h:10px"></i><i style="--h:27px"></i><i style="--h:43px"></i><i style="--h:57px"></i><i style="--h:68px"></i><i style="--h:76px"></i><i style="--h:81px"></i><i style="--h:81px"></i><i style="--h:78px"></i><i style="--h:71px"></i><i style="--h:62px"></i><i style="--h:50px"></i><i style="--h:38px"></i><i style="--h:25px"></i><i style="--h:13px"></i><i style="--h:18px"></i><i style="--h:26px"></i><i style="--h:32px"></i><i style="--h:36px"></i><i style="--h:37px"></i><i style="--h:36px"></i><i style="--h:32px"></i><i style="--h:28px"></i><i style="--h:22px"></i><i style="--h:17px"></i><i style="--h:13px"></i><i style="--h:11px"></i><i style="--h:12px"></i><i style="--h:11px"></i><i style="--h:11px"></i><i style="--h:16px"></i><i style="--h:23px"></i><i style="--h:30px"></i><i style="--h:38px"></i><i style="--h:45px"></i><i style="--h:51px"></i><i style="--h:56px"></i><i style="--h:57px"></i><i style="--h:56px"></i><i style="--h:52px"></i><i style="--h:45px"></i><i style="--h:35px"></i><i style="--h:22px"></i><i style="--h:12px"></i><i style="--h:28px"></i><i style="--h:43px"></i><i style="--h:57px"></i><i style="--h:70px"></i><i style="--h:79px"></i><i style="--h:85px"></i><i style="--h:88px"></i><i style="--h:86px"></i><i style="--h:80px"></i><i style="--h:71px"></i><i style="--h:59px"></i><i style="--h:44px"></i><i style="--h:28px"></i><i style="--h:12px"></i><i style="--h:24px"></i><i style="--h:38px"></i><i style="--h:50px"></i><i style="--h:59px"></i><i style="--h:65px"></i><i style="--h:67px"></i><i style="--h:66px"></i><i style="--h:62px"></i><i style="--h:56px"></i><i style="--h:48px"></i><i style="--h:38px"></i><i style="--h:29px"></i></div><span class="visualizer-time">00:00 <span>—</span> 00:12</span></div>
+          <div class="visual-footer"><div><small>OUTPUT FORMAT</small><strong>WAV · 22.05 kHz</strong></div><div><small>MODEL FAMILY</small><strong>Spectral Analysis</strong></div></div>
         </div>
       </div>
+    </section>
 
-      <div class="d-flex gap-2 mt-3">
-        <button id="saveConnection" class="btn btn-primary">Save connection</button>
-        <button id="checkConnection" class="btn btn-outline-secondary">Check backend</button>
+    <section id="datasets" class="section-block">
+      <div class="section-heading">
+        <div><div class="eyebrow">02 / PREPARE</div><h2>Dataset workspace</h2><p>Build a rights-aware manifest, validate it, and attach source audio.</p></div>
+        <span class="section-note">MANIFEST V1 · SHA-256 VERIFIED INGEST</span>
       </div>
-
-      <div id="connectionStatus" class="small mt-2 text-secondary">
-        Not connected. You can still preprocess music files locally.
+      <div class="panel">
+        <div class="dataset-layout">
+          <div>
+            <div class="step-number">A</div><h3>Import dataset manifest</h3>
+            <p class="panel-description">Upload a JSON manifest describing each recording, its provenance, rights basis, duration, audio digest, and train / validation / test split.</p>
+            <label class="field-label" for="datasetManifestFile">Manifest JSON</label>
+            <input id="datasetManifestFile" type="file" accept=".json,application/json" class="form-control file-input">
+            <div class="dataset-actions"><button id="validateDataset" class="btn-primary-custom" type="button">Validate manifest <span>↗</span></button><button id="refreshDataset" class="btn-outline-custom" type="button">Refresh status</button></div>
+            <div id="datasetStatus" class="inline-status">No dataset manifest loaded.</div>
+          </div>
+          <div class="dataset-upload">
+            <div class="step-number">B</div><h3>Upload source audio</h3>
+            <p class="panel-description">Select source files named with their manifest item IDs (for example <code>track_001.wav</code>). Each upload is checked against the declared SHA-256 digest.</p>
+            <label class="field-label" for="datasetAudioFiles">Audio files</label>
+            <input id="datasetAudioFiles" type="file" accept="audio/*,.wav,.flac,.mp3,.m4a" multiple class="form-control file-input">
+            <button id="uploadDatasetAudio" class="btn-outline-custom" type="button">Upload matched audio</button>
+            <div id="datasetUploadStatus" class="inline-status">Audio remains local until you upload it.</div>
+          </div>
+        </div>
+        <div class="rights-note"><span>ⓘ</span><div><strong>Rights & provenance matter.</strong> Manifest validation checks declarations and metadata, not ownership or licensing. Only train on audio you have permission to use.</div></div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <section class="card mb-3">
-    <div class="card-body">
-      <h2 class="h5">Training material</h2>
-      <div class="mb-3">
-        <label class="form-label" for="trainingModelSelect">Model to continue training</label>
-        <select id="trainingModelSelect" class="form-select" style="max-width:480px">
-          <option value="">Default active model (new training)</option>
-        </select>
-        <div class="form-text">Choose a model already stored on the server. Selecting one loads it as the active training model; imported models are never overwritten by the import operation.</div>
+    <section id="training" class="section-block">
+      <div class="section-heading">
+        <div><div class="eyebrow">03 / LEARN</div><h2>Training workbench</h2><p>Two separate paths: the existing spectral baseline and the Full-Song research pipeline.</p></div>
       </div>
-      <div class="mb-3">
-        <label class="form-label" for="trainingModelType">Model type for this training run</label>
-        <select id="trainingModelType" class="form-select" style="max-width:360px">
-          <option value="spectral_analysis">Spectral Analysis</option>
-        </select>
-        <div id="modelTypeHelp" class="form-text">Model capabilities are loaded from the backend.</div>
+      <div class="training-grid">
+        <div class="panel">
+          <div class="panel-top"><span class="panel-kicker">BASELINE TRAINER</span><span class="tag-muted">AVAILABLE</span></div>
+          <h3>Spectral Analysis</h3>
+          <p class="panel-description">A lightweight statistical baseline. Preprocessing runs locally in the browser via Rust/WASM; training runs on the backend CUDA runtime.</p>
+          <label class="field-label" for="trainingModelSelect">Continue training</label>
+          <select id="trainingModelSelect" class="form-select dark-input"><option value="">Default active model (new training)</option></select>
+          <label class="field-label mt-3" for="trainingModelType">Model type</label>
+          <select id="trainingModelType" class="form-select dark-input"><option value="spectral_analysis">Spectral Analysis</option></select>
+          <div id="modelTypeHelp" class="small-muted mt-2">Model capabilities are loaded from the backend.</div>
+          <label class="field-label mt-3" for="musicFiles">Training audio</label>
+          <input id="musicFiles" class="form-control file-input" type="file" accept=".mp3,.mp4,.m4a,.mp4a,.mp4v,audio/*,video/mp4" multiple>
+          <div class="button-row"><button id="preprocess" class="btn-outline-custom">Preprocess locally</button><button id="train" class="btn-primary-custom" disabled>Preprocess files first</button></div>
+          <div id="preprocessStatus" class="inline-status">No files selected.</div>
+          <div id="trainStatus" class="inline-status">Connect backend and preprocess audio to train.</div>
+          <div class="progress custom-progress" role="progressbar" aria-label="Preprocessing progress"><div id="progress" class="progress-bar" style="width:0%"></div></div>
+        </div>
+        <div class="panel neural-panel">
+          <div class="panel-top"><span class="panel-kicker">NEURAL TRAINER</span><span class="tag-experimental">RESEARCH PREVIEW</span></div>
+          <h3>Full-Song Transformer</h3>
+          <p class="panel-description">Four EnCodec codebooks, long-context causal Transformer, recurrent memory, and resumable training jobs.</p>
+          <div class="architecture-stats" id="architectureSummary">
+            <div><small>CODEC</small><strong>EnCodec · 48 kHz</strong></div>
+            <div><small>CODEBOOKS</small><strong>4 × 1,024</strong></div>
+            <div><small>FRAME RATE</small><strong>150 fps</strong></div>
+          </div>
+          <div class="form-grid">
+            <div><label class="field-label" for="fullSongModelId">Model ID</label><input id="fullSongModelId" class="form-control dark-input" value="full-song-experiment-01"></div>
+            <div><label class="field-label" for="fullSongSeed">Initialization seed</label><input id="fullSongSeed" class="form-control dark-input" type="number" min="0" value="42"></div>
+            <div><label class="field-label" for="fullSongDatasetId">Dataset ID</label><input id="fullSongDatasetId" class="form-control dark-input" placeholder="dataset identifier"></div>
+            <div><label class="field-label" for="fullSongEpochs">Epochs</label><input id="fullSongEpochs" class="form-control dark-input" type="number" min="1" max="100" value="1"></div>
+            <div><label class="field-label" for="fullSongLearningRate">Learning rate</label><input id="fullSongLearningRate" class="form-control dark-input" type="number" min="0.0000001" max="0.01" step="0.00001" value="0.0001"></div>
+            <div><label class="field-label" for="fullSongJobId">Resume job ID (optional)</label><input id="fullSongJobId" class="form-control dark-input" placeholder="Existing job ID"></div>
+          </div>
+          <div class="button-row">
+            <button id="initializeFullSong" class="btn-outline-custom" type="button">Initialize model</button>
+            <button id="startFullSongTraining" class="btn-primary-custom" type="button">Start training <span>↗</span></button>
+          </div>
+          <div class="button-row secondary-row">
+            <label class="check-line"><input id="resumeFullSong" type="checkbox"> Resume from checkpoint</label>
+            <button id="cancelFullSongTraining" class="btn-danger-quiet" type="button" disabled>Cancel job</button>
+            <button id="refreshFullSongJob" class="btn-quiet" type="button">Refresh job</button>
+          </div>
+          <div id="fullSongStatus" class="inline-status">Initialize a model and prepare EnCodec training examples before starting a job.</div>
+          <div class="job-metrics" id="fullSongJobMetrics"><div><small>STATE</small><strong>—</strong></div><div><small>STEP</small><strong>—</strong></div><div><small>LOSS</small><strong>—</strong></div></div>
+          <div class="pipeline-warning">Training currently uses the Python reference worker. Burn-native training and Python/Rust parity validation are still in progress.</div>
+        </div>
       </div>
+    </section>
 
-      <p class="small text-secondary">
-        Supported by the browser's audio decoder: MP3, MP4, M4A, MP4V.
-        Only audio is used. Preprocessing runs locally in this browser;
-        files are not uploaded during this step.
-      </p>
-
-      <input id="musicFiles" class="form-control" type="file"
-             accept=".mp3,.mp4,.m4a,.mp4a,.mp4v,audio/*,video/mp4" multiple>
-
-      <div class="mt-3 d-flex gap-2 align-items-center flex-wrap">
-        <button id="preprocess" class="btn btn-primary">Preprocess files locally</button>
-        <button id="train" class="btn btn-success" disabled>Preprocess files first</button>
+    <section id="pipeline" class="section-block">
+      <div class="section-heading">
+        <div><div class="eyebrow">04 / PIPELINE</div><h2>From audio to model</h2><p>The Full-Song data path, with each stage explicit and inspectable.</p></div>
       </div>
-
-      <div id="preprocessStatus" class="small mt-2 text-secondary">
-        No files selected.
+      <div class="pipeline-panel panel">
+        <div class="pipeline-step"><span class="pipeline-index">01</span><div><strong>Manifest & rights review</strong><p>Validate dataset metadata, source provenance, permissions, and split isolation.</p></div><span class="pipeline-state">READY</span></div>
+        <div class="pipeline-step"><span class="pipeline-index">02</span><div><strong>Verified audio ingestion</strong><p>Upload source audio against manifest SHA-256 digests; server stores content-addressed objects.</p></div><span class="pipeline-state">READY</span></div>
+        <div class="pipeline-step"><span class="pipeline-index">03</span><div><strong>EnCodec tokenization</strong><p>Encode stereo 48 kHz audio into four discrete codebooks using the pinned EnCodec v1 format.</p></div><span class="pipeline-state">PYTHON WORKER</span></div>
+        <div class="pipeline-step"><span class="pipeline-index">04</span><div><strong>Training example packing</strong><p>Build frame-major chunks with shifted labels, attention masks, loss masks, segment metadata, and memory boundaries.</p></div><span class="pipeline-state">AVAILABLE</span></div>
+        <div class="pipeline-step"><span class="pipeline-index">05</span><div><strong>Transformer training</strong><p>Train the Full-Song model, track job status, and resume from durable checkpoints.</p></div><span class="pipeline-state">MIGRATION IN PROGRESS</span></div>
+        <div class="pipeline-step"><span class="pipeline-index">06</span><div><strong>Generation & evaluation</strong><p>Compare Python and Rust outputs, validate audio quality, then expose neural generation.</p></div><span class="pipeline-state">NOT YET EXPOSED</span></div>
       </div>
-
-      <div id="trainStatus" class="small mt-2 text-secondary">
-        Preprocess files first. Backend details are only needed for upload/training.
+      <div class="panel pipeline-tools">
+        <div><span class="panel-kicker">DATA PREPARATION ACTIONS</span><h3>Prepare training examples</h3><p class="panel-description">After audio is uploaded and tokenized, pack the token artifacts into split-isolated Full-Song training chunks.</p></div>
+        <div class="pipeline-tool-actions"><button id="tokenizeDataset" class="btn-outline-custom" type="button">Run EnCodec tokenization</button><button id="prepareCodecExamples" class="btn-primary-custom" type="button">Pack training examples <span>↗</span></button></div>
+        <div id="pipelineStatus" class="inline-status">Choose and validate a dataset to enable these actions.</div>
       </div>
+    </section>
 
-      <div class="progress mt-3" role="progressbar" aria-label="Preprocessing progress">
-        <div id="progress" class="progress-bar" style="width:0%"></div>
+    <section id="models" class="section-block">
+      <div class="section-heading">
+        <div><div class="eyebrow">05 / ASSETS</div><h2>Model library</h2><p>Keep snapshots, import artifacts, and switch between compatible baseline models.</p></div>
+        <button id="refreshModels" class="btn-outline-custom" type="button">↻ Refresh library</button>
       </div>
-    </div>
-  </section>
-
-  <section class="card mb-3">
-    <div class="card-body">
-      <h2 class="h5">Generate</h2>
-
-      <p class="small text-secondary">
-        Generation duration and variation are configured on the
-        <a href="./settings.html">Settings page</a>.
-      </p>
-      <div class="mb-3">
-        <label class="form-label" for="trainedModelSelect">Trained model to generate with</label>
-        <select id="trainedModelSelect" class="form-select" style="max-width:480px">
-          <option value="">Connect to the backend and load the model library</option>
-        </select>
+      <div class="panel">
+        <div class="library-actions">
+          <div><label class="field-label" for="snapshotModelName">Save active model as a new snapshot</label><div class="input-action"><input id="snapshotModelName" class="form-control dark-input" type="text" maxlength="160" placeholder="Name this model"><button id="saveModelSnapshot" class="btn-outline-custom">Save snapshot</button></div></div>
+          <div><label class="field-label" for="libraryModelFile">Import a model artifact</label><div class="input-action"><input id="libraryModelFile" class="form-control file-input" type="file" accept=".json,application/json"><button id="importLibraryModel" class="btn-outline-custom">Import</button></div></div>
+        </div>
+        <div id="libraryStatus" class="inline-status">Connect to the backend to view stored models.</div>
+        <div id="modelLibraryList" class="model-list" aria-live="polite"></div>
+        <div class="model-io">
+          <div><span class="field-label">Legacy artifact export / import</span><p class="panel-description">Portable JSON model files for the Spectral Analysis baseline.</p></div>
+          <div class="input-action"><button id="saveModel" class="btn-quiet">Export active model</button><input id="modelFile" class="form-control file-input" type="file" accept=".json,application/json"><button id="loadModel" class="btn-quiet">Upload</button></div>
+          <div id="modelStatus" class="inline-status">Connect the backend to save or load models.</div>
+        </div>
       </div>
-      <button id="generate" class="btn btn-success">Generate audio</button>
+    </section>
 
-      <audio id="player" class="w-100 mt-3" controls></audio>
-
-      <div id="generateStatus" class="small mt-2 text-secondary">
-        Ready to generate music.
-      </div>
-
-      <h3 class="h6 mt-4">Model checkpoints</h3>
-
-      <div class="d-flex gap-2 flex-wrap align-items-center">
-        <button id="saveModel" class="btn btn-outline-primary">
-          Save model to file
-        </button>
-
-        <input id="modelFile"
-               class="form-control"
-               style="max-width:360px"
-               type="file"
-               accept=".json,application/json">
-
-        <button id="loadModel" class="btn btn-outline-success">
-          Upload model
-        </button>
-      </div>
-
-      <div id="modelStatus" class="small text-secondary mt-2">
-        Connect the backend to save or load models.
-      </div>
-    </div>
-  </section>
-
-
-  <section class="card mb-3">
-    <div class="card-body">
-      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
-        <div><h2 class="h5 mb-1">Model library</h2><p class="small text-secondary mb-0">Keep multiple compatible trained models, switch the active model, and import or export portable model artifacts. Only registered model formats can be loaded for training or generation.</p></div>
-        <button id="refreshModels" class="btn btn-outline-secondary btn-sm">Refresh library</button>
-      </div>
-      <div class="d-flex gap-2 align-items-center flex-wrap mt-3">
-        <input id="snapshotModelName" class="form-control" style="max-width:260px" type="text" maxlength="160" placeholder="Name this trained model">
-        <button id="saveModelSnapshot" class="btn btn-outline-success">Save active model as new</button>
-      </div>
-      <div class="d-flex gap-2 align-items-center flex-wrap mt-2">
-        <input id="libraryModelFile" class="form-control" style="max-width:360px" type="file" accept=".json,application/json">
-        <button id="importLibraryModel" class="btn btn-outline-primary">Import model</button>
-      </div>
-      <div id="libraryStatus" class="small text-secondary mt-2">Connect to the backend to view stored models.</div>
-      <div id="modelLibraryList" class="list-group mt-3" aria-live="polite"></div>
-    </div>
-  </section>
-
-  <footer class="small text-secondary">
-    Use only audio you have the rights to process.
-    This baseline does not reproduce a source track intentionally.
-  </footer>
-</main>
-
+    <footer class="app-footer"><span>FAHRSTUHLMUSIK / EXPERIMENTAL MUSIC GENERATION</span><span>Built for curious ears and reproducible experiments.</span></footer>
+  </main>
+</div>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script type="module" src="./app.js?v=20261215-model-select4"></script>
+<script type="module" src="./studio.js?v=20261215-studio1"></script>
 </body>
 </html>
