@@ -1,3 +1,4 @@
+
 <!doctype html>
 <html lang="en">
 <head>
@@ -52,29 +53,29 @@
       <audio id="player" class="w-100 mt-3" controls></audio>
       <h3 class="h6 mt-4">Model checkpoints</h3>
 
-<div class="d-flex gap-2 flex-wrap align-items-center">
-  <button id="saveModel" class="btn btn-outline-primary">
-    Save model to file
-  </button>
+      <div class="d-flex gap-2 flex-wrap align-items-center">
+        <button id="saveModel" class="btn btn-outline-primary">
+          Save model to file
+        </button>
 
-  <input id="modelFile"
-         class="form-control"
-         style="max-width:360px"
-         type="file"
-         accept=".json,application/json">
+        <input id="modelFile"
+               class="form-control"
+               style="max-width:360px"
+               type="file"
+               accept=".json,application/json">
 
-  <button id="loadModel" class="btn btn-outline-success">
-    Upload model
-  </button>
-</div>
+        <button id="loadModel" class="btn btn-outline-success">
+          Upload model
+        </button>
+      </div>
 
-<div id="modelStatus" class="small text-secondary mt-2">
-  Connect the backend to save or load models.
-</div>
+      <div id="modelStatus" class="small text-secondary mt-2">
+        Connect the backend to save or load models.
+      </div>
     </div>
   </section>
   <footer class="small text-secondary">Use only audio you have the rights to process. This baseline does not reproduce a source track intentionally.</footer>
 </main>
-<script type="module" src="./app.js"></script>
+<script type="module" src="./app.js?v=20261215-authfix"></script>
 </body>
 </html>
