@@ -40,7 +40,7 @@ These are the model-critical tasks. Complete them in order where dependencies re
 - **Milestone 2:** not started.
 - **Milestone 3:** not started.
 - **Active engineering tasks:** 9, grouped into the three milestones above.
-- **Current task:** Milestone 1, Task 4 — versioned neural artifacts and initialization/import.
+- **Current task:** Milestone 1, Task 5 — real neural GPU training runtime.
 
 ### Milestone 1, Task 1 progress — complete: learned codec selected and integrated
 
@@ -78,6 +78,16 @@ Task 2 is complete as an architecture/configuration specification. The model's t
 
 Task 3 is complete as a validated codec-specific example format and packer. The endpoint accepts tokenization receipt references from the caller; it re-verifies source identity and token artifact SHA-256 before parsing. It writes ordered examples grouped by split. These JSONL examples are a durable training-data contract, not yet a tensor loader or train/validation batching implementation. Chunk-level memory state must be computed by the model during sequential training; it is not precomputed as labels.
 
+### Milestone 1, Task 4 progress — complete: versioned neural artifacts
+
+- [x] Add the non-executable FSTENSOR1 binary container with a bounded JSON manifest and little-endian float32 payload; no pickle or arbitrary code deserialization.
+- [x] Bind artifacts to the Full-Song architecture ID/config, EnCodec codec/version, tensor schema, parameter count, payload length, initialization seed/scheme, and SHA-256.
+- [x] Add deterministic seeded initialization with bounded parameter counts and atomic publication of the artifact.
+- [x] Add streaming payload integrity/length validation and compatibility checks, plus authenticated initialization, binary import, and artifact validation endpoints.
+- [x] Add regression tests for deterministic initialization, architecture compatibility, wrong model identity, and payload corruption.
+
+Task 4 is complete for the initial native FSTENSOR1 format and float32 parameter tensor. Endpoints: `POST /models/full-song/initialize`, `POST /models/full-song/import/:model_id` (raw FSTENSOR1 bytes), and `GET /models/full-song/:model_id/artifact`. The current artifact schema stores a single flat parameter tensor; named per-layer tensor layouts, float16/bfloat16 serialization, external PyTorch/safetensors import, and UI integration remain unsupported and must not be implied.
+
 ## Implemented foundation
 
 - Versioned dataset manifests, authenticated validation/persistence, WAV/FLAC/MP3/Ogg-Vorbis streaming ingestion, integrity verification, resumable uploads, and canonical mono 22.05 kHz preprocessing v2.
@@ -85,6 +95,7 @@ Task 3 is complete as a validated codec-specific example format and packer. The 
 - Versioned codec-neutral sequence-example JSONL preparation and a bounded order-preserving token sequence packer.
 - EnCodec 48 kHz discrete tokenization worker and Rust API adapter, with content-addressed FSCODEC1 token artifacts, source-stereo preservation, CPU/CUDA device selection, and live encode/decode runtime/resource telemetry.
 - Versioned Full-Song causal frame-Transformer architecture contract, configuration validation, parameter/resource estimates, and read-only architecture report API.
+- Native FSTENSOR1 Full-Song float32 artifact format, deterministic seeded initialization, SHA-256/compatibility validation, and authenticated initialize/import/validate APIs.
 - EnCodec-specific FSCODEC1 validation and persisted 2-second, four-codebook training examples with BOS/EOS, masks, split isolation, conditioning, segment metadata, and recurrent-memory boundary markers.
 - Optional authenticated PCM8/μ-law8 reference evaluation.
 - The existing Spectral Analysis runtime remains the only executable generator/training runtime. Neural codec tokenization is now available, but no neural generator or neural training loop has been implemented.
