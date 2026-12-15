@@ -30,7 +30,7 @@ class NeuralTrainingWorkerTests(unittest.TestCase):
             "hidden_size": 128,
             "attention_heads": 8,
             "feed_forward_size": 256,
-            "context_frames": 300,
+            "context_frames": 600,
             "chunk_frames": 300,
             "memory_tokens": 8,
             "precision": "float32",
