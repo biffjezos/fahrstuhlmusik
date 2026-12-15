@@ -37,7 +37,7 @@ Remaining work:
 - Define the first integrated neural generator: sequence modeling over the selected representation, metadata conditioning (e.g. genre, mood, tempo, key, instrumentation, duration), context strategy, positional/temporal handling, and long-form continuation.
 - Specify the architecture configuration schema and derive parameter counts from the architecture. Benchmark small configurations before choosing a larger target.
 - Define supported dtypes/precision modes, inference and training memory estimates, maximum context/sequence lengths, batch constraints, and minimum hardware requirements.
-- Complete the data contract: audio decoding, canonical sample format, codec tokenization, sequence packing, metadata normalization, rights/provenance, duplicate detection, and train/validation/test split construction. Manifest validation now rejects cross-split duplicate audio and, when `metadata.artist_id` is supplied, cross-split artist leakage. Regression tests cover case/whitespace normalization, multiple recordings by one artist in a single split, and missing IDs; split generation and reliable artist identity remain open.
+- Complete the data contract: audio decoding, canonical sample format, codec tokenization, sequence packing, metadata normalization, rights/provenance, duplicate detection, and train/validation/test split construction. Manifest validation now rejects cross-split duplicate audio and, when `metadata.artist_id` is supplied, cross-split artist leakage. Regression tests cover case/whitespace normalization, multiple recordings by one artist in a single split, and missing IDs; split assignment now has a deterministic seed-based helper, but reliable artist identity, corpus-specific split review, and verification that all splits have adequate representation remain open.
 - Establish evaluation for coherence, diversity, conditioning adherence, artifacts, and complete-song structure. Include human listening evaluation; automated metrics alone are insufficient.
 - Record architecture and representation decisions, licenses/dependencies, preprocessing versions, and benchmark results.
 
@@ -150,11 +150,12 @@ This checklist is the concise status summary. Detailed requirements and acceptan
 - [x] Manifest persistence and manifest-bound source upload with digest verification.
 - [x] WAV payload validation, durable receipts, and corpus integrity/status reporting.
 - [x] Manifest-level leakage guard: identical audio cannot cross splits; optional `metadata.artist_id` values are normalized and constrained to one split.
+- [x] Deterministic split assignment helper: seed-based SHA-256 bucketing, artist-group isolation, audio-digest fallback when artist identity is absent, configurable train/validation proportions, and regression tests.
 - [x] Deterministic backend split-assignment helper: artist-grouped, seed-stable assignment with configurable ratios and regression tests (not yet exposed as an API workflow).
 - [x] Resumable source upload protocol v1.
 - [x] Deterministic canonical WAV preprocessing v1 with immutable source preservation.
 - [ ] Select and benchmark the neural codec/tokenizer and generator architecture on a rights-cleared evaluation set.
-- [ ] Define and prototype tokenized training examples, conditioning metadata, sequence packing, and leakage-resistant splits.
+- [ ] Define and prototype tokenized training examples, conditioning metadata, sequence packing, and corpus-reviewed leakage-resistant splits.
 - [ ] Implement versioned binary neural artifacts, initialization, and supported import.
 - [ ] Implement the real neural GPU training runtime, job lifecycle, checkpointing, and resume.
 - [ ] Complete general codec decoding, preprocessing orchestration, metadata normalization, tokenization, and abandoned-session cleanup.
