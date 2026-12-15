@@ -106,7 +106,11 @@ async function assignInitialSplits(items, seed) {
   const ordered = await Promise.all([...groups.entries()].map(async ([key, group]) => ({
     key, group, orderHash: await sha256Text(`${seed}${key}`)
   })));
-  ordered.sort((a,b) => b.group.length - a.group.length || a.orderHash.localeCompare(b.orderHash));
+  ordered.sort((a,b) => {
+    const sizeOrder = b.group.length - a.group.length;
+    if (sizeOrder) return sizeOrder;
+    return a.orderHash < b.orderHash ? -1 : a.orderHash > b.orderHash ? 1 : 0;
+  });
   const targets = [0.8, 0.1, 0.1].map(ratio => items.length * ratio);
   const counts = [0, 0, 0];
   const splitNames = ["train", "validation", "test"];
