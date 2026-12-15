@@ -12,8 +12,15 @@ $("backendUrl").value = backend;
 $("backendToken").value = token;
 
 function status(id, message, bad = false) {
-  $(id).textContent = message;
-  $(id).className = `small mt-2 ${bad ? "text-danger" : "text-secondary"}`;
+  const element = $(id);
+
+  if (!element) {
+    console.error(`Missing HTML element: #${id}. Message: ${message}`);
+    return;
+  }
+
+  element.textContent = message;
+  element.className = `small mt-2 ${bad ? "text-danger" : "text-secondary"}`;
 }
 
 function headers(json = true) {
@@ -450,7 +457,7 @@ $("generate").onclick = async () => {
 
     status("generateStatus", "Generated WAV audio received and playing.");
   } catch (error) {
-    status("generateStatus", error.message, true);
+    status("generateStatus", `Generation failed: ${error.message}`, true);
   } finally {
     $("generate").disabled = false;
   }
