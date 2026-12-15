@@ -91,8 +91,9 @@ through the packet-streaming Symphonia decoder. It verifies the decoded sample
 rate, channel count, and duration against the manifest (duration tolerance:
 100 ms), consumes the full stream, and rejects unsupported codecs/containers,
 truncated or malformed packets, incomplete frames, and non-finite decoded
-samples. Decoding is incremental; a full decoded recording is not retained in
-memory. Verified source bytes remain unchanged and content-addressed; the
+samples. Decoding is incremental and bounded to a maximum one-hour duration
+(with the existing 100 ms manifest tolerance) and 2 GiB of temporary float-WAV
+staging; a full recording is never retained in memory. Verified source bytes remain unchanged and content-addressed; the
 response records the validated source metadata. This validation pass does not
 rewrite or normalize the uploaded source.
 
@@ -198,7 +199,8 @@ Version `mono-22050-sinc32-v2` applies these fixed rules:
   nearest integer from the source frame count and sample-rate ratio.
 - Clamp only at final PCM quantization; no peak normalization or compression.
 
-The resampler keeps a bounded input window rather than loading the full
+The decoder processes bounded packets and caps temporary decoded staging at
+2 GiB. The resampler keeps a bounded input window rather than loading the full
 recording into memory. Repeated preprocessing of the same source with the same
 version produces the same derivative digest. A future change to coefficients,
 channel policy, quantization or output format must use a new version identifier.
