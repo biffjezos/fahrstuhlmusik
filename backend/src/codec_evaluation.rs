@@ -101,7 +101,12 @@ fn mulaw8(sample: i16) -> i16 {
     (expanded * 32_768.0).round().clamp(-32_768.0, 32_767.0) as i16
 }
 
-fn evaluate_wav(path: &Path, item_id: &str, split: String, source_digest: String, canonical_digest: String) -> Result<ItemEvaluation> {
+fn evaluate_candidate(
+    path: &Path,
+    item_id: &str,
+    candidate: &'static str,
+    quantize: fn(i16) -> i16,
+) -> Result<(Accumulator, std::time::Duration)> {
     let file = fs::File::open(path)?;
     let mut reader = WavReader::new(BufReader::new(file))?;
     let spec = reader.spec();
@@ -110,27 +115,36 @@ fn evaluate_wav(path: &Path, item_id: &str, split: String, source_digest: String
         return Err(anyhow!("Canonical audio for item '{item_id}' is not mono 22.05 kHz signed-16-bit PCM."));
     }
     let started = Instant::now();
-    let mut linear = Accumulator::default();
-    let mut mulaw = Accumulator::default();
+    let mut accumulator = Accumulator::default();
     for sample in reader.samples::<i16>() {
         let original = sample.with_context(|| format!("Could not decode canonical WAV for item '{item_id}'"))?;
-        linear.push(original, linear_pcm8(original));
-        mulaw.push(original, mulaw8(original));
+        accumulator.push(original, quantize(original));
     }
     let elapsed = started.elapsed();
-    if linear.samples == 0 { return Err(anyhow!("Canonical WAV for item '{item_id}' contains no samples.")); }
-    let duration_ms = linear.samples.saturating_mul(1000) / u64::from(spec.sample_rate);
+    if accumulator.samples == 0 { return Err(anyhow!("Canonical WAV for item '{item_id}' contains no samples.")); }
+    Ok((accumulator, elapsed))
+}
+
+fn evaluate_wav(path: &Path, item_id: &str, split: String, source_digest: String, canonical_digest: String) -> Result<ItemEvaluation> {
+    let (linear, linear_elapsed) = evaluate_candidate(path, item_id, "linear-pcm8-baseline-v1", linear_pcm8)?;
+    let (mulaw, mulaw_elapsed) = evaluate_candidate(path, item_id, "mu-law8-baseline-v1", mulaw8)?;
+    let sample_count = linear.samples;
+    if mulaw.samples != sample_count {
+        return Err(anyhow!("Codec baseline passes produced inconsistent sample counts for item '{item_id}'."));
+    }
+    let sample_rate = audio_preprocess::CANONICAL_SAMPLE_RATE;
+    let duration_ms = sample_count.saturating_mul(1000) / u64::from(sample_rate);
     Ok(ItemEvaluation {
         item_id: item_id.to_owned(),
         split,
         source_sha256: source_digest,
         canonical_audio_sha256: canonical_digest,
-        sample_rate: spec.sample_rate,
-        sample_count: linear.samples,
+        sample_rate,
+        sample_count,
         duration_ms,
         candidates: vec![
-            linear.metrics("linear-pcm8-baseline-v1", spec.sample_rate, elapsed),
-            mulaw.metrics("mu-law8-baseline-v1", spec.sample_rate, elapsed),
+            linear.metrics("linear-pcm8-baseline-v1", sample_rate, linear_elapsed),
+            mulaw.metrics("mu-law8-baseline-v1", sample_rate, mulaw_elapsed),
         ],
     })
 }
