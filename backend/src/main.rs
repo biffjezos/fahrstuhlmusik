@@ -147,6 +147,7 @@ struct ParseFilenameMetadataItem {
     filename: String,
     kind: dataset_manifest::FilenameKind,
 }
+#[derive(Deserialize)]
 struct AssignDatasetSplitsRequest {
     seed: String,
     train_ratio: f64,
@@ -603,7 +604,6 @@ async fn parse_dataset_filenames(
     })).into_response()
 }
 
-#[axum::debug_handler]
 async fn assign_dataset_splits(
     State(s): State<AppState>,
     headers: HeaderMap,
