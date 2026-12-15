@@ -289,7 +289,7 @@ def main():
                     logits, next_memory = model.forward(example["input_ids"], memory)
                     mask = torch.as_tensor(example["loss_mask"], dtype=torch.float32, device=device)
                     labels = torch.as_tensor(example["labels"], dtype=torch.long, device=device)
-                    labels = torch.where(mask.bool(), labels, torch.zeros_like(labels))
+                    labels = torch.where(mask.bool().unsqueeze(-1), labels, torch.zeros_like(labels))
                     values = [F.cross_entropy(logits[b].reshape(-1, VOCAB), labels[:, b], reduction="none") for b in range(CODEBOOKS)]
                     val_total += float((sum((v * mask).sum() / mask.sum().clamp_min(1.0) for v in values) / CODEBOOKS).cpu())
                     val_count += 1
