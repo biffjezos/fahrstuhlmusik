@@ -2,6 +2,8 @@ mod model_registry;
 mod model_library;
 mod dataset_manifest;
 
+use dataset_manifest::DatasetManifest;
+
 use anyhow::{anyhow, Result};
 use model_registry::{ModelArtifact, ModelRegistry, ModelType, TrainingMetadata, CURRENT_FORMAT_VERSION};
 use model_library::ModelLibrary;
@@ -477,6 +479,51 @@ fn authorized(headers: &HeaderMap, token: &Option<String>) -> bool {
             .map(|v| v == format!("Bearer {t}"))
             .unwrap_or(false),
     }
+}
+
+async fn validate_dataset_manifest(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    payload: std::result::Result<Json<DatasetManifest>, JsonRejection>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    let Json(manifest) = match payload {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}")),
+    };
+    if let Err(error) = manifest.validate() {
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_DATASET_MANIFEST", error);
+    }
+
+    let mut train_items = 0usize;
+    let mut validation_items = 0usize;
+    let mut test_items = 0usize;
+    let mut total_duration_ms = 0u64;
+    for item in &manifest.items {
+        total_duration_ms = total_duration_ms.saturating_add(item.duration_ms);
+        match item.split {
+            dataset_manifest::DatasetSplit::Train => train_items += 1,
+            dataset_manifest::DatasetSplit::Validation => validation_items += 1,
+            dataset_manifest::DatasetSplit::Test => test_items += 1,
+        }
+    }
+
+    Json(serde_json::json!({
+        "valid": true,
+        "manifest_version": manifest.manifest_version,
+        "dataset_id": manifest.dataset_id,
+        "item_count": manifest.items.len(),
+        "total_duration_ms": total_duration_ms,
+        "splits": {
+            "train": train_items,
+            "validation": validation_items,
+            "test": test_items
+        },
+        "rights_review_required": true,
+        "note": "Validation checks declarations and metadata only; it does not verify licenses or inspect audio bytes."
+    })).into_response()
 }
 
 async fn model_types() -> Json<Vec<model_registry::ModelTypeInfo>> {
@@ -1033,6 +1080,7 @@ async fn main() -> Result<()> {
     let app = Router::new()
         .route("/health", get(health))
         .route("/model-types", get(model_types))
+        .route("/datasets/validate", post(validate_dataset_manifest))
         .route("/training-sessions", post(create_training_session))
         .route("/model", get(model_get).post(model_post))
         .route("/model/artifact", get(model_artifact_get))
