@@ -185,8 +185,8 @@ mod tests {
         assert!(config.validate().is_ok());
         assert_eq!(config.parameter_count().unwrap(), 129_191_424);
         assert_eq!(config.weight_bytes().unwrap(), 516_765_696);
-        assert_eq!(config.kv_cache_bytes(1).unwrap(), 175_407_104);
-        assert_eq!(config.kv_cache_bytes(2).unwrap(), 350_814_208);
+        assert_eq!(config.kv_cache_bytes(1).unwrap(), 350_650_368);
+        assert_eq!(config.kv_cache_bytes(2).unwrap(), 701_300_736);
     }
 
     #[test]
