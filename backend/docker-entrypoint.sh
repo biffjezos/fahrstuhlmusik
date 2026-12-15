@@ -1,69 +1,78 @@
+
 #!/usr/bin/env bash
-# The container's start: start the backend, optionally open an https address with a Cloudflare quick tunnel,
-# and keep both alive; whichever ends first ends the container with its code.
-#   TUNNEL_MODE=quick   starts `cloudflared tunnel --url http://127.0.0.1:<port>` and prints the https
-#                       address ("FAHRSTUHLMUSIK ADDRESS: https://....trycloudflare.com").
-#                       If cloudflared cannot make a tunnel within 90 s, or stops later, the container
-#                       stops with that message: no plain-http start instead.
-#   TUNNEL_MODE unset   no tunnel (the host's own https, or a plain port for a test from the same network).
-set -u
-PORT="${PORT:-8080}"
+set -Eeuo pipefail
 
-echo "========================================"
-echo "FAHRSTUHLMUSIK DIAGNOSTICS"
-echo "========================================"
-echo "Entrypoint: RUNNING"
-echo "Architecture: $(uname -m)"
-echo "Cloudflared: $(command -v cloudflared || echo MISSING)"
-echo "Backend: $(test -x /app/trip-hop-backend && echo OK || echo MISSING)"
-echo "PORT: ${PORT}"
-cloudflared --version || true
+: "${PORT:=8080}"
+: "${DATA_DIR:=/app/data}"
 
-# Backend: start it, but its not-yet-listening state is information, not a fatal error.
-# The tunnel comes up regardless; until the backend answers, requests just get a 502.
-/app/trip-hop-backend &
-srv=$!
-sleep 1
-kill -0 "$srv" 2>/dev/null || {
-    echo "START FAILED: the backend exited immediately:" >&2
-    wait "$srv" || true
-    exit 1
+mkdir -p "$DATA_DIR"
+
+tunnel_pid=""
+backend_pid=""
+
+cleanup() {
+  for p in "$backend_pid" "$tunnel_pid"; do
+    [[ -n "$p" ]] && kill "$p" 2>/dev/null || true
+  done
+  for p in "$backend_pid" "$tunnel_pid"; do
+    [[ -n "$p" ]] && wait "$p" 2>/dev/null || true
+  done
 }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-tun=""
-case "${TUNNEL_MODE:-}" in
-  "") ;;
+case "${CLOUDFLARE_TUNNEL:-}" in
+  "")
+    ;;
   quick)
     log=/tmp/cloudflared.log
-    cloudflared tunnel \
-        --no-autoupdate \
-        --loglevel info \
-        --protocol http2 \
-        --url "http://127.0.0.1:${PORT}" >"$log" 2>&1 &
-    tun=$!
+    cloudflared tunnel --no-autoupdate \
+      --url "http://127.0.0.1:${PORT}" >"$log" 2>&1 &
+    tunnel_pid=$!
     url=""
+
     for _ in $(seq 1 90); do
-      url=$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' "$log" | head -1)
-      [ -n "$url" ] && break
-      kill -0 "$tun" 2>/dev/null || { echo "START FAILED: cloudflared stopped:" >&2; tail -20 "$log" >&2; exit 1; }
+      url=$(grep -Eo \
+        'https://[a-z0-9-]+\.trycloudflare\.com' \
+        "$log" | head -1 || true)
+
+      [[ -n "$url" ]] && break
+
+      if ! kill -0 "$tunnel_pid" 2>/dev/null; then
+        echo "START FAILED: cloudflared stopped:" >&2
+        tail -20 "$log" >&2
+        exit 1
+      fi
+
       sleep 1
     done
-    [ -n "$url" ] || { echo "START FAILED: no tunnel address after 90 s:" >&2; tail -20 "$log" >&2; kill "$tun" 2>/dev/null; exit 1; }
-    echo "FAHRSTUHLMUSIK ADDRESS: $url   (open this in the browser; the backend is proxied on port ${PORT})"
+
+    if [[ -z "$url" ]]; then
+      echo "START FAILED: no tunnel address after 90 s:" >&2
+      tail -20 "$log" >&2
+      exit 1
+    fi
+
+    echo "FAHRSTUHL ADDRESS: $url"
     ;;
-  *) echo "START FAILED: TUNNEL_MODE must be empty or 'quick', not '${TUNNEL_MODE}'" >&2; exit 1 ;;
+  *)
+    echo "START FAILED: CLOUDFLARE TUNNEL must be empty or 'quick'" >&2
+    exit 1
+    ;;
 esac
 
-# whichever of the two ends first ends the container, with its code
-wait -n ${tun:+"$tun"} "$srv"
-code=$?
-if [ -n "$tun" ] && ! kill -0 "$tun" 2>/dev/null; then
-  echo "STOPPED: the tunnel ended (code $code)" >&2
-  tail -20 "$log" 2>/dev/null >&2
-elif ! kill -0 "$srv" 2>/dev/null; then
-  echo "STOPPED: the server ended (code $code)" >&2
-else
-  echo "STOPPED (code $code)" >&2
-fi
-kill "$srv" ${tun:+"$tun"} 2>/dev/null
-exit $((code == 0 ? 1 : code))
+echo "Starting Fahrstuhlmusik backend on port $PORT..."
+/app/trip-hop-backend &
+backend_pid=$!
+
+pids=("$backend_pid")
+[[ -n "$tunnel_pid" ]] && pids+=("$tunnel_pid")
+
+set +e
+wait -n "${pids[@]}"
+status=$?
+set -e
+
+echo "Backend or Cloudflare Tunnel exited (status $status)." >&2
+exit "$status"
