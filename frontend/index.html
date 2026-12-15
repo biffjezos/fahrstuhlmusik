@@ -10,47 +10,103 @@
 </head>
 <body>
 <nav class="navbar navbar-dark bg-dark">
-  <div class="container"><span class="navbar-brand">Trip-Hop Lab</span><span class="small text-secondary">spectral music workshop</span></div>
+  <div class="container">
+    <span class="navbar-brand">Trip-Hop Lab</span>
+    <span class="small text-secondary">spectral music workshop</span>
+  </div>
 </nav>
+
 <main class="container py-4">
   <header class="mb-4">
     <h1 class="h3">Train a continuous sound</h1>
     <p class="text-secondary">A small experimental trip-hop / dub / downtempo music model.</p>
   </header>
+
   <section class="card mb-3">
     <div class="card-body">
       <h2 class="h5">Backend connection <span class="badge text-bg-secondary">Only needed for upload and generation</span></h2>
+
       <div class="row g-2">
-        <div class="col-md-7"><label class="form-label" for="backendUrl">Backend URL</label><input id="backendUrl" class="form-control" placeholder="https://your-vast-instance.example"></div>
-        <div class="col-md-5"><label class="form-label" for="backendToken">Application token</label><input id="backendToken" type="password" class="form-control" placeholder="Backend API token"></div>
+        <div class="col-md-7">
+          <label class="form-label" for="backendUrl">Backend URL</label>
+          <input id="backendUrl" class="form-control" placeholder="https://your-vast-instance.example">
+        </div>
+
+        <div class="col-md-5">
+          <label class="form-label" for="backendToken">Application token</label>
+          <input id="backendToken" type="password" class="form-control" placeholder="Backend API token">
+        </div>
       </div>
-      <div class="d-flex gap-2 mt-3"><button id="saveConnection" class="btn btn-primary">Save connection</button><button id="checkConnection" class="btn btn-outline-secondary">Check backend</button></div>
-      <div id="connectionStatus" class="small mt-2 text-secondary">Not connected. You can still preprocess music files locally.</div>
+
+      <div class="d-flex gap-2 mt-3">
+        <button id="saveConnection" class="btn btn-primary">Save connection</button>
+        <button id="checkConnection" class="btn btn-outline-secondary">Check backend</button>
+      </div>
+
+      <div id="connectionStatus" class="small mt-2 text-secondary">
+        Not connected. You can still preprocess music files locally.
+      </div>
     </div>
   </section>
+
   <section class="card mb-3">
     <div class="card-body">
       <h2 class="h5">Training material</h2>
-      <p class="small text-secondary">Supported by the browser's audio decoder: MP3, MP4, M4A, MP4V. Only audio is used. Preprocessing runs locally in this browser; files are not uploaded during this step.</p>
-      <input id="musicFiles" class="form-control" type="file" accept=".mp3,.mp4,.m4a,.mp4a,.mp4v,audio/*,video/mp4" multiple>
+
+      <p class="small text-secondary">
+        Supported by the browser's audio decoder: MP3, MP4, M4A, MP4V.
+        Only audio is used. Preprocessing runs locally in this browser;
+        files are not uploaded during this step.
+      </p>
+
+      <input id="musicFiles" class="form-control" type="file"
+             accept=".mp3,.mp4,.m4a,.mp4a,.mp4v,audio/*,video/mp4" multiple>
+
       <div class="mt-3 d-flex gap-2 align-items-center flex-wrap">
         <button id="preprocess" class="btn btn-primary">Preprocess files locally</button>
         <button id="train" class="btn btn-success" disabled>Preprocess files first</button>
       </div>
-      <div id="preprocessStatus" class="small mt-2 text-secondary">No files selected.</div>
-      <div id="trainStatus" class="small mt-2 text-secondary">Preprocess files first. Backend details are only needed for upload/training.</div>
-      <div class="progress mt-3" role="progressbar" aria-label="Preprocessing progress"><div id="progress" class="progress-bar" style="width:0%"></div></div>
+
+      <div id="preprocessStatus" class="small mt-2 text-secondary">
+        No files selected.
+      </div>
+
+      <div id="trainStatus" class="small mt-2 text-secondary">
+        Preprocess files first. Backend details are only needed for upload/training.
+      </div>
+
+      <div class="progress mt-3" role="progressbar" aria-label="Preprocessing progress">
+        <div id="progress" class="progress-bar" style="width:0%"></div>
+      </div>
     </div>
   </section>
+
   <section class="card mb-3">
     <div class="card-body">
       <h2 class="h5">Generate</h2>
+
       <div class="row g-3 align-items-end">
-        <div class="col-sm-4"><label class="form-label" for="seconds">Duration (seconds)</label><input id="seconds" class="form-control" type="number" min="2" max="60" value="12"></div>
-        <div class="col-sm-4"><label class="form-label" for="temperature">Variation</label><input id="temperature" class="form-control" type="number" min="0.1" max="2" step="0.1" value="0.8"></div>
-        <div class="col-sm-4"><button id="generate" class="btn btn-success w-100">Generate audio</button></div>
+        <div class="col-sm-4">
+          <label class="form-label" for="seconds">Duration (seconds)</label>
+          <input id="seconds" class="form-control" type="number" min="2" max="60" value="12">
+        </div>
+
+        <div class="col-sm-4">
+          <label class="form-label" for="temperature">Variation</label>
+          <input id="temperature" class="form-control" type="number" min="0.1" max="2" step="0.1" value="0.8">
+        </div>
+
+        <div class="col-sm-4">
+          <button id="generate" class="btn btn-success w-100">Generate audio</button>
+        </div>
       </div>
+
       <audio id="player" class="w-100 mt-3" controls></audio>
+
+      <div id="generateStatus" class="small mt-2 text-secondary">
+        Ready to generate music.
+      </div>
+
       <h3 class="h6 mt-4">Model checkpoints</h3>
 
       <div class="d-flex gap-2 flex-wrap align-items-center">
@@ -74,8 +130,13 @@
       </div>
     </div>
   </section>
-  <footer class="small text-secondary">Use only audio you have the rights to process. This baseline does not reproduce a source track intentionally.</footer>
+
+  <footer class="small text-secondary">
+    Use only audio you have the rights to process.
+    This baseline does not reproduce a source track intentionally.
+  </footer>
 </main>
-<script type="module" src="./app.js?v=20261215-authfix"></script>
+
+<script type="module" src="./app.js?v=20261215-authfix2"></script>
 </body>
 </html>
