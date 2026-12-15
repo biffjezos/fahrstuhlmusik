@@ -40,7 +40,6 @@ pub struct ItemEvaluation {
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[derive(Debug, Clone, Serialize)]
 pub struct CodecSelectionGate {
     pub status: &'static str,
     pub production_codec_selected: bool,
@@ -68,6 +67,7 @@ fn codec_selection_gate() -> CodecSelectionGate {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
 pub struct CodecEvaluationReport {
     pub evaluation_version: u32,
     pub dataset_id: String,
