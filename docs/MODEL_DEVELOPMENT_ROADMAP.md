@@ -29,7 +29,7 @@ Convincing, coherent long-form music is the quality target. “Studio quality”
 
 ### Step 1 — Select the neural representation, architecture, and data contract
 
-**Status: in progress.** The dataset manifest, canonical WAV pipeline, codec-neutral sequence examples, scalar quantizer baselines, and a bounded 4,096-token packing prototype are implemented. The baseline packer measures token/sequence counts but does not persist training tokens. No production neural codec/tokenizer, decoder, generator architecture, or target-hardware benchmark has been selected.
+**Status: in progress.** The dataset manifest, multi-format packet-streaming audio decoder (WAV/FLAC/MP3/Ogg-Vorbis), canonical WAV pipeline, codec-neutral sequence examples, scalar quantizer baselines, and a bounded 4,096-token packing prototype are implemented. The baseline packer measures token/sequence counts but does not persist training tokens. No production neural codec/tokenizer, decoder, generator architecture, or target-hardware benchmark has been selected.
 
 Remaining work:
 
@@ -37,7 +37,7 @@ Remaining work:
 - Define the first integrated neural generator: sequence modeling over the selected representation, metadata conditioning (e.g. genre, mood, tempo, key, instrumentation, duration), context strategy, positional/temporal handling, and long-form continuation.
 - Specify the architecture configuration schema and derive parameter counts from the architecture. Benchmark small configurations before choosing a larger target.
 - Define supported dtypes/precision modes, inference and training memory estimates, maximum context/sequence lengths, batch constraints, and minimum hardware requirements.
-- Complete the data contract: audio decoding, canonical sample format, codec tokenization, sequence packing, metadata normalization, rights/provenance, duplicate detection, and train/validation/test split construction. Manifest validation now rejects cross-split duplicate audio and, when `metadata.artist_id` is supplied, cross-split artist leakage. Regression tests cover case/whitespace normalization, multiple recordings by one artist in a single split, and missing IDs; split assignment now has a deterministic, group-aware balancing helper that requires at least three independent groups and populates all three splits. Reliable artist identity, rights clearance, and human corpus/benchmark review are on hold by project decision. Filename-derived artist/title metadata is now supported for descriptive training metadata; parsed artist names are not treated as stable artist IDs.
+- Complete the data contract: broaden source decoding beyond the currently supported WAV/FLAC/MP3/Ogg-Vorbis set, canonical sample format, codec tokenization, sequence packing, metadata normalization, rights/provenance, duplicate detection, and train/validation/test split construction. Manifest validation now rejects cross-split duplicate audio and, when `metadata.artist_id` is supplied, cross-split artist leakage. Regression tests cover case/whitespace normalization, multiple recordings by one artist in a single split, and missing IDs; split assignment now has a deterministic, group-aware balancing helper that requires at least three independent groups and populates all three splits. Reliable artist identity, rights clearance, and human corpus/benchmark review are on hold by project decision. Filename-derived artist/title metadata is now supported for descriptive training metadata; parsed artist names are not treated as stable artist IDs.
 - Establish evaluation for coherence, diversity, conditioning adherence, artifacts, and complete-song structure. Include human listening evaluation; automated metrics alone are insufficient.
 - Record architecture and representation decisions, licenses/dependencies, preprocessing versions, and benchmark results.
 - [x] Parse common artist-title filenames into artist_name plus track_name or album_name, with optional version/variation and year metadata; persist through an authenticated manifest endpoint.
@@ -76,11 +76,11 @@ Acceptance criteria: on supported CUDA hardware, a small neural configuration co
 
 ### Step 4 — Complete the production data ingestion and preprocessing pipeline
 
-**Status: partially implemented.** The application has manifest-bound WAV ingestion, resumable uploads, integrity reporting, canonical WAV derivatives, codec-neutral sequence examples, scalar codec baselines, and a bounded baseline-token packing prototype. General audio decoding, production codec tokenization, persisted model-ready examples, and scalable preprocessing orchestration remain incomplete.
+**Status: partially implemented.** The application has manifest-bound streaming ingestion for WAV/FLAC/MP3/Ogg-Vorbis, resumable uploads, integrity reporting, canonical WAV derivatives, codec-neutral sequence examples, scalar codec baselines, and a bounded baseline-token packing prototype. Additional source formats, production codec tokenization, persisted model-ready examples, and scalable preprocessing orchestration remain incomplete.
 
 Remaining work:
 
-- Add broader supported audio decoding beyond the current WAV formats, with explicit format, duration, sample-rate, channel, and corruption validation.
+- Extend beyond the currently supported WAV/FLAC/MP3/Ogg-Vorbis formats as needed; retain explicit format, duration, sample-rate, channel, and corruption validation.
 - Select and implement the neural codec/tokenizer pipeline with version-pinned dependencies and reproducible settings.
 - Support streaming/chunked preprocessing so large recordings/corpora do not require one enormous browser allocation or HTTP request.
 - Store and expose source metadata, rights/provenance, preprocessing version, token counts, and per-item processing status.
@@ -140,15 +140,15 @@ The following items are implemented and covered by the repository's tests/docume
 
 - [x] Versioned dataset manifest schema and validation tests (required fields, hash shape, duplicate IDs, cross-split duplicate content, required splits, and optional artist-level split isolation).
 - [x] Authenticated `POST /datasets/validate` endpoint; validated manifests are persisted.
-- [x] Manifest-bound, bounded streaming WAV upload with SHA-256 verification, content-addressed source storage, and durable per-item receipts.
-- [x] WAV metadata validation against the manifest (sample rate, channels, duration tolerance) and full supported PCM/float payload decoding; malformed/truncated samples and non-finite float samples are rejected.
+- [x] Manifest-bound, bounded streaming audio upload (WAV/FLAC/MP3/Ogg-Vorbis) with SHA-256 verification, packet-by-packet decode validation, content-addressed source storage, and durable per-item receipts.
+- [x] Decoded audio metadata validation against the manifest (sample rate, channels, duration tolerance) across WAV/FLAC/MP3/Ogg-Vorbis; malformed packets, incomplete frames, unsupported codecs, and non-finite samples are rejected.
 - [x] Authenticated dataset status reporting that reconciles manifest entries, receipts, declared digests, and streamed source-object SHA-256 integrity.
 - [x] Resumable upload protocol v1: manifest-bound sessions, sequential 4 MiB chunks, byte-offset conflict detection, durable staging/offset metadata, resume lookup, process-restart lock recovery, and finalization through the verified ingest path.
-- [x] Canonical preprocessing v1 endpoint. It verifies the source digest and creates a separate content-addressed mono 22.05 kHz signed-16-bit WAV derivative using arithmetic-mean downmix and a 32-tap Hann-windowed sinc resampler. Processing uses a bounded sample window; source objects and receipts remain immutable. A deterministic stereo 44.1-to-22.05 kHz regression test covers metadata, frame count, and repeatability.
+- [x] Canonical preprocessing v2 endpoint. It verifies the source digest, packet-decodes supported formats to a temporary float WAV, then creates a separate content-addressed mono 22.05 kHz signed-16-bit derivative using arithmetic-mean downmix and a 32-tap Hann-windowed sinc resampler. Decoding and resampling are bounded/streamed; source objects and receipts remain immutable.
 
 Known limits of this foundation:
 
-- Canonical preprocessing v1 accepts the currently supported WAV input formats; it is not general-purpose codec decoding.
+- The decoder currently supports WAV, FLAC, MP3, and Ogg/Vorbis; it is not an exhaustive implementation of all audio containers/codecs. Canonical preprocessing v2 is versioned separately from v1 because decoded source handling changed.
 - No neural codec/tokenizer has been selected or implemented. Versioned codec-neutral sequence examples reference verified canonical audio using fixed sample-frame windows and normalized conditioning metadata. The PCM8/μ-law8 baseline evaluator now also streams candidate token IDs through a bounded 4,096-token packer and reports sequence counts; it does not persist tokens or define BOS/EOS, padding, attention masks, cross-window packing, embeddings, or model-ready tensors. These remain reference baselines, not production codecs.
 - Resumable upload sessions do not yet have expiry/garbage collection for abandoned sessions.
 - Manifest rights/provenance fields are declarations; this pipeline does not independently verify legal permission or license claims.
@@ -158,13 +158,12 @@ Known limits of this foundation:
 
 The implementation plan has seven major steps. Steps 1 and 4 are in progress/partially implemented; Steps 2, 3, 5, 6, and 7 have not started. The following list is the authoritative set of remaining active engineering tasks.
 
-**10 active tasks remain:**
+**9 active tasks remain:**
 
 1. **Select the production audio representation and neural codec/tokenizer.** Benchmark a compatible encoder/decoder on target GPU hardware with an evaluation corpus approved for that purpose. The PCM8/μ-law8 results are reference baselines only.
 2. **Select and specify the generator architecture.** Define conditioning, context/temporal strategy, long-form continuation, configuration schema, parameter counts, dtype/precision, VRAM and throughput requirements.
 3. **Complete codec-specific tokenization and training-data packing.** Convert canonical windows into persisted token sequences and packed model examples, with versioned codec identity, boundary tokens, masks, conditioning, split isolation, and validation. The current packer is only a streaming chunking prototype for scalar-baseline token IDs.
-4. **Broaden source audio decoding and validation.** Add documented formats beyond the currently supported WAV inputs, with duration, sample-rate, channel, and corruption checks.
-5. **Complete scalable preprocessing orchestration.** Add resumable/chunked processing, bounded queues/backpressure, caching, per-item processing status, and safe expiry/garbage collection of abandoned uploads and temporary data.
+4. **Complete scalable preprocessing orchestration.** Add resumable/chunked processing, bounded queues/backpressure, caching, per-item processing status, and safe expiry/garbage collection of abandoned uploads and temporary data.
 6. **Implement versioned neural artifacts and initialization/import.** Add architecture/config manifests, safe binary tensor storage, integrity/compatibility checks, seeded random initialization, and explicitly supported import.
 7. **Implement the real neural GPU training runtime.** Add forward/backward passes, optimizer updates, resource preflight, job lifecycle, progress/cancellation, durable checkpoints, and resume/recovery.
 8. **Implement neural inference and long-form generation.** Add model/codec-compatible conditioning, continuation, sampling controls, decoding, output validation, and durable generated outputs.
@@ -191,7 +190,7 @@ These are deferred project gates, not completed tasks or evidence that the corpu
 
 ## Next engineering milestone
 
-The current engineering stage is a data-contract and codec-evaluation prototype. The authenticated sequence-example endpoint creates canonical-audio-backed 10-second windows; the codec baseline endpoint compares PCM8/μ-law8 and reports streaming 4,096-token packing statistics. A bounded, order-preserving packer with buffer recycling is now implemented and tested. Next coding task: broaden audio decoding beyond WAV and strengthen preprocessing orchestration. In parallel, a production codec decision still requires a pinned learned codec/decoder, target-GPU measurements, and an evaluation corpus approved for that purpose. Rights clearance, stable artist identity, and human corpus review remain explicitly on hold; therefore no current corpus is represented as rights-cleared and no production codec decision should be inferred from baseline metrics.
+The current engineering stage is a data-contract and codec-evaluation prototype. The authenticated sequence-example endpoint creates canonical-audio-backed 10-second windows; the codec baseline endpoint compares PCM8/μ-law8 and reports streaming 4,096-token packing statistics. A bounded, order-preserving packer with buffer recycling is now implemented and tested. The next coding task is to strengthen preprocessing orchestration: resumable/chunked processing, bounded queues/backpressure, caching, per-item status, and safe expiry/garbage collection of abandoned uploads and temporary data. In parallel, a production codec decision still requires a pinned learned codec/decoder, target-GPU measurements, and an evaluation corpus approved for that purpose. Rights clearance, stable artist identity, and human corpus review remain explicitly on hold; therefore no current corpus is represented as rights-cleared and no production codec decision should be inferred from baseline metrics.
 
 ## Compute and quality policy
 
