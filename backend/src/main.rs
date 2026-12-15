@@ -5,6 +5,7 @@ mod dataset_ingest;
 mod audio_preprocess;
 mod dataset_examples;
 mod codec_evaluation;
+mod sequence_packing;
 
 use dataset_manifest::DatasetManifest;
 
