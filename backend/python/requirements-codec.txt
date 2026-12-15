@@ -2,3 +2,4 @@
 # See https://pytorch.org/get-started/locally/ for the correct wheel index.
 # EnCodec and its codec model API are pinned; hardware-specific PyTorch wheels are not.
 encodec==0.1.1
+safetensors>=0.6,<1

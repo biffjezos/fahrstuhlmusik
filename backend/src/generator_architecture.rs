@@ -1,6 +1,6 @@
 //! Versioned, device-independent architecture contract for the Full-Song generator.
-//! This describes the intended neural model; it does not claim that training or
-//! inference kernels are implemented yet.
+//! The Candle reference forward path is implemented in neural_runtime; this
+//! contract does not claim that Burn training or the complete job runtime is ready.
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 
@@ -80,6 +80,7 @@ impl GeneratorConfig {
             || !(128..=4_096).contains(&self.hidden_size)
             || self.attention_heads == 0
             || !self.hidden_size.is_multiple_of(self.attention_heads)
+            || !(self.hidden_size / self.attention_heads).is_multiple_of(2)
             || self.feed_forward_size < self.hidden_size
             || self.feed_forward_size > self.hidden_size.saturating_mul(8)
         {
@@ -88,6 +89,7 @@ impl GeneratorConfig {
         if self.chunk_frames == 0
             || self.context_frames < self.chunk_frames
             || self.context_frames > 150 * 120
+            || self.memory_tokens == 0
             || self.memory_tokens > 4_096
         {
             return Err(anyhow!("Invalid long-form context, chunk, or memory configuration."));
@@ -170,7 +172,7 @@ pub fn architecture_report() -> Result<ArchitectureReport> {
         estimated_kv_cache_bytes_batch_1,
         config,
         caveats: vec![
-            "This is an architecture/configuration contract, not an implemented neural training or inference runtime.",
+            "Candle forward primitives exist; Burn training and the complete inference/job runtime remain under implementation.",
             "The reference dimensions are a portable starting configuration, not a hardware recommendation.",
             "Memory update and conditioning targets must be represented in codec-specific training examples before training.",
             "Memory and attention cache estimates exclude activations, gradients, optimizer states, and framework overhead.",
@@ -204,6 +206,12 @@ mod tests {
             hidden_size: 770,
             ..GeneratorConfig::default()
         };
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_empty_recurrent_memory() {
+        let config = GeneratorConfig { memory_tokens: 0, ..GeneratorConfig::default() };
         assert!(config.validate().is_err());
     }
 

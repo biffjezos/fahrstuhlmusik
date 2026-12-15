@@ -9,6 +9,10 @@ mod codec_evaluation;
 mod codec_runtime;
 mod generator_architecture;
 mod sequence_packing;
+mod codec_training_data;
+mod neural_artifact;
+pub mod neural_runtime;
+pub mod burn_training;
 
 use dataset_manifest::DatasetManifest;
 
@@ -32,10 +36,17 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     fs,
-    path::PathBuf,
+    path::{Path as FsPath, PathBuf},
+    process::Command,
     sync::Arc,
 };
 use tokio::sync::RwLock;
+
+static FULL_SONG_GPU_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+struct FullSongGpuLease;
+impl Drop for FullSongGpuLease {
+    fn drop(&mut self) { FULL_SONG_GPU_BUSY.store(false, std::sync::atomic::Ordering::Release); }
+}
 use tower_http::{
     cors::{CorsLayer},
     limit::RequestBodyLimitLayer,
@@ -110,6 +121,29 @@ impl PreprocessingConfig {
         }
         Ok(())
     }
+}
+#[derive(Deserialize)]
+struct FullSongTrainingRequest {
+    model_id: String,
+    dataset_id: String,
+    #[serde(default = "default_training_epochs")]
+    epochs: u32,
+    #[serde(default = "default_training_learning_rate")]
+    learning_rate: f64,
+    #[serde(default)]
+    resume: bool,
+    #[serde(default)]
+    job_id: Option<String>,
+}
+fn default_training_epochs() -> u32 { 1 }
+fn default_training_learning_rate() -> f64 { 0.0001 }
+
+#[derive(Deserialize)]
+struct InitializeFullSongRequest {
+    model_id: String,
+    seed: u64,
+    #[serde(default)]
+    config: Option<generator_architecture::GeneratorConfig>,
 }
 #[derive(Deserialize)]
 struct CreateTrainingSessionRequest {
@@ -744,6 +778,30 @@ async fn tokenize_dataset_with_codec(
     }
 }
 
+async fn prepare_codec_training_examples(
+    State(s): State<AppState>, headers: HeaderMap,
+    Path(dataset_id): Path<String>,
+    payload: std::result::Result<Json<codec_training_data::PrepareRequest>, JsonRejection>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    let Json(request) = match payload {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}")),
+    };
+    let manifest = match dataset_ingest::load_manifest(&s.dataset_dir, &dataset_id).await {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_MANIFEST_NOT_FOUND", format!("{error:#}")),
+    };
+    let root = s.dataset_dir.clone();
+    match tokio::task::spawn_blocking(move || codec_training_data::prepare(&root, &manifest, request)).await {
+        Ok(Ok(report)) => Json(report).into_response(),
+        Ok(Err(error)) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "CODEC_TRAINING_DATA_FAILED", format!("{error:#}")),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "CODEC_TRAINING_DATA_TASK_FAILED", format!("{error:#}")),
+    }
+}
+
 async fn prepare_dataset_examples(
     State(s): State<AppState>,
     headers: HeaderMap,
@@ -901,6 +959,249 @@ async fn finalize_dataset_upload(
             (StatusCode::CREATED, Json(receipt)).into_response()
         }
         Err(error) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "UPLOAD_FINALIZE_FAILED", format!("{error:#}")),
+    }
+}
+
+fn safe_job_id(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 96
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+async fn start_full_song_training(
+    State(s): State<AppState>, headers: HeaderMap,
+    payload: std::result::Result<Json<FullSongTrainingRequest>, JsonRejection>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    let Json(request) = match payload {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}")),
+    };
+    if request.epochs == 0 || request.epochs > 100 || !request.learning_rate.is_finite()
+        || !(1e-7..=1e-2).contains(&request.learning_rate) {
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_TRAINING_CONFIG", "epochs must be 1..100 and learning_rate 1e-7..1e-2.");
+    }
+    if request.model_id.is_empty() || request.model_id.len() > 96
+        || !request.model_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_ID", "Model ID contains unsupported characters.");
+    }
+    let job_id = request.job_id.clone().unwrap_or_else(|| format!("job-{}-{}", std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));
+    if !safe_job_id(&job_id) {
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_JOB_ID", "Job ID contains unsupported characters.");
+    }
+    let manifest = match dataset_ingest::load_manifest(&s.dataset_dir, &request.dataset_id).await {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_MANIFEST_NOT_FOUND", format!("{error:#}")),
+    };
+    if let Err(error) = manifest.validate() {
+        return api_error(StatusCode::UNPROCESSABLE_ENTITY, "INVALID_DATASET_MANIFEST", format!("{error:#}"));
+    }
+    let root = s.dataset_dir.clone();
+    let artifact = root.join("models").join("full-song").join(&request.model_id).join("weights.safetensors");
+    if let Err(error) = neural_artifact::validate(&artifact, Some(&request.model_id)) {
+        return api_error(StatusCode::UNPROCESSABLE_ENTITY, "FULL_SONG_ARTIFACT_INVALID", format!("{error:#}"));
+    }
+    let examples = root.join("training-examples").join(&request.dataset_id).join("encodec-frame-examples-v1.jsonl");
+    if !examples.is_file() {
+        return api_error(StatusCode::NOT_FOUND, "TRAINING_EXAMPLES_NOT_FOUND", "Prepare EnCodec Full-Song training examples before starting training.");
+    }
+    let job_dir = root.join("training-jobs").join(&job_id);
+    if job_dir.exists() && !request.resume {
+        return api_error(StatusCode::CONFLICT, "TRAINING_JOB_EXISTS", "Use resume=true with the existing job ID or choose a new job ID.");
+    }
+    if request.resume && (!job_dir.join("checkpoint.safetensors").exists() || !job_dir.join("optimizer-state.npz").exists()) {
+        return api_error(StatusCode::CONFLICT, "TRAINING_CHECKPOINT_NOT_FOUND", "No durable checkpoint exists for this job ID.");
+    }
+    if let Err(error) = fs::create_dir_all(&job_dir) {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRAINING_JOB_CREATE_FAILED", format!("{error:#}"));
+    }
+    let _ = fs::remove_file(job_dir.join("cancel"));
+    let _ = fs::write(job_dir.join("status.json"), serde_json::json!({
+        "state":"queued", "job_id":job_id, "model_id":request.model_id,
+        "dataset_id":request.dataset_id, "epochs":request.epochs, "learning_rate":request.learning_rate
+    }).to_string());
+    let root_worker = root.clone();
+    let worker_job = job_dir.clone();
+    let worker_artifact = artifact.clone();
+    let worker_examples = examples.clone();
+    let worker_model_id = request.model_id.clone();
+    let worker_job_id = job_id.clone();
+    let epochs = request.epochs;
+    let learning_rate = request.learning_rate;
+    let resume = request.resume;
+    let python = std::env::var("CODEC_PYTHON").unwrap_or_else(|_| "python3".to_owned());
+    let device = std::env::var("CODEC_DEVICE").unwrap_or_else(|_| "auto".to_owned());
+    let script = FsPath::new(env!("CARGO_MANIFEST_DIR")).join("python/neural_training_worker.py");
+    tokio::task::spawn_blocking(move || {
+        if FULL_SONG_GPU_BUSY.compare_exchange(false, true,
+            std::sync::atomic::Ordering::AcqRel, std::sync::atomic::Ordering::Acquire).is_err() {
+            let _ = fs::write(worker_job.join("status.json"), serde_json::json!({
+                "state":"failed", "error":"Another Full-Song training job currently owns the GPU."
+            }).to_string());
+            return;
+        }
+        let _gpu_lease = FullSongGpuLease;
+        let output = Command::new(python).arg(script)
+            .arg("--artifact").arg(worker_artifact)
+            .arg("--examples").arg(worker_examples)
+            .arg("--job-dir").arg(&worker_job)
+            .arg("--epochs").arg(epochs.to_string())
+            .arg("--learning-rate").arg(learning_rate.to_string())
+            .arg("--device").arg(device)
+            .args(if resume { vec!["--resume"] } else { Vec::new() })
+            .output();
+        let status_path = worker_job.join("status.json");
+        match output {
+            Ok(result) if result.status.success() => {
+                if let Ok(bytes) = fs::read(&status_path) {
+                    if let Ok(mut status) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                        if status.get("state").and_then(|v| v.as_str()) == Some("completed") {
+                            let revision = root_worker.join("models").join("full-song").join(&worker_model_id)
+                                .join("revisions").join(&worker_job_id);
+                            let _ = fs::create_dir_all(&revision);
+                            let source = worker_job.join("final.safetensors");
+                            let destination = revision.join("weights.safetensors");
+                            if fs::copy(&source, &destination).is_ok()
+                                && neural_artifact::validate(&destination, Some(&worker_model_id)).is_ok() {
+                                status["revision_path"] = serde_json::json!(destination.to_string_lossy());
+                            } else {
+                                status["state"] = serde_json::json!("failed");
+                                status["error"] = serde_json::json!("Could not validate and publish the completed model revision.");
+                            }
+                        }
+                        let _ = fs::write(&status_path, status.to_string());
+                    }
+                }
+            }
+            Ok(result) => {
+                let detail = String::from_utf8_lossy(&result.stderr).chars().take(4000).collect::<String>();
+                let _ = fs::write(&status_path, serde_json::json!({"state":"failed","error":detail}).to_string());
+            }
+            Err(error) => {
+                let _ = fs::write(&status_path, serde_json::json!({"state":"failed","error":error.to_string()}).to_string());
+            }
+        }
+    });
+    (StatusCode::ACCEPTED, Json(serde_json::json!({
+        "job_id":job_id, "state":"queued",
+        "status_url":format!("/models/full-song/training-jobs/{job_id}")
+    }))).into_response()
+}
+
+async fn full_song_training_job_status(
+    State(s): State<AppState>, headers: HeaderMap, Path(job_id): Path<String>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    if !safe_job_id(&job_id) { return api_error(StatusCode::BAD_REQUEST, "INVALID_JOB_ID", "Invalid job ID."); }
+    let path = s.dataset_dir.join("training-jobs").join(job_id).join("status.json");
+    match tokio::fs::read(path).await {
+        Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
+            Ok(status) => Json(status).into_response(),
+            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRAINING_STATUS_INVALID", format!("{error:#}")),
+        },
+        Err(_) => api_error(StatusCode::NOT_FOUND, "TRAINING_JOB_NOT_FOUND", "Training job does not exist."),
+    }
+}
+
+async fn cancel_full_song_training_job(
+    State(s): State<AppState>, headers: HeaderMap, Path(job_id): Path<String>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    if !safe_job_id(&job_id) { return api_error(StatusCode::BAD_REQUEST, "INVALID_JOB_ID", "Invalid job ID."); }
+    let directory = s.dataset_dir.join("training-jobs").join(job_id);
+    let status_path = directory.join("status.json");
+    let bytes = match tokio::fs::read(&status_path).await {
+        Ok(value) => value,
+        Err(_) => return api_error(StatusCode::NOT_FOUND, "TRAINING_JOB_NOT_FOUND", "Training job does not exist."),
+    };
+    let status: serde_json::Value = match serde_json::from_slice(&bytes) {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRAINING_STATUS_INVALID", format!("{error:#}")),
+    };
+    if matches!(status.get("state").and_then(|v| v.as_str()), Some("completed" | "failed" | "cancelled")) {
+        return api_error(StatusCode::CONFLICT, "TRAINING_JOB_NOT_ACTIVE", "Training job is already terminal.");
+    }
+    match tokio::fs::write(directory.join("cancel"), b"cancel").await {
+        Ok(()) => Json(serde_json::json!({"cancel_requested":true})).into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRAINING_CANCEL_FAILED", format!("{error:#}")),
+    }
+}
+
+async fn initialize_full_song(
+    State(s): State<AppState>, headers: HeaderMap,
+    payload: std::result::Result<Json<InitializeFullSongRequest>, JsonRejection>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    let Json(request) = match payload {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}")),
+    };
+    let root = s.dataset_dir.clone();
+    let config = request.config.unwrap_or_default();
+    match tokio::task::spawn_blocking(move || neural_artifact::initialize(&root, &request.model_id, config, request.seed)).await {
+        Ok(Ok(receipt)) => (StatusCode::CREATED, Json(receipt)).into_response(),
+        Ok(Err(error)) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "FULL_SONG_INITIALIZATION_FAILED", format!("{error:#}")),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "FULL_SONG_INITIALIZATION_TASK_FAILED", format!("{error:#}")),
+    }
+}
+
+async fn import_full_song_artifact(
+    State(s): State<AppState>, headers: HeaderMap, Path(model_id): Path<String>, body: Body,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    if model_id.is_empty() || model_id.len() > 96
+        || !model_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_ID", "Model ID contains unsupported characters.");
+    }
+    let bytes = match to_bytes(body, 512 * 1024 * 1024).await {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, "ARTIFACT_UPLOAD_FAILED", format!("{error}")),
+    };
+    let root = s.dataset_dir.clone();
+    match tokio::task::spawn_blocking(move || -> Result<neural_artifact::NeuralArtifactManifest> {
+        let directory = root.join("models").join("full-song").join(&model_id);
+        fs::create_dir_all(&directory)?;
+        let temporary = directory.join("import.safetensors.tmp");
+        let destination = directory.join("weights.safetensors");
+        fs::write(&temporary, &bytes)?;
+        let manifest = match neural_artifact::validate(&temporary, Some(&model_id)) {
+            Ok(value) => value,
+            Err(error) => { let _ = fs::remove_file(&temporary); return Err(error); }
+        };
+        fs::rename(&temporary, &destination)?;
+        Ok(manifest)
+    }).await {
+        Ok(Ok(manifest)) => Json(serde_json::json!({"imported": true, "manifest": manifest})).into_response(),
+        Ok(Err(error)) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "FULL_SONG_ARTIFACT_INVALID", format!("{error:#}")),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "FULL_SONG_ARTIFACT_IMPORT_TASK_FAILED", format!("{error:#}")),
+    }
+}
+
+async fn validate_full_song_artifact(
+    State(s): State<AppState>, headers: HeaderMap, Path(model_id): Path<String>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    if model_id.is_empty() || model_id.len() > 96
+        || !model_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_ID", "Model ID contains unsupported characters.");
+    }
+    let path = s.dataset_dir.join("models").join("full-song").join(&model_id).join("weights.safetensors");
+    match tokio::task::spawn_blocking(move || neural_artifact::validate(&path, Some(&model_id))).await {
+        Ok(Ok(manifest)) => Json(manifest).into_response(),
+        Ok(Err(error)) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "FULL_SONG_ARTIFACT_INVALID", format!("{error:#}")),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "FULL_SONG_ARTIFACT_VALIDATION_FAILED", format!("{error:#}")),
     }
 }
 
@@ -1470,11 +1771,17 @@ async fn main() -> Result<()> {
         .route("/health", get(health))
         .route("/model-types", get(model_types))
         .route("/models/full-song/architecture", get(full_song_architecture))
+        .route("/models/full-song/train", post(start_full_song_training))
+        .route("/models/full-song/training-jobs/:job_id", get(full_song_training_job_status).post(cancel_full_song_training_job))
+        .route("/models/full-song/initialize", post(initialize_full_song))
+        .route("/models/full-song/import/:model_id", post(import_full_song_artifact))
+        .route("/models/full-song/:model_id/artifact", get(validate_full_song_artifact))
         .route("/datasets/validate", post(validate_dataset_manifest))
         .route("/datasets/:dataset_id/splits/assign", post(assign_dataset_splits))
         .route("/datasets/:dataset_id/metadata/parse-filenames", post(parse_dataset_filenames))
         .route("/datasets/:dataset_id/status", get(dataset_status))
         .route("/datasets/:dataset_id/examples/prepare", post(prepare_dataset_examples))
+        .route("/datasets/:dataset_id/codec-training-examples/prepare", post(prepare_codec_training_examples))
         .route("/datasets/:dataset_id/codec-tokens/prepare", post(tokenize_dataset_with_codec))
         .route("/datasets/:dataset_id/codec-evaluation/run", post(evaluate_dataset_codecs))
         .route("/datasets/:dataset_id/items/:item_id/preprocess", post(preprocess_dataset_audio))
