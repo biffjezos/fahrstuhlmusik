@@ -204,3 +204,21 @@ This is deterministic technical preprocessing, not a codec/tokenizer or a
 complete model-ready dataset pipeline. Rights review, metadata normalization,
 non-WAV decoding, abandoned upload cleanup, and codec evaluation remain
 separate work.
+
+
+## Deterministic split assignment helper
+
+The backend manifest module also exposes a deterministic split-assignment helper
+for corpus preparation. It accepts a non-empty seed and positive train,
+validation, and test ratios that sum to 1.0. It groups items by normalized
+`metadata.artist_id`; items without a usable artist ID are grouped by their
+source audio digest. Groups are assigned as indivisible units, with larger
+groups placed first and seeded SHA-256 ordering used to break equal-size ties.
+The helper requires at least three independent groups so all three splits can
+be populated.
+
+This helper is currently a backend library primitive, not an API endpoint or
+a complete corpus-preparation workflow. It cannot infer artist identity,
+resolve aliases/collaborations, verify rights, or guarantee balanced splits
+when artist groups are large. Callers must review artist IDs and resulting
+split counts before training.
