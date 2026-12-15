@@ -1,31 +1,39 @@
 # fahrstuhlmusik
 
-## Deployment
+Fahrstuhlmusik is an experimental, GPU-only music-model training workspace.
 
-1. Clone the repository and deploy the frontend through GitHub Pages Actions.
-2. Create a [Vast.ai account](https://cloud.vast.ai/?ref_id=912077&creator_id=912077&name=fdm) and a custom template using the backend image:
+## User guide
 
-```text
-Image Path:Tag
-ghcr.io/biffjezos/fahrstuhlmusik-backend:latest
+- **[Training quickguide](frontend/quickguide.html)** — deploy the backend, connect the app, load recordings, prepare a dataset and train a model.
+- [Detailed training quickguide](docs/QUICKGUIDE_TRAINING.md)
 
-Environment Variables
-PORT: 8080
-DATA_DIR: /app/data
-API_TOKEN: <YOUR TOKEN>
-CLOUDFLARE_TUNNEL: quick
-ALLOWED_ORIGIN: <your GitHub Pages origin, e.g. https://biffjezos.github.io>
-```
+## Vast.ai deployment
 
-3. Select a CUDA-capable GPU instance and start it with the template. The backend currently requires CUDA device 0 at startup; CPU-only server startup is not supported.
-4. Copy the Cloudflare URL from the instance log and verify that `GET /health` responds.
-5. Open the GitHub Pages app and enter the backend URL and API token.
-6. Upload the initial Spectral Analysis model, then load, preprocess, and upload audio before training.
+1. Deploy the frontend through the repository's GitHub Pages workflow.
+2. Build and publish the backend image from `backend/Dockerfile`. Use the image tag from the successful image-build workflow.
+3. Create a Vast.ai template using that image. Copy the variables from `vast/template.env`.
+4. Attach persistent storage mounted at `/app/data`.
+5. Select an NVIDIA CUDA-capable GPU. The server, EnCodec worker and Full-Song training worker require CUDA; CPU-only operation is not supported.
+6. Start the instance. With `CLOUDFLARE_TUNNEL=quick`, copy the temporary HTTPS URL printed in the instance log.
+7. Open the frontend, enter that URL and the configured `API_TOKEN`, save the connection and check it.
 
-The backend image packages the Rust server, Python worker scripts, and the EnCodec/Safetensors Python requirements. PyTorch/torchaudio compatibility with the host's CUDA runtime should be verified when building and running the image on the target GPU environment. Full-Song training remains a transitional Python reference workflow; the Burn-native trainer is not yet wired into the production job lifecycle.
+The template's `ALLOWED_ORIGIN` must exactly match the frontend origin, without a path or trailing slash. `API_TOKEN` is an application secret, not the Vast.ai account API key. Keep `/app/data` on persistent storage.
 
-## Current model execution capabilities
+## Dataset and training workflow
 
-The backend currently registers one executable model runtime: **Spectral Analysis**. It trains spectral mean and sampled frame-transition statistics using CUDA kernels and generates short WAV clips from those statistics, also using CUDA. The runtime registry separates HTTP orchestration from each model family's weight validation, training, and generation implementation so future model families can be added behind the same contract.
+1. Select multiple audio/video files in the Datasets workspace.
+2. The browser decodes the audio locally and converts it to WAV. For video files, only the audio track is used. Original video files are not uploaded.
+3. The app creates an editable manifest automatically. Review provenance, rights declarations, metadata and splits.
+4. Validate the manifest and upload the converted audio. The backend verifies SHA-256 digests.
+5. Run EnCodec tokenization and pack training examples.
+6. Initialize a Full-Song model and start a training job. Monitor status and checkpoints in the app.
 
-**This is an experimental statistical baseline, not a neural music generator or a studio-quality song generator.** Full-Song is not currently executable for inference. External pretrained checkpoints are accepted only when their model type and weight format are implemented and registered by this backend; arbitrary PyTorch, ONNX, or other checkpoint files are not currently supported.
+You do not need to create a manifest file manually. The app generates it from the loaded files; you can edit the manifest JSON in the workspace before validation.
+
+## Current implementation status
+
+- The backend starts only when its CUDA runtime initializes successfully.
+- The EnCodec and Full-Song Python worker scripts are packaged in the backend image and use the dedicated `/opt/venv` environment.
+- Full-Song training is an experimental transitional Python worker. A successful code or image build does not prove a Vast.ai GPU training run; validate with a short smoke run before a long experiment.
+- Browser support for MP3/M4A/MP4/M4V decoding depends on the browser's media decoder and the codecs inside the container. Unsupported media will fail during local conversion.
+- Music generation is outside the scope of the training quickguide.
