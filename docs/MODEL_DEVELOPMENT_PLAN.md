@@ -149,7 +149,7 @@ The first Safetensors slice is implemented on this branch. Endpoints remain `POS
 - [ ] Implement Burn-backed end-to-end training, optimizer/checkpoint state, cancellation/resume, and deterministic parity tests.
 - [x] Validate framework dependencies and primitives with repository CI (backend Clippy and tests pass on the current implementation).
 
-The single-sequence Candle forward path executes the Full-Song frame Transformer and recurrent-memory update against the canonical flat Safetensors parameter layout. Burn now also has a trainable, randomly initialized four-codebook Transformer prototype with causal attention, four output heads, a learned memory bank, and an audio-conditioned recurrent-memory update. It does not yet import the canonical flat Safetensors vector; its rotary implementation has not yet been parity-checked against the reference split-half convention; and metadata conditioning, teacher-forced training loss, and the production training/job lifecycle remain outstanding. The Python trainer remains active.
+The single-sequence Candle forward path executes the Full-Song frame Transformer and recurrent-memory update against the canonical flat Safetensors parameter layout. Burn now also has a trainable four-codebook Transformer with causal attention, four output heads, a learned memory bank, an audio-conditioned recurrent-memory update, a four-head categorical cross-entropy helper, and a checked constructor that maps the canonical flat Safetensors v1 F32 parameter order into Burn trainable parameters. The constructor currently accepts an already integrity-checked F32 slice; direct Safetensors container/manifest wiring and exact reference split-half RoPE parity remain outstanding. Metadata conditioning, teacher-forced target shifting/loss masks, dataset orchestration, and the production training/job lifecycle also remain open. The Python trainer remains active.
 
 ### Milestone 1, Task 5 — Python trainer is transitional; Rust-native rewrite pending
 
@@ -158,7 +158,8 @@ The single-sequence Candle forward path executes the Full-Song frame Transformer
 - [x] Prototype CUDA/CPU selection, CUDA memory preflight, single-GPU-job ownership, persistent job states, cancellation, checkpointing, and resume.
 - [x] Add CPU integration coverage for loss reduction, checkpoint/resume across worker processes, and cancellation.
 - [x] Begin replacing the custom model artifact format with Safetensors, shared by Rust and the transitional Python worker.
-- [ ] Connect the Burn Transformer to the canonical flat Safetensors v1 layout and prove exact reference split-half RoPE parity.
+- [x] Add a checked Burn constructor that maps an integrity-checked F32 vector in the canonical flat Safetensors v1 parameter order into trainable embeddings, projections, norms, memory bank, and four output heads.
+- [ ] Wire the Safetensors container/manifest integrity reader directly into the Burn loader and prove exact reference split-half RoPE parity.
 - [x] Add the trainable Burn recurrent-memory bank and chunk-level audio-conditioned memory-update block (prototype).
 - [x] Add a four-head categorical cross-entropy helper over the four 1,024-way Burn logits.
 - [ ] Integrate shifted teacher-forcing targets, per-example loss masks, metadata/section conditioning, and dataset batching into the Burn training path.
