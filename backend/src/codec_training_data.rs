@@ -52,6 +52,8 @@ pub struct TrainingExample {
     pub loss_mask: Vec<u8>,
     pub attention_mask: Vec<u8>,
     pub segment_boundaries: Vec<u32>,
+    pub segment_start_frames: Vec<u64>,
+    pub segment_frame_counts: Vec<u32>,
     pub segment_scales: Vec<f64>,
     pub conditioning: BTreeMap<String, Value>,
     /// Memory is carried recurrently between chunks at runtime. These fields
@@ -188,10 +190,19 @@ pub fn prepare(root: &Path, manifest: &crate::dataset_manifest::DatasetManifest,
             // Next-frame prediction within the chunk only; the final frame's
             // next target is EOS, retained as an explicit supervised target.
             loss_mask[chunk.len()] = 0;
-            let local_boundaries = boundaries.iter().filter(|&&b| b as usize >= start && (b as usize) < start + chunk.len())
-                .map(|&b| (b as usize).saturating_sub(start) as u32).collect();
-            let local_scales = scales.iter().enumerate().filter(|(i, _)| boundaries[*i] as usize >= start && (boundaries[*i] as usize) < start + chunk.len())
-                .map(|(_, scale)| *scale).collect();
+            let chunk_end = start + chunk.len();
+            let overlapping_segments: Vec<usize> = segments.iter().enumerate().filter(|(index, segment)| {
+                let segment_start = boundaries[*index] as usize;
+                segment_start + segment.len() > start && segment_start < chunk_end
+            }).map(|(index, _)| index).collect();
+            let local_boundaries = overlapping_segments.iter()
+                .map(|&index| (boundaries[index] as usize).saturating_sub(start) as u32).collect();
+            let segment_start_frames = overlapping_segments.iter()
+                .map(|&index| u64::from(boundaries[index])).collect();
+            let segment_frame_counts = overlapping_segments.iter()
+                .map(|&index| segments[index].len() as u32).collect();
+            let local_scales = overlapping_segments.iter()
+                .map(|&index| scales[index]).collect();
             examples.push(TrainingExample {
                 schema_version: SCHEMA_VERSION, architecture_id: "full-song-frame-transformer-v1",
                 codec_id: "facebook/encodec_48khz", codec_format_version: 1, pad_token_id: PAD_TOKEN,
@@ -199,7 +210,7 @@ pub fn prepare(root: &Path, manifest: &crate::dataset_manifest::DatasetManifest,
                 source_sha256: item.audio_sha256.clone(), token_sha256: reference.token_sha256.clone(),
                 chunk_index: chunk_index as u64, start_frame: start as u64, frame_count: chunk.len(),
                 input_ids, labels, loss_mask, attention_mask,
-                segment_boundaries: local_boundaries, segment_scales: local_scales,
+                segment_boundaries: local_boundaries, segment_start_frames, segment_frame_counts, segment_scales: local_scales,
                 conditioning: condition.clone(), memory_update_before: chunk_index > 0,
                 memory_update_after: !final_chunk, is_final_chunk: final_chunk,
             });
@@ -207,6 +218,8 @@ pub fn prepare(root: &Path, manifest: &crate::dataset_manifest::DatasetManifest,
         frame_total = frame_total.saturating_add(total_frames as u64);
     }
     if !refs.is_empty() { return Err(anyhow!("Token references contain items not present in the dataset manifest.")); }
+    let prepared_items = examples.iter().map(|example| example.item_id.as_str()).collect::<std::collections::BTreeSet<_>>().len();
+    if prepared_items != manifest.items.len() { return Err(anyhow!("Token receipts must cover every manifest item before preparing the Full-Song training dataset.")); }
     if seen_splits.is_empty() { return Err(anyhow!("No tokenized manifest items were supplied.")); }
     // Output is partitioned by split: no sequence can cross train/validation/test.
     let directory = root.join("training-examples").join(&manifest.dataset_id);
