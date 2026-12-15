@@ -76,6 +76,83 @@ fn validate_wav(path: &Path, item: &DatasetItem) -> Result<u64> {
     Ok(duration_ms)
 }
 
+#[derive(Debug, Serialize)]
+pub struct DatasetItemStatus {
+    pub item_id: String,
+    pub split: String,
+    pub expected_sha256: String,
+    pub status: String,
+    pub bytes: Option<u64>,
+    pub object_key: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DatasetStatus {
+    pub dataset_id: String,
+    pub item_count: usize,
+    pub ingested_count: usize,
+    pub missing_count: usize,
+    pub items: Vec<DatasetItemStatus>,
+}
+
+/// Report ingestion state from the validated manifest and durable receipts.
+/// Receipt paths and object keys are checked rather than trusted from disk.
+pub async fn dataset_status(root: &Path, dataset_id: &str) -> Result<DatasetStatus> {
+    if !valid_id(dataset_id) { return Err(anyhow!("Invalid dataset identifier.")); }
+    let manifest_path = root.join("manifests").join(format!("{dataset_id}.json"));
+    let bytes = fs::read(manifest_path).await
+        .map_err(|e| anyhow!("Dataset manifest not found: {e}"))?;
+    let manifest: DatasetManifest = serde_json::from_slice(&bytes)?;
+    manifest.validate().map_err(|e| anyhow!("Stored dataset manifest is invalid: {e}"))?;
+    if manifest.dataset_id != dataset_id { return Err(anyhow!("Stored manifest dataset ID does not match request.")); }
+
+    let mut items = Vec::with_capacity(manifest.items.len());
+    let mut ingested_count = 0usize;
+    for item in manifest.items {
+        let receipt_path = root.join("records").join(dataset_id).join(format!("{}.json", item.item_id));
+        let status = match fs::read(&receipt_path).await {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => "missing",
+            Err(_) => "receipt_unreadable",
+            Ok(data) => match serde_json::from_slice::<IngestReceipt>(&data) {
+                Err(_) => "receipt_invalid",
+                Ok(receipt) => {
+                    let expected_key = format!("objects/{}/{}", &item.audio_sha256[..2], item.audio_sha256.to_ascii_lowercase());
+                    if receipt.dataset_id != dataset_id || receipt.item_id != item.item_id
+                        || !receipt.audio_sha256.eq_ignore_ascii_case(&item.audio_sha256)
+                        || receipt.object_key != expected_key {
+                        "receipt_mismatch"
+                    } else if !fs::try_exists(root.join(&expected_key)).await.unwrap_or(false) {
+                        "object_missing"
+                    } else {
+                        ingested_count += 1;
+                        "ingested"
+                    }
+                }
+            }
+        };
+        let (bytes, object_key) = if status == "ingested" {
+            let receipt: IngestReceipt = serde_json::from_slice(&fs::read(&receipt_path).await?)?;
+            (Some(receipt.bytes), Some(receipt.object_key))
+        } else { (None, None) };
+        items.push(DatasetItemStatus {
+            item_id: item.item_id,
+            split: format!("{:?}", item.split).to_lowercase(),
+            expected_sha256: item.audio_sha256,
+            status: status.to_owned(),
+            bytes,
+            object_key,
+        });
+    }
+    let item_count = items.len();
+    Ok(DatasetStatus {
+        dataset_id: dataset_id.to_owned(),
+        item_count,
+        ingested_count,
+        missing_count: item_count - ingested_count,
+        items,
+    })
+}
+
 /// Stream bytes to a temporary file, verify manifest digest and WAV metadata,
 /// then atomically publish the content-addressed object and item receipt.
 pub async fn ingest(body: Body, root: &Path, dataset_id: &str, item: &DatasetItem) -> Result<IngestReceipt> {
@@ -190,6 +267,10 @@ mod tests {
         let stored: IngestReceipt=serde_json::from_slice(&fs::read(receipt_path).await.unwrap()).unwrap();
         assert_eq!(stored.audio_sha256,receipt.audio_sha256);
         assert_eq!(stored.object_key,receipt.object_key);
+        let status=dataset_status(&root,"fixture-set").await.unwrap();
+        assert_eq!(status.ingested_count,1);
+        assert_eq!(status.missing_count,2);
+        assert_eq!(status.items.iter().find(|x|x.item_id=="wav-fixture").unwrap().status,"ingested");
         let bad=DatasetItem { audio_sha256:"0".repeat(64), ..item.clone() };
         assert!(ingest(Body::from(bytes),&root,"fixture-set",&bad).await.is_err());
         let _=fs::remove_dir_all(root).await;
