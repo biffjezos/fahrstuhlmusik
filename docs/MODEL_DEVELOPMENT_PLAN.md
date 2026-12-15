@@ -135,6 +135,18 @@ Task 3 is complete as a validated codec-specific example format and packer. The 
 
 The first Safetensors slice is implemented on this branch. Endpoints remain `POST /models/full-song/initialize`, `POST /models/full-song/import/:model_id` (raw Safetensors bytes), and `GET /models/full-song/:model_id/artifact`. The current file contains one named tensor (`flat_parameters_v1`) plus a metadata manifest; it is a standard Safetensors container, but it is not yet the final named-per-layer model schema. The old FSTENSOR1 format is no longer written or accepted by the new Rust validator. Existing FSTENSOR1 files need explicit migration/reinitialization; no implicit compatibility conversion is provided.
 
+### Rust-native runtime progress — first framework slice
+
+- [x] Add Burn with its pure-Rust Flex backend enabled for CPU-side autodiff development and correctness fixtures.
+- [x] Add Candle tensor primitives for Full-Song dense projections, RMSNorm, and the SwiGLU residual feed-forward path, using the existing row-major parameter convention.
+- [x] Use Candle Transformers' `LogitsProcessor` for validated 1,024-way EnCodec codebook sampling.
+- [x] Add CPU reference tests for projection layout, RMSNorm, residual identity, sampler bounds, and a Burn autodiff gradient fixture.
+- [ ] Implement the complete causal attention/RoPE Transformer, embedding and output-head operations, recurrent memory update, and conditioning in the shared model contract.
+- [ ] Implement Burn-backed end-to-end training, optimizer/checkpoint state, cancellation/resume, and deterministic parity tests.
+- [ ] Validate framework dependencies and primitives with the repository CI before expanding the runtime surface.
+
+This is an initial, deliberately small framework integration slice. It does not yet execute the Full-Song model or train its Safetensors parameter vector; the Python trainer remains the active training implementation until the remaining parity gates pass.
+
 ### Milestone 1, Task 5 — Python trainer is transitional; Rust-native rewrite pending
 
 - [x] Prototype a differentiable causal frame Transformer matching the architecture: four codebook embeddings/heads, RMSNorm, RoPE, causal attention, SwiGLU blocks, and recurrent memory.
