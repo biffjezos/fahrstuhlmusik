@@ -10,6 +10,7 @@
 use burn::{
     module::{Module, Param},
     nn::{
+        loss::CrossEntropyLoss,
         Embedding, EmbeddingConfig, Linear, LinearConfig, RmsNorm, RmsNormConfig,
         RotaryEncoding, RotaryEncodingConfig,
     },
@@ -115,6 +116,30 @@ impl BurnTransformerBlock {
         let gated = silu(self.gate.forward(normalized.clone())) * self.up.forward(normalized);
         residual + self.down.forward(gated)
     }
+}
+
+/// Mean teacher-forced categorical loss across the four independent
+/// EnCodec codebooks. Inputs are [batch, sequence, 1024] logits and
+/// [batch, sequence] integer targets for each codebook. Callers are
+/// responsible for shifting targets and applying any dataset loss mask.
+pub fn four_codebook_cross_entropy(
+    logits: [Tensor<3>; 4],
+    targets: [Tensor<2, Int>; 4],
+) -> Tensor<1> {
+    let device = logits[0].device();
+    let criterion = CrossEntropyLoss::new(None, &device);
+    let mut losses = Vec::with_capacity(4);
+    for (head, target) in logits.into_iter().zip(targets) {
+        let [batch, sequence, vocabulary] = head.dims();
+        assert_eq!(vocabulary, 1024);
+        assert_eq!(target.dims(), [batch, sequence]);
+        let per_token = criterion.forward(
+            head.reshape([batch * sequence, vocabulary]),
+            target.reshape([batch * sequence]),
+        );
+        losses.push(per_token.mean());
+    }
+    (losses[0].clone() + losses[1].clone() + losses[2].clone() + losses[3].clone()) / 4.0
 }
 
 /// Four-codebook causal frame model with independent prediction heads.
@@ -253,10 +278,7 @@ mod tests {
         let (logits, memory) = model.forward_with_memory(tiny_inputs(&device), None, 1);
         assert!(logits.iter().all(|head| head.dims() == [1, 3, 1024]));
         assert_eq!(memory.dims(), [1, 4, 16]);
-        let loss = logits.iter()
-            .map(|head| head.clone().powf_scalar(2.0).mean())
-            .reduce(|left, right| left + right)
-            .expect("four codebook heads");
+        let loss = four_codebook_cross_entropy(logits, tiny_inputs(&device));
         let gradients = GradientsParams::from_grads(loss.backward(), &model);
         model = optimizer.step(1e-4, model, gradients);
         let supplied_memory = Tensor::<3>::zeros([1, 4, 16], &device);
