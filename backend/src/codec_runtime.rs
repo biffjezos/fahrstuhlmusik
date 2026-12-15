@@ -345,8 +345,10 @@ mod tests {
 
     #[test]
     fn codec_spec_rejects_unversioned_or_modified_layouts() {
-        let mut spec = CodecSpec::default();
-        spec.codebook_count = 8;
+        let spec = CodecSpec {
+            codebook_count: 8,
+            ..CodecSpec::default()
+        };
         assert!(spec.validate().is_err());
     }
 
