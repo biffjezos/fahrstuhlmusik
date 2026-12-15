@@ -380,40 +380,6 @@ async fn model_artifact_get(State(s): State<AppState>, headers: HeaderMap) -> Re
     }
 }
 
-async fn model_artifact_post(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    payload: std::result::Result<Json<ModelArtifact>, JsonRejection>,
-) -> Response {
-    let Json(artifact) = match payload {
-        Ok(payload) => payload,
-        Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("Invalid model artifact: {error}")),
-    };
-    if !authorized(&headers, &s.token) {
-        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
-    }
-    if let Err(error) = s.registry.validate_artifact(&artifact) {
-        return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_ARTIFACT", error);
-    }
-    if artifact.model_type != ModelType::SpectralAnalysis {
-        return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_TYPE_UNAVAILABLE", "This backend currently supports importing Spectral Analysis artifacts only.");
-    }
-    let uploaded: Model = match serde_json::from_value(artifact.weights.clone()) {
-        Ok(model) => model,
-        Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_WEIGHTS", format!("Invalid Spectral Analysis weights: {error}")),
-    };
-    if !valid_spectral_model(&uploaded) {
-        return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_WEIGHTS", "Spectral Analysis weight dimensions or values are invalid.");
-    }
-    if let Err(error) = persist_model(&s, &uploaded).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "MODEL_PERSISTENCE_FAILED", format!("{error:#}"));
-    }
-    let version = uploaded.version;
-    let frames = uploaded.frames_learned;
-    *s.model.write().await = uploaded;
-    Json(serde_json::json!({"ok": true, "type": "spectral_analysis", "version": version, "frames_learned": frames})).into_response()
-}
-
 fn valid_spectral_model(model: &Model) -> bool {
     model.bins >= 2
         && model.bins <= 2049
@@ -691,7 +657,7 @@ async fn main() -> Result<()> {
         .route("/health", get(health))
         .route("/model-types", get(model_types))
         .route("/model", get(model_get).post(model_post))
-        .route("/model/artifact", get(model_artifact_get).post(model_artifact_post))
+        .route("/model/artifact", get(model_artifact_get))
         .route("/train", post(train))
         .route("/generate", post(generate))
         .layer(RequestBodyLimitLayer::new(512 * 1024 * 1024))
