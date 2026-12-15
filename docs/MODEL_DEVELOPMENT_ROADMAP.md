@@ -6,18 +6,7 @@ Extend Fahrstuhlmusik beyond its working Spectral Analysis baseline with a genui
 
 The target is convincing, coherent long-form music. "Studio quality" is an evaluation goal, not a guarantee implied by architecture size or parameter count. Existing Spectral Analysis artifacts and workflows must remain usable throughout.
 
-## Current baseline — completed work
-
-The following foundational work is already in `main` and is not repeated as future implementation steps:
-
-- Versioned model artifact envelope and explicit model-type identifiers.
-- Backend model registry/runtime dispatch abstraction.
-- Spectral Analysis runtime for the existing CUDA-based statistical training and generation path.
-- Model library with filesystem-backed artifact storage and import/export/snapshot/activation operations for supported artifacts.
-- Model-type-aware API and UI contracts, including explicit unavailable status for Full-Song.
-- Spectral Analysis initializer page with seeded-random or zero initialization, configuration estimates, and downloadable artifact.
-- Generic model-specific training input/preprocessing payload boundaries and runtime-owned validation.
-- CI checks for Rust tests and frontend syntax.
+## Existing implementation constraints
 
 **Important current limitation:** Spectral Analysis is the only registered executable runtime. Full-Song is reserved but unavailable. The initializer creates a small spectral-statistics artifact, not a neural network. The current CUDA kernels do not implement neural-network backpropagation, optimizer updates, neural inference, or codec decoding. Arbitrary PyTorch/ONNX checkpoints are not supported. User-supplied pretrained models can only be used after their architecture and artifact format have an explicit supported loader/runtime.
 
@@ -135,8 +124,8 @@ There is no bundled pretrained foundation model in the current application. The 
 
 ## Current status
 
-- [x] Typed artifact envelope and model registry/runtime extension point.
-- [x] Spectral Analysis runtime, model library, initializer, and model-type-aware UI/API.
+All remaining implementation work is pending:
+
 - [ ] Select and prototype the neural audio representation, architecture and data contract.
 - [ ] Implement binary neural artifacts, initialization and supported import.
 - [ ] Implement real neural GPU training runtime and resumable jobs.
