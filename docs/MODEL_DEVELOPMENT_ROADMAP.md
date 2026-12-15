@@ -232,3 +232,10 @@ The current delivery does not download, bundle, or select a pretrained foundatio
 - Full-Song remains explicitly disabled in the initializer. This is intentional: no Full-Song architecture, tensor/checkpoint format, model implementation or training backend exists yet. Enabling a dropdown option before those pieces exist would create artifacts the server cannot validate or train.
 - The initializer runs in the browser only for this small spectral artifact. It does not allocate or serialize large neural-network tensors in browser memory.
 - Users can import compatible model artifacts they have already pretrained using the existing Model library import workflow. The current backend only validates and executes Spectral Analysis artifacts; arbitrary external neural checkpoints are not yet supported.
+
+
+## Model execution runtime abstraction
+
+The backend now dispatches training and generation through a model-runtime registry rather than calling Spectral Analysis directly from the HTTP handlers. Each runtime owns its opaque weight validation, training operation, generation operation and output sample rate. The currently registered executable runtime is Spectral Analysis only. Adding another model family requires a runtime implementation and a corresponding artifact/preprocessing contract; Full-Song remains unavailable until those components and its actual GPU implementation exist.
+
+The runtime abstraction is an extension point, not a claim that arbitrary external checkpoint formats can already be executed. Uploaded models must still use a model type and weight schema registered by this backend.
