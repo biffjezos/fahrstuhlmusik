@@ -42,6 +42,8 @@ Remaining work:
 - Record architecture and representation decisions, licenses/dependencies, preprocessing versions, and benchmark results.
 - [x] Parse common artist-title filenames into artist_name plus track_name or album_name, with optional version/variation and year metadata; persist through an authenticated manifest endpoint.
 - [ ] Add broader metadata enrichment and catalog lookup only if useful; automatic album-to-track splitting is deferred.
+- [x] Parse common artist-title filenames into artist_name plus track_name or album_name, with optional version/variation and year metadata; persist through an authenticated manifest endpoint.
+- [ ] Add broader metadata enrichment and catalog lookup only if useful; automatic album-to-track splitting is deferred.
 
 Acceptance criteria: a documented first neural model and representation are selected; a small end-to-end data-preparation prototype produces validated training examples; resource estimates are measured on target hardware; rights and split rules are explicit.
 
@@ -166,7 +168,7 @@ This checklist is the concise status summary. Detailed requirements and acceptan
 
 ## Next engineering milestone
 
-Benchmark candidate codec/tokenizers and generator architectures against the same small, rights-cleared evaluation set. The manifest now supports an optional artist-level split-isolation guard, but no rights-cleared evaluation corpus or target-GPU benchmark fixture is present in the repository, so a defensible candidate ranking is not yet possible. First assemble and review that corpus, populate stable artist IDs, run and inspect the new manifest-backed split-assignment endpoint on the reviewed corpus, and provision the target GPU; then record decoding compatibility, token rate/context requirements, output quality, throughput, VRAM use, dependency/license constraints, and long-form continuation behavior. Use those measurements to select one representation and architecture before implementing neural artifacts or training.
+Prepare a representative metadata-bearing corpus using the filename parser and existing manifest/preprocessing endpoints. For now, rights clearance, stable artist identity, and human corpus/benchmark review are on hold as requested; they remain explicit production-readiness requirements, not prerequisites for this metadata plumbing. The next implementation focus is a model-ready metadata/sequence example contract and a small end-to-end data-preparation prototype. Codec/tokenizer and generator benchmarking can follow when a suitable evaluation corpus and target GPU are available.
 
 ## Compute and quality policy
 
