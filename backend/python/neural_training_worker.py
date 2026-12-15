@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Full-Song causal frame Transformer trainer.
 
-Reads only the native FSTENSOR1 float32 format and codec-frame-examples-v1
+Reads the standard Safetensors float32 format and codec-frame-examples-v1
 JSONL. Optimizer state is stored as NumPy arrays (allow_pickle=False), never
 as a Python pickle.
 """
@@ -226,8 +226,8 @@ def main():
         raise ValueError("checkpoint-every must be between 1 and 1000 optimizer steps.")
     args.job_dir.mkdir(parents=True, exist_ok=True)
     header, initial, _ = read_artifact(args.artifact)
-    if args.resume and (args.job_dir / "checkpoint.fst").exists():
-        header, initial, _ = read_artifact(args.job_dir / "checkpoint.fst")
+    if args.resume and (args.job_dir / "checkpoint.safetensors").exists():
+        header, initial, _ = read_artifact(args.job_dir / "checkpoint.safetensors")
     config = header["config"]
     device_name = "cuda" if args.device == "auto" and torch.cuda.is_available() else ("cpu" if args.device == "auto" else args.device)
     device = torch.device(device_name)
@@ -264,7 +264,7 @@ def main():
             for index, example in enumerate(train_examples):
                 if (args.job_dir / "cancel").exists():
                     if step > 0:
-                        write_artifact(args.job_dir / "checkpoint.fst", header, model.flat)
+                        write_artifact(args.job_dir / "checkpoint.safetensors", header, model.flat)
                         save_optimizer(optimizer_path, optimizer, step)
                     write_json(args.job_dir / "status.json", {"state": "cancelled", "step": step, "completed_steps": epoch * len(train_examples) + index, "device": str(device)})
                     return
@@ -294,7 +294,7 @@ def main():
                 # Atomic periodic checkpoints; progress is still recorded each step.
                 is_last_step = epoch == args.epochs - 1 and index == len(train_examples) - 1
                 if step % args.checkpoint_every == 0 or is_last_step:
-                    write_artifact(args.job_dir / "checkpoint.fst", header, model.flat)
+                    write_artifact(args.job_dir / "checkpoint.safetensors", header, model.flat)
                     save_optimizer(optimizer_path, optimizer, step)
                 write_json(args.job_dir / "status.json", {"state": "running", "epoch": epoch + 1, "step": step, "completed_steps": epoch * len(train_examples) + index + 1, "total_steps": args.epochs * len(train_examples), "device": str(device), "loss": total_loss / (index + 1), "elapsed_seconds": time.perf_counter() - started})
             # Sequential validation; memory resets at each recording.
@@ -323,7 +323,7 @@ def main():
                     memory_by_item[item_id] = next_memory.detach()
             best_validation = val_total / max(val_count, 1)
             write_json(args.job_dir / "status.json", {"state": "checkpointing", "epoch": epoch + 1, "step": step, "checkpoint_step": step, "device": str(device), "loss": total_loss / len(train_examples), "validation_loss": best_validation})
-        final_path = args.job_dir / "final.fst"
+        final_path = args.job_dir / "final.safetensors"
         final_header = write_artifact(final_path, header, model.flat)
         write_json(args.job_dir / "status.json", {"state": "completed", "step": step, "device": str(device), "validation_loss": best_validation, "artifact": str(final_path), "artifact_sha256": final_header["payload_sha256"], "elapsed_seconds": time.perf_counter() - started})
     except Exception as error:
