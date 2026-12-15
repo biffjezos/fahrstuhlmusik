@@ -159,7 +159,8 @@ studio$("datasetAudioFiles")?.addEventListener("change", async (event) => {
       const stem = file.name.replace(/\.[^.]+$/, "");
       const artistTitle = stem.split(" - ");
       const artist = artistTitle.length > 1 ? artistTitle[0].trim() : "";
-      const metadata = { source_filename:file.name, artist_id:artist ? artist.toLowerCase().replace(/[^a-z0-9]+/g,"-") : itemId };
+      const parsedArtistId = artist ? artist.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"") : "";
+      const metadata = { source_filename:file.name, artist_id:parsedArtistId || itemId };
       if (artist) metadata.artist_name = artist;
       if (artistTitle.length > 1) metadata.track_name = artistTitle.slice(1).join(" - ").trim();
       convertedDatasetItems.push({
