@@ -1,6 +1,7 @@
 mod model_registry;
 mod model_library;
 mod dataset_manifest;
+mod dataset_ingest;
 
 use dataset_manifest::DatasetManifest;
 
@@ -8,7 +9,8 @@ use anyhow::{anyhow, Result};
 use model_registry::{ModelArtifact, ModelRegistry, ModelType, TrainingMetadata, CURRENT_FORMAT_VERSION};
 use model_library::ModelLibrary;
 use axum::{
-    extract::{rejection::JsonRejection, State},
+    body::Body,
+    extract::{rejection::JsonRejection, Path, State},
     http::{HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -463,6 +465,7 @@ struct AppState {
     gpu: Arc<GpuEngine>,
     token: Option<String>,
     path: PathBuf,
+    dataset_dir: PathBuf,
     registry: Arc<ModelRegistry>,
     runtimes: Arc<ModelRuntimeRegistry>,
     library: ModelLibrary,
@@ -524,6 +527,33 @@ async fn validate_dataset_manifest(
         "rights_review_required": true,
         "note": "Validation checks declarations and metadata only; it does not verify licenses or inspect audio bytes."
     })).into_response()
+}
+
+async fn ingest_dataset_audio(
+    State(s): State<AppState>, headers: HeaderMap,
+    Path((dataset_id, item_id)): Path<(String, String)>, body: Body,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    let content_type = headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
+    if !(content_type.starts_with("audio/") || content_type == "application/octet-stream") {
+        return api_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_AUDIO_CONTENT_TYPE", "Use an audio/* or application/octet-stream content type.");
+    }
+    let expected = match headers.get("x-content-sha256").and_then(|v| v.to_str().ok()) {
+        Some(value) => value.to_owned(),
+        None => return api_error(StatusCode::BAD_REQUEST, "MISSING_CONTENT_SHA256", "Provide X-Content-SHA256."),
+    };
+    match dataset_ingest::ingest(body, &s.dataset_dir, &dataset_id, &item_id, &expected).await {
+        Ok(receipt) => (StatusCode::CREATED, Json(receipt)).into_response(),
+        Err(error) => {
+            let message = format!("{error:#}");
+            let status = if message.contains("exceeds the 512 MiB") { StatusCode::PAYLOAD_TOO_LARGE }
+                else if message.contains("SHA-256 mismatch") { StatusCode::UNPROCESSABLE_ENTITY }
+                else { StatusCode::BAD_REQUEST };
+            api_error(status, "AUDIO_INGEST_FAILED", message)
+        }
+    }
 }
 
 async fn model_types() -> Json<Vec<model_registry::ModelTypeInfo>> {
@@ -1043,6 +1073,7 @@ async fn main() -> Result<()> {
         gpu,
         token: std::env::var("API_TOKEN").ok(),
         path,
+        dataset_dir: PathBuf::from(&data_dir).join("datasets"),
         registry: Arc::new(ModelRegistry::default()),
         runtimes: Arc::new(ModelRuntimeRegistry::default()),
         library: ModelLibrary::new(&data_dir),
@@ -1072,6 +1103,8 @@ async fn main() -> Result<()> {
         .allow_headers([
             axum::http::header::CONTENT_TYPE,
             axum::http::header::AUTHORIZATION,
+            axum::http::header::CONTENT_TYPE,
+            axum::http::HeaderName::from_static("x-content-sha256"),
         ]);
 
 
@@ -1081,6 +1114,7 @@ async fn main() -> Result<()> {
         .route("/health", get(health))
         .route("/model-types", get(model_types))
         .route("/datasets/validate", post(validate_dataset_manifest))
+        .route("/datasets/:dataset_id/items/:item_id/audio", post(ingest_dataset_audio))
         .route("/training-sessions", post(create_training_session))
         .route("/model", get(model_get).post(model_post))
         .route("/model/artifact", get(model_artifact_get))
