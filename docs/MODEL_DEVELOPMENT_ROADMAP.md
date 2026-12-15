@@ -47,6 +47,9 @@ The target is convincing, coherent long-form music. "Studio quality" is an evalu
 
 
 
+
+
+**Ingestion reliability follow-up (2026-12-15):** Verified uploads now atomically persist their per-item JSON receipts under `DATA_DIR/datasets/records/<dataset-id>/<item-id>.json` after the content-addressed object is published. Receipt persistence is covered by the WAV ingestion test. A failed receipt write may leave an unreferenced content-addressed object, but retrying the same upload is safe and deduplicated.
 **Further progress (2026-12-15):** `POST /datasets/validate` now persists the validated manifest. Audio uploads must refer to a declared dataset/item and the supplied digest must match the manifest; the server independently hashes the streamed bytes. The ingestion path now validates readable WAV containers and checks sample rate, channels and duration (100 ms tolerance) against manifest metadata before publishing. Added tests for manifest persistence/item lookup and WAV ingest/digest mismatch. General codec decoding, resampling, and resumable uploads remain open.
 
 ### Step 2 — Implement neural artifacts and model initialization/import
