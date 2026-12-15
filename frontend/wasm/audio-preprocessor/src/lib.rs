@@ -73,7 +73,7 @@ pub fn encode_wav(samples: &[f32], sample_rate: u32, channels: u32) -> Vec<u8> {
     if !(channels == 1 || channels == 2)
         || !(8_000..=192_000).contains(&sample_rate)
         || samples.is_empty()
-        || samples.len() % channels as usize != 0
+        || !samples.len().is_multiple_of(channels as usize)
     {
         return Vec::new();
     }
