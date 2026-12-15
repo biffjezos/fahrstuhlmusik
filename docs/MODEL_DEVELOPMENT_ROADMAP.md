@@ -150,6 +150,7 @@ This checklist is the concise status summary. Detailed requirements and acceptan
 - [x] Manifest persistence and manifest-bound source upload with digest verification.
 - [x] WAV payload validation, durable receipts, and corpus integrity/status reporting.
 - [x] Manifest-level leakage guard: identical audio cannot cross splits; optional `metadata.artist_id` values are normalized and constrained to one split.
+- [x] Deterministic backend split-assignment helper: artist-grouped, seed-stable assignment with configurable ratios and regression tests (not yet exposed as an API workflow).
 - [x] Resumable source upload protocol v1.
 - [x] Deterministic canonical WAV preprocessing v1 with immutable source preservation.
 - [ ] Select and benchmark the neural codec/tokenizer and generator architecture on a rights-cleared evaluation set.
@@ -163,7 +164,7 @@ This checklist is the concise status summary. Detailed requirements and acceptan
 
 ## Next engineering milestone
 
-Benchmark candidate codec/tokenizers and generator architectures against the same small, rights-cleared evaluation set. The manifest now supports an optional artist-level split-isolation guard, but no rights-cleared evaluation corpus or target-GPU benchmark fixture is present in the repository, so a defensible candidate ranking is not yet possible. First assemble and review that corpus, populate stable artist IDs, and provision the target GPU; then record decoding compatibility, token rate/context requirements, output quality, throughput, VRAM use, dependency/license constraints, and long-form continuation behavior. Use those measurements to select one representation and architecture before implementing neural artifacts or training.
+Benchmark candidate codec/tokenizers and generator architectures against the same small, rights-cleared evaluation set. The manifest now supports an optional artist-level split-isolation guard, but no rights-cleared evaluation corpus or target-GPU benchmark fixture is present in the repository, so a defensible candidate ranking is not yet possible. First assemble and review that corpus, populate stable artist IDs, run and inspect the deterministic split-assignment helper, integrate it into the corpus-preparation workflow, and provision the target GPU; then record decoding compatibility, token rate/context requirements, output quality, throughput, VRAM use, dependency/license constraints, and long-form continuation behavior. Use those measurements to select one representation and architecture before implementing neural artifacts or training.
 
 ## Compute and quality policy
 
