@@ -1,0 +1,326 @@
+//! EnCodec 48 kHz stereo discrete-token runtime adapter.
+//!
+//! The worker is deliberately external to the Rust binary so each deployment
+//! can install the PyTorch wheel matching its own CPU/CUDA environment.
+use crate::{audio_preprocess, dataset_manifest::DatasetManifest};
+use anyhow::{anyhow, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+static WORKER_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+pub const CODEC_ID: &str = "facebook/encodec_48khz";
+pub const CODEC_FORMAT_VERSION: u32 = 1;
+pub const TARGET_BANDWIDTH_KBPS: f32 = 6.0;
+pub const CODEC_SAMPLE_RATE: u32 = 48_000;
+pub const CODEC_CHANNELS: u16 = 2;
+pub const CODEBOOK_SIZE: u32 = 1_024;
+pub const CODEBOOK_COUNT: u16 = 4;
+pub const CODE_FRAME_RATE: u32 = 150;
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct CodecSpec {
+    pub codec_id: &'static str,
+    pub format_version: u32,
+    pub package: &'static str,
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub target_bandwidth_kbps: f32,
+    pub codebook_size: u32,
+    pub codebook_count: u16,
+    pub frame_rate: u32,
+    pub segment_seconds: f32,
+    pub overlap_fraction: f32,
+    pub normalization: &'static str,
+}
+
+impl Default for CodecSpec {
+    fn default() -> Self {
+        Self {
+            codec_id: CODEC_ID,
+            format_version: CODEC_FORMAT_VERSION,
+            package: "encodec==0.1.1",
+            sample_rate: CODEC_SAMPLE_RATE,
+            channels: CODEC_CHANNELS,
+            target_bandwidth_kbps: TARGET_BANDWIDTH_KBPS,
+            codebook_size: CODEBOOK_SIZE,
+            codebook_count: CODEBOOK_COUNT,
+            frame_rate: CODE_FRAME_RATE,
+            segment_seconds: 1.0,
+            overlap_fraction: 0.01,
+            normalization: "per-segment-rms-scale",
+        }
+    }
+}
+
+impl CodecSpec {
+    pub fn validate(&self) -> Result<()> {
+        if self.codec_id != CODEC_ID
+            || self.format_version != CODEC_FORMAT_VERSION
+            || self.package != "encodec==0.1.1"
+            || self.sample_rate != CODEC_SAMPLE_RATE
+            || self.channels != CODEC_CHANNELS
+            || self.target_bandwidth_kbps != TARGET_BANDWIDTH_KBPS
+            || self.codebook_size != CODEBOOK_SIZE
+            || self.codebook_count != CODEBOOK_COUNT
+            || self.frame_rate != CODE_FRAME_RATE
+            || self.segment_seconds != 1.0
+            || self.overlap_fraction != 0.01
+            || self.normalization != "per-segment-rms-scale"
+        {
+            return Err(anyhow!("Unsupported EnCodec configuration; token artifacts require the pinned 48 kHz stereo 6 kbps format."));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct WorkerSummary {
+    codec_id: String,
+    bandwidth_kbps: f32,
+    sample_rate: u32,
+    channels: u16,
+    codebook_count: u16,
+    codebook_size: u32,
+    frame_rate: u32,
+    segment_count: usize,
+    token_frame_count: u64,
+    original_sample_count: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TokenizedAudioReceipt {
+    pub item_id: String,
+    pub source_sha256: String,
+    pub canonical_audio_sha256: String,
+    pub codec: CodecSpec,
+    pub segment_count: usize,
+    pub token_frame_count: u64,
+    pub audio_sample_count: u64,
+    pub token_sha256: String,
+    pub token_object_key: String,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CodecTokenizationReport {
+    pub dataset_id: String,
+    pub codec: CodecSpec,
+    pub item_count: usize,
+    pub total_token_frames: u64,
+    pub items: Vec<TokenizedAudioReceipt>,
+    pub note: &'static str,
+}
+
+fn worker_python() -> String {
+    std::env::var("CODEC_PYTHON").unwrap_or_else(|_| "python3".to_owned())
+}
+
+fn worker_device() -> String {
+    std::env::var("CODEC_DEVICE").unwrap_or_else(|_| "auto".to_owned())
+}
+
+fn worker_script() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("python/encodec_worker.py")
+}
+
+fn parse_worker_summary(stdout: &[u8]) -> Result<WorkerSummary> {
+    let output = std::str::from_utf8(stdout).context("EnCodec worker output was not UTF-8")?;
+    for line in output.lines().rev() {
+        if let Ok(summary) = serde_json::from_str::<WorkerSummary>(line) {
+            return Ok(summary);
+        }
+    }
+    Err(anyhow!("EnCodec worker did not return a valid JSON summary. Output: {}", output.trim()))
+}
+
+fn validate_worker_summary(summary: &WorkerSummary, spec: &CodecSpec) -> Result<()> {
+    if summary.codec_id != spec.codec_id
+        || summary.bandwidth_kbps != spec.target_bandwidth_kbps
+        || summary.sample_rate != spec.sample_rate
+        || summary.channels != spec.channels
+        || summary.codebook_count != spec.codebook_count
+        || summary.codebook_size != spec.codebook_size
+        || summary.frame_rate != spec.frame_rate
+        || summary.segment_count == 0
+        || summary.token_frame_count == 0
+        || summary.original_sample_count == 0
+    {
+        return Err(anyhow!("EnCodec worker returned metadata incompatible with the selected codec specification."));
+    }
+    Ok(())
+}
+
+fn tokenize_item(
+    root: &Path,
+    dataset_id: &str,
+    item_id: &str,
+    source_digest: &str,
+    canonical_digest: &str,
+    canonical_path: &Path,
+    spec: &CodecSpec,
+) -> Result<TokenizedAudioReceipt> {
+    let staging = root.join("codec-staging");
+    fs::create_dir_all(&staging)?;
+    let nonce = WORKER_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temporary = staging.join(format!("encodec-{}-{}-{}-{nonce}.fsc", std::process::id(), dataset_id, item_id));
+
+    let output = Command::new(worker_python())
+        .arg(worker_script())
+        .arg("encode")
+        .arg("--input")
+        .arg(canonical_path)
+        .arg("--output")
+        .arg(&temporary)
+        .arg("--bandwidth-kbps")
+        .arg(spec.target_bandwidth_kbps.to_string())
+        .arg("--device")
+        .arg(worker_device())
+        .output()
+        .context("Could not start EnCodec worker; install backend/python/requirements-codec.txt and configure PyTorch/torchaudio for this machine.")?;
+
+    if !output.status.success() {
+        let _ = fs::remove_file(&temporary);
+        return Err(anyhow!(
+            "EnCodec worker failed ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let summary = match parse_worker_summary(&output.stdout) {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = fs::remove_file(&temporary);
+            return Err(error);
+        }
+    };
+    if let Err(error) = validate_worker_summary(&summary, spec) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+
+    let token_digest = match audio_preprocess::sha256_file(&temporary) {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = fs::remove_file(&temporary);
+            return Err(error);
+        }
+    };
+    let object_key = format!(
+        "codecs/encodec-48khz-6kbps-v{}/objects/{}/{}.fsc",
+        CODEC_FORMAT_VERSION,
+        &token_digest[..2],
+        token_digest
+    );
+    let destination = root.join(&object_key);
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    if destination.exists() {
+        fs::remove_file(&temporary)?;
+    } else if let Err(error) = fs::rename(&temporary, &destination) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error.into());
+    }
+    let bytes = fs::metadata(&destination)?.len();
+
+    Ok(TokenizedAudioReceipt {
+        item_id: item_id.to_owned(),
+        source_sha256: source_digest.to_owned(),
+        canonical_audio_sha256: canonical_digest.to_owned(),
+        codec: spec.clone(),
+        segment_count: summary.segment_count,
+        token_frame_count: summary.token_frame_count,
+        audio_sample_count: summary.original_sample_count,
+        token_sha256: token_digest,
+        token_object_key: object_key,
+        bytes,
+    })
+}
+
+/// Canonicalize each manifest item, then persist its EnCodec discrete-code
+/// stream in the versioned FSCODEC1 container.
+pub fn tokenize_dataset(root: &Path, manifest: &DatasetManifest) -> Result<CodecTokenizationReport> {
+    manifest.validate().map_err(|error| anyhow!("Invalid dataset manifest: {error}"))?;
+    let spec = CodecSpec::default();
+    spec.validate()?;
+    let mut items = Vec::with_capacity(manifest.items.len());
+    let mut total_token_frames = 0u64;
+
+    for item in &manifest.items {
+        let canonical = audio_preprocess::preprocess_object(
+            root,
+            &manifest.dataset_id,
+            &item.item_id,
+            &item.audio_sha256,
+        ).with_context(|| format!("Canonical preprocessing failed for item '{}'.", item.item_id))?;
+        let canonical_path = root.join(&canonical.object_key);
+        let receipt = tokenize_item(
+            root,
+            &manifest.dataset_id,
+            &item.item_id,
+            &canonical.source_sha256,
+            &canonical.audio_sha256,
+            &canonical_path,
+            &spec,
+        ).with_context(|| format!("EnCodec tokenization failed for item '{}'.", item.item_id))?;
+        total_token_frames = total_token_frames.saturating_add(receipt.token_frame_count);
+        items.push(receipt);
+    }
+
+    Ok(CodecTokenizationReport {
+        dataset_id: manifest.dataset_id.clone(),
+        codec: spec,
+        item_count: items.len(),
+        total_token_frames,
+        items,
+        note: "EnCodec 48 kHz stereo music codec at 6 kbps. Device selection is deployment-configurable through CODEC_DEVICE; no hardware benchmark or hardware-specific performance claim is made. Current canonical preprocessing is mono, so the worker duplicates that channel to stereo; preserving source stereo is a follow-up preprocessing change.",
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selected_encodec_spec_is_versioned_and_consistent() {
+        let spec = CodecSpec::default();
+        assert!(spec.validate().is_ok());
+        assert_eq!(spec.codebook_count, 4);
+        assert_eq!(spec.codebook_size, 1_024);
+        assert_eq!(spec.frame_rate, 150);
+    }
+
+    #[test]
+    fn codec_spec_rejects_unversioned_or_modified_layouts() {
+        let mut spec = CodecSpec::default();
+        spec.codebook_count = 8;
+        assert!(spec.validate().is_err());
+    }
+
+    #[test]
+    fn worker_summary_must_match_selected_codec() {
+        let spec = CodecSpec::default();
+        let summary = WorkerSummary {
+            codec_id: CODEC_ID.to_owned(),
+            bandwidth_kbps: 6.0,
+            sample_rate: 48_000,
+            channels: 2,
+            codebook_count: 4,
+            codebook_size: 1_024,
+            frame_rate: 150,
+            segment_count: 1,
+            token_frame_count: 150,
+            original_sample_count: 48_000,
+        };
+        assert!(validate_worker_summary(&summary, &spec).is_ok());
+        let mut invalid = summary;
+        invalid.codebook_count = 8;
+        assert!(validate_worker_summary(&invalid, &spec).is_err());
+    }
+}
