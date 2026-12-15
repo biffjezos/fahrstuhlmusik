@@ -1,6 +1,6 @@
 # Full-Song Generator Architecture v1
 
-Status: **architecture specified; experimental PyTorch training worker implemented; CUDA acceptance validation and inference/decoding remain outstanding**.
+Status: **architecture specified; initial PyTorch training runtime implemented and CPU-tested; CUDA deployment validation and inference/decoding remain outstanding**.
 
 This document defines the first generator architecture against the selected EnCodec token contract. It is intentionally device-independent: dimensions and precision are configuration values, and the report endpoint exposes estimates without claiming a particular machine can run them.
 
