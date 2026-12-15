@@ -15,6 +15,7 @@ import neural_training_worker as worker
 
 class NeuralTrainingWorkerTests(unittest.TestCase):
     def setUp(self):
+        torch.set_num_threads(1)
         self.temp = tempfile.TemporaryDirectory(prefix="full-song-worker-test-")
         self.root = Path(self.temp.name)
         self.config = {
