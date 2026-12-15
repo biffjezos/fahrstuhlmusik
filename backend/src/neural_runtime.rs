@@ -40,6 +40,79 @@ pub fn rms_norm(input: &Tensor, weights: &[f32], epsilon: f64) -> Result<Tensor>
     Ok(candle_nn::ops::rms_norm(input, &scale, epsilon)?)
 }
 
+
+/// Apply the reference split-half RoPE convention to [heads, sequence, head_dim].
+fn apply_rope_heads(input: &Tensor) -> Result<Tensor> {
+    let (heads, sequence, head_dim) = input.dims3()?;
+    if head_dim == 0 || head_dim % 2 != 0 {
+        return Err(anyhow!("RoPE requires a non-zero even attention head dimension."));
+    }
+    let half = head_dim / 2;
+    let frequencies: Vec<f32> = (0..half)
+        .map(|index| 10_000.0f32.powf(-(index as f32) / half as f32))
+        .collect();
+    let positions = Tensor::arange(0u32, sequence as u32, input.device())?
+        .to_dtype(candle_core::DType::F32)?
+        .reshape((sequence, 1))?;
+    let frequencies = Tensor::from_vec(frequencies, (1, half), input.device())?;
+    let angles = positions.matmul(&frequencies)?;
+    let cos = angles.cos()?.reshape((1, sequence, half))?;
+    let sin = angles.sin()?.reshape((1, sequence, half))?;
+    let left = input.narrow(2, 0, half)?;
+    let right = input.narrow(2, half, half)?;
+    let left_rotated = left.broadcast_mul(&cos)?.broadcast_sub(&right.broadcast_mul(&sin)?)?;
+    let right_rotated = right.broadcast_mul(&cos)?.broadcast_add(&left.broadcast_mul(&sin)?)?;
+    Ok(Tensor::cat(&[&left_rotated, &right_rotated], 2)?)
+}
+
+/// One pre-normalized multi-head causal self-attention residual block with
+/// RoPE and an explicit upper-triangular mask. Input and projections are
+/// [sequence, hidden] and [hidden, hidden] respectively.
+pub fn causal_attention_residual(
+    input: &Tensor,
+    norm_weights: &[f32],
+    query_weights: &[f32],
+    key_weights: &[f32],
+    value_weights: &[f32],
+    output_weights: &[f32],
+    attention_heads: usize,
+) -> Result<Tensor> {
+    let dims = input.dims();
+    if dims.len() != 2 || attention_heads == 0 || dims[1] % attention_heads != 0 {
+        return Err(anyhow!("Causal attention expects [sequence, hidden] with hidden divisible by attention heads."));
+    }
+    let (sequence, hidden) = (dims[0], dims[1]);
+    let head_dim = hidden / attention_heads;
+    if sequence == 0 || head_dim == 0 || head_dim % 2 != 0 {
+        return Err(anyhow!("Causal attention requires non-empty sequence and even head dimension."));
+    }
+    let normalized = rms_norm(input, norm_weights, 1e-6)?;
+    let project = |weights: &[f32]| -> Result<Tensor> {
+        Ok(linear(&normalized, weights, hidden)?
+            .reshape((sequence, attention_heads, head_dim))?
+            .transpose(0, 1)?)
+    };
+    let query = apply_rope_heads(&project(query_weights)?)?;
+    let key = apply_rope_heads(&project(key_weights)?)?;
+    let value = project(value_weights)?;
+    let scale = 1.0 / (head_dim as f64).sqrt();
+    let scores = query.matmul(&key.transpose(1, 2)?)?.affine(scale, 0.0)?;
+    let mut mask = vec![0.0f32; sequence * sequence];
+    for row in 0..sequence {
+        for column in (row + 1)..sequence {
+            mask[row * sequence + column] = -1.0e9;
+        }
+    }
+    let mask = Tensor::from_vec(mask, (1, sequence, sequence), input.device())?;
+    let probabilities = candle_nn::ops::softmax_last_dim(&scores.broadcast_add(&mask)?)?;
+    let attended = probabilities.matmul(&value)?
+        .transpose(0, 1)?
+        .contiguous()?
+        .reshape((sequence, hidden))?;
+    let projected = linear(&attended, output_weights, hidden)?;
+    Ok(input.broadcast_add(&projected)?)
+}
+
 /// One pre-normalized SwiGLU feed-forward residual block. Matrices use the
 /// architecture's [out, in] row-major convention.
 pub fn swiglu_residual(
@@ -118,6 +191,33 @@ mod tests {
         // Two output rows: [1, 0] and [0, 2].
         let output = linear(&input, &[1., 0., 0., 2.], 2)?;
         assert_eq!(output.to_vec2::<f32>()?, &[[1., 4.], [3., 8.]]);
+        Ok(())
+    }
+
+    #[test]
+    fn causal_attention_never_reads_future_frames() -> Result<()> {
+        let input = Tensor::new(&[[1f32, 0.], [0., 2.], [3., 0.]], &Device::Cpu)?;
+        let identity = [1f32, 0., 0., 1.];
+        let zeros = [0f32; 4];
+        let output = causal_attention_residual(
+            &input, &[1., 1.], &zeros, &zeros, &identity, &identity, 1,
+        )?;
+        let rows = output.to_vec2::<f32>()?;
+        assert!((rows[0][0] - 2.0).abs() < 1e-4);
+        assert!(rows[0][1].abs() < 1e-4);
+        assert!((rows[1][0] - 0.5).abs() < 1e-4);
+        assert!((rows[1][1] - 3.0).abs() < 1e-4);
+        assert!((rows[2][0] - (3.0 + 4.0 / 3.0)).abs() < 1e-4);
+        assert!((rows[2][1] - 2.0 / 3.0).abs() < 1e-4);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_odd_attention_head_dimension() -> Result<()> {
+        let input = Tensor::zeros((2, 3), candle_core::DType::F32, &Device::Cpu)?;
+        assert!(causal_attention_residual(
+            &input, &[1.; 3], &[0.; 9], &[0.; 9], &[0.; 9], &[0.; 9], 1,
+        ).is_err());
         Ok(())
     }
 
