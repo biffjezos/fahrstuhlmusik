@@ -642,10 +642,6 @@ $("loadModel").onclick = async () => {
 
 updateTrainingControls();
 
-const activeSettings = getSettings();
-if ($("seconds")) $("seconds").value = activeSettings.generationSeconds;
-if ($("temperature")) $("temperature").value = activeSettings.temperature;
-
 window.addEventListener("error", (event) => {
   notify(event.error?.message || event.message || "An unexpected client-side error occurred.");
 });
