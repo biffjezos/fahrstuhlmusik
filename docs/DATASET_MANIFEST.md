@@ -26,6 +26,7 @@ evidence outside the manifest and complete a human rights review before training
       "provenance": "Source catalog record and permission evidence archived internally.",
       "rights_basis": "Documented direct license; see internal rights record.",
       "metadata": {
+        "artist_id": "artist-catalog-001",
         "genre": "trip-hop",
         "mood": "nocturnal"
       }
@@ -64,6 +65,7 @@ actual source audio before using the manifest.
 - At least one item is required in each of `train`, `validation`, and `test`.
 - Item IDs must be unique. Audio digests must be 64 hexadecimal characters.
 - Identical audio digests may not appear in different splits.
+- When `metadata.artist_id` is supplied, all recordings with that artist ID must remain in one split. IDs are trimmed and compared case-insensitively; missing or blank IDs are ignored.
 - Duration must be 1 ms–1 hour, sample rate 8–192 kHz, and channel count 1–8.
 - Every item must declare non-empty provenance and a rights/license basis.
 
