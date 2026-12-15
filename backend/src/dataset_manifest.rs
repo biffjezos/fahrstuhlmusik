@@ -212,8 +212,9 @@ mod tests {
         value.items[2].metadata.remove("artist_id");
         assert!(value.validate().is_ok());
 
-        value.items[1].split = DatasetSplit::Train;
-        value.items[1].metadata.insert("artist_id".into(), "ARTIST-42".into());
+        let mut same_artist_track = item("track-train-extra", DatasetSplit::Train, 'd');
+        same_artist_track.metadata.insert("artist_id".into(), "ARTIST-42".into());
+        value.items.push(same_artist_track);
         assert!(value.validate().is_ok());
     }
 
