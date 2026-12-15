@@ -2,7 +2,7 @@
 //!
 //! The worker is deliberately external to the Rust binary so each deployment
 //! can install the PyTorch wheel matching its own CPU/CUDA environment.
-use crate::{audio_preprocess, dataset_manifest::DatasetManifest};
+use crate::{audio_decode::decode_to_float_wav, audio_preprocess, dataset_manifest::DatasetManifest};
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -115,7 +115,7 @@ struct WorkerSummary {
 pub struct TokenizedAudioReceipt {
     pub item_id: String,
     pub source_sha256: String,
-    pub canonical_audio_sha256: String,
+    pub codec_input_sha256: String,
     pub codec: CodecSpec,
     pub segment_count: usize,
     pub token_frame_count: u64,
@@ -199,8 +199,8 @@ fn tokenize_item(
     root: &Path,
     item_id: &str,
     source_digest: &str,
-    canonical_digest: &str,
-    canonical_path: &Path,
+    codec_input_digest: &str,
+    codec_input_path: &Path,
     spec: &CodecSpec,
 ) -> Result<TokenizedAudioReceipt> {
     let staging = root.join("codec-staging");
@@ -212,7 +212,7 @@ fn tokenize_item(
         .arg(worker_script())
         .arg("encode")
         .arg("--input")
-        .arg(canonical_path)
+        .arg(codec_input_path)
         .arg("--output")
         .arg(&temporary)
         .arg("--bandwidth-kbps")
@@ -270,7 +270,7 @@ fn tokenize_item(
     Ok(TokenizedAudioReceipt {
         item_id: item_id.to_owned(),
         source_sha256: source_digest.to_owned(),
-        canonical_audio_sha256: canonical_digest.to_owned(),
+        codec_input_sha256: codec_input_digest.to_owned(),
         codec: spec.clone(),
         segment_count: summary.segment_count,
         token_frame_count: summary.token_frame_count,
@@ -296,21 +296,34 @@ pub fn tokenize_dataset(root: &Path, manifest: &DatasetManifest) -> Result<Codec
     let tokenization_started = std::time::Instant::now();
 
     for item in &manifest.items {
-        let canonical = audio_preprocess::preprocess_object(
-            root,
-            &manifest.dataset_id,
-            &item.item_id,
-            &item.audio_sha256,
-        ).with_context(|| format!("Canonical preprocessing failed for item '{}'.", item.item_id))?;
-        let canonical_path = root.join(&canonical.object_key);
-        let receipt = tokenize_item(
-            root,
-            &item.item_id,
-            &canonical.source_sha256,
-            &canonical.audio_sha256,
-            &canonical_path,
-            &spec,
-        ).with_context(|| format!("EnCodec tokenization failed for item '{}'.", item.item_id))?;
+        let source_key = format!("objects/{}/{}", &item.audio_sha256[..2], item.audio_sha256.to_ascii_lowercase());
+        let source_path = root.join(source_key);
+        if audio_preprocess::sha256_file(&source_path)? != item.audio_sha256.to_ascii_lowercase() {
+            return Err(anyhow!("Source object for item '{}' is missing or fails SHA-256 verification.", item.item_id));
+        }
+        let staging = root.join("codec-input-staging");
+        fs::create_dir_all(&staging)?;
+        let nonce = WORKER_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let codec_input_path = staging.join(format!("codec-input-{}-{nonce}.wav", std::process::id()));
+        let result = (|| {
+            let decoded = decode_to_float_wav(&source_path, &codec_input_path)
+                .with_context(|| format!("Codec input decoding failed for item '{}'.", item.item_id))?;
+            if !matches!(decoded.channels, 1 | 2) {
+                return Err(anyhow!("EnCodec v1 accepts mono or stereo source audio; item '{}' has {} channels. Convert multichannel audio to stereo explicitly before tokenization.", item.item_id, decoded.channels));
+            }
+            let codec_input_digest = audio_preprocess::sha256_file(&codec_input_path)?;
+            let receipt = tokenize_item(
+                root,
+                &item.item_id,
+                &item.audio_sha256,
+                &codec_input_digest,
+                &codec_input_path,
+                &spec,
+            ).with_context(|| format!("EnCodec tokenization failed for item '{}'.", item.item_id))?;
+            Ok::<_, anyhow::Error>(receipt)
+        })();
+        let _ = fs::remove_file(&codec_input_path);
+        let receipt = result?;
         total_token_frames = total_token_frames.saturating_add(receipt.token_frame_count);
         total_audio_duration_seconds += receipt.runtime.audio_duration_seconds;
         total_encode_seconds += receipt.runtime.operation_seconds;
@@ -326,7 +339,7 @@ pub fn tokenize_dataset(root: &Path, manifest: &DatasetManifest) -> Result<Codec
         total_encode_seconds,
         total_tokenization_wall_seconds: tokenization_started.elapsed().as_secs_f64(),
         items,
-        note: "Runtime measurements are collected on the actual selected host/device and are informational, not codec-selection gates. Current canonical preprocessing is mono, so the worker duplicates that channel to stereo; preserving source stereo is a follow-up preprocessing change.",
+        note: "EnCodec input is decoded directly from the verified source object so mono is duplicated and stereo is preserved; multichannel inputs above stereo are rejected for explicit conversion. Runtime measurements are collected on the actual selected host/device and are informational, not codec-selection gates.",
     })
 }
 
