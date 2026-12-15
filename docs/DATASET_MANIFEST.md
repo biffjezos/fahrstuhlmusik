@@ -268,3 +268,34 @@ Existing metadata values are preserved; parsed values only fill missing keys.
 The endpoint validates and persists the updated manifest. Filename-derived
 `artist_name` is descriptive metadata only and is deliberately not copied to
 `artist_id`, which remains an independently supplied grouping identifier.
+
+
+## Versioned sequence-example preparation v1
+
+After the manifest has been validated, each declared source recording must be
+uploaded and verified. Prepare a codec-neutral sequence-example index with the
+authenticated endpoint:
+
+`POST /datasets/<dataset-id>/examples/prepare`
+
+The endpoint canonicalizes each verified source using
+`mono-22050-sinc32-v1` (or reuses its deterministic content-addressed
+ derivative), then writes a versioned JSONL index at
+`DATA_DIR/datasets/examples/<dataset-id>/sequence-examples-v1.jsonl`. The
+response includes the prepared examples and item/window counts. Preparation is
+all-or-error: an absent, corrupt, or unsupported source prevents a successful
+response; source recordings remain immutable.
+
+Each example records the dataset/item IDs, split, source and canonical SHA-256
+digests, preprocessing version, canonical object key, mono 22,050 Hz format,
+total frame count, normalized conditioning metadata, and contiguous windows of
+at most 10 seconds expressed as sample-frame offsets. Supported conditioning
+keys are `genre`, `mood`, `key`, `instrumentation`, and `tempo_bpm`;
+text values are trimmed/lowercased, while tempo must be numeric and between 20
+and 300 BPM. Missing values remain absent rather than being fabricated.
+
+**Important boundary:** these are reproducible audio-window descriptors, not
+neural codec tokens, learned embeddings, or model-ready training tensors. They
+provide a stable data/conditioning contract while codec/tokenizer selection is
+pending. Do not feed these descriptors directly to a neural model. The JSONL
+index is regenerated atomically when preparation is repeated.
