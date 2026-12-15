@@ -12,20 +12,20 @@ Build a genuinely trainable neural music-generation model capable of producing c
 
 These are the model-critical tasks. Complete them in order where dependencies require it.
 
-1. **Select the audio representation and neural codec/tokenizer.** Compare practical learned codecs using a pinned encoder/decoder, consistent quality settings, token/bitrate rate, reconstruction quality, encode/decode throughput and latency, target-GPU VRAM, and long-form context expansion. Record dependency/license terms and reproducible hardware/configuration evidence. Do not select from scalar baselines alone.
-2. **Specify the generator architecture.** Define the sequence model, conditioning, context/temporal strategy, long-form continuation, configuration schema, parameter-count derivation, precision, memory estimates, and initial supported hardware envelope.
-3. **Complete codec-specific tokenization and training-data packing.** Persist versioned token sequences and model-ready examples with codec identity, boundary tokens, masks, conditioning, split isolation, and validation.
+1. **Select and integrate the audio representation and neural codec/tokenizer.** Establish a stable discrete token layout, pinned codec implementation, decoder compatibility, codebook structure, sample rate, segmentation, normalization metadata, and a deployment-selectable CPU/GPU runtime. Hardware benchmarking is not a selection gate; device choice and performance tuning belong to each deployment.
+2. **Specify the generator architecture.** Define the sequence model, conditioning, context/temporal strategy, long-form continuation, configuration schema, parameter-count derivation, precision, memory behavior, and resource preflight without hard-coding one machine's GPU.
+3. **Complete codec-specific tokenization and training-data packing.** Preserve source channels, persist versioned token sequences and model-ready examples with codec identity, segment boundaries, BOS/EOS policy, masks, conditioning, split isolation, and validation.
 4. **Implement versioned neural artifacts and initialization/import.** Add safe tensor storage, architecture/config manifests, integrity and compatibility validation, and reproducible seeded initialization; support import only for explicitly compatible formats.
-5. **Implement the real neural GPU training runtime.** Add forward/backward passes, optimizer updates, resource preflight, job lifecycle/progress/cancellation, durable checkpoints, and resume/recovery.
+5. **Implement the real neural GPU training runtime.** Add forward/backward passes, optimizer updates, runtime device selection and resource preflight, job lifecycle/progress/cancellation, durable checkpoints, and resume/recovery.
 
-**Milestone 1 exit criteria:** a small Full-Song neural configuration can be initialized, supplied with codec-specific training examples, execute real GPU optimizer steps that reduce loss on a controlled fixture, checkpoint, resume, and reload. The existing Spectral Analysis runtime remains unaffected.
+**Milestone 1 exit criteria:** a small Full-Song neural configuration can be initialized, supplied with codec-specific training examples, execute real optimizer steps that reduce loss on a controlled fixture, checkpoint, resume, and reload on a supported deployment. The existing Spectral Analysis runtime remains unaffected.
 
-### Milestone 2 — Make the model usable and measurable
+### Milestone 2 — Make the model usable and validate it
 
 6. **Implement neural inference and long-form generation.** Use the training-compatible codec and architecture; support conditioning, continuation, sampling controls, decoding, output validation, and durable generated audio.
-7. **Complete technical validation and hardware benchmarking.** Test the end-to-end lifecycle, record supported-GPU throughput/VRAM/latency, exercise regression and recovery paths, and evaluate complete-track coherence, artifacts, diversity, and conditioning adherence. Keep unsupported quality claims explicit.
+7. **Complete end-to-end technical and quality validation.** Test the full lifecycle, regression and recovery paths, complete-track coherence, artifacts, diversity, and conditioning adherence. Hardware-specific profiling can be performed when deployment machines and configurations are known; it is not a development gate.
 
-**Milestone 2 exit criteria:** a trained neural artifact can be reloaded and generate a complete playable track on documented hardware, with reproducible technical measurements and quality evaluation.
+**Milestone 2 exit criteria:** a trained neural artifact can be reloaded and generate a complete playable track, with reproducible correctness and quality evaluation.
 
 ### Milestone 3 — Production operations and app integration
 
@@ -40,38 +40,41 @@ These are the model-critical tasks. Complete them in order where dependencies re
 - **Milestone 2:** not started.
 - **Milestone 3:** not started.
 - **Active engineering tasks:** 9, grouped into the three milestones above.
-- **Current task:** Milestone 1, Task 1 — codec/representation selection evidence.
+- **Current task:** Milestone 1, Task 2 — generator architecture specification.
 
-### Milestone 1, Task 1 progress
+### Milestone 1, Task 1 progress — initial codec selected and integrated
 
-- [x] Keep the PCM8 and μ-law8 scalar quantizers as reproducible reference baselines, not production candidates.
-- [x] Add an explicit selection gate to the codec-evaluation report. It reports that no production codec is selected and lists the evidence still required: a pinned learned encoder/decoder and license, matched quality/bitrate measurements, target-GPU throughput/latency/VRAM, long-form token/context rate, and reproducible input/hardware/configuration details.
-- [ ] Select and integrate one or more learned codec candidates for an apples-to-apples evaluation.
-- [ ] Run candidate benchmarks on the intended target GPU and record the hardware/software configuration.
-- [ ] Compare candidate quality, rate, speed, memory, long-form context cost, and licensing; document the selected representation and rationale.
+- [x] Select Meta EnCodec 48 kHz stereo as the initial learned codec, using the 6 kbps operating point: four residual codebooks, 1,024 entries per codebook, and a 150 Hz code-frame rate.
+- [x] Define the versioned token container (FSCODEC1), including codec identity, segment frame counts, and per-segment normalization scales.
+- [x] Add a Python encode/decode worker pinned to `encodec==0.1.1`; PyTorch/torchaudio wheels remain deployment-specific.
+- [x] Add the Rust runtime adapter and authenticated `POST /datasets/:dataset_id/codec-tokens/prepare` endpoint.
+- [x] Make device selection deployment-configurable through `CODEC_DEVICE=auto|cpu|cuda` and Python selection configurable through `CODEC_PYTHON`.
+- [x] Keep PCM8/μ-law8 as optional scalar reference baselines only; they do not gate codec selection.
+- [ ] Add a stereo-preserving codec preprocessing path. Current canonical preprocessing is mono, so the first worker duplicates mono to stereo; this is a known temporary limitation before full-stereo training.
 
-The current codec-evaluation endpoint still runs CPU scalar baselines only. Its response now explicitly reports the benchmark scope and a blocked selection status; it does not pretend a target-GPU benchmark has occurred. The candidate integration and hardware measurements remain open.
+No hardware benchmark is required or claimed. The initial codec and token layout are fixed so downstream architecture and training-data work can proceed consistently across machines. Hardware-specific profiling may be done later when actual deployment configurations are known.
 
 ## Implemented foundation
 
 - Versioned dataset manifests, authenticated validation/persistence, WAV/FLAC/MP3/Ogg-Vorbis streaming ingestion, integrity verification, resumable uploads, and canonical mono 22.05 kHz preprocessing v2.
 - Leakage checks and deterministic group-aware split assignment; filename-derived descriptive artist/track/album metadata.
 - Versioned codec-neutral sequence-example JSONL preparation and a bounded order-preserving token sequence packer.
-- Authenticated PCM8/μ-law8 reference evaluation with bitrate, distortion, CPU throughput, and sequence-packing statistics.
-- The existing Spectral Analysis runtime remains the only executable model runtime. No neural codec, neural generator, neural training loop, or model-ready codec-token dataset has been selected/implemented.
+- EnCodec 48 kHz discrete tokenization worker and Rust API adapter, with content-addressed FSCODEC1 token artifacts and CPU/CUDA device selection.
+- Optional authenticated PCM8/μ-law8 reference evaluation.
+- The existing Spectral Analysis runtime remains the only executable generator/training runtime. Neural codec tokenization is now available, but no neural generator or neural training loop has been implemented.
 
 ## Explicitly on hold
 
 - Rights clearance and provenance review.
 - Reliable artist identity resolution.
-- Human corpus/split review and listening benchmark work.
+- Human corpus/split review and listening-quality review.
 
 These remain deferred by project decision and are not counted as active engineering tasks. This does not establish that any dataset is cleared for production use; use only data the operator is authorized to process.
 
 ## Guardrails
 
-- Do not infer production codec suitability from PCM8/μ-law8 scalar baselines.
-- Do not choose model parameter count before codec, context, data, and target-hardware measurements.
+- Do not require hardware benchmarks to select or implement the codec/token representation; keep device choice configurable.
+- Do not choose model parameter count before architecture, context, data, and deployment resource requirements are specified.
 - Do not advertise Full-Song as trainable or generative until its complete path is implemented and tested.
 - Preserve Spectral Analysis compatibility and independent usability.
 - Keep pretrained import limited to an explicitly supported architecture, tensor format, codec, and validation contract.
