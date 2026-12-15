@@ -178,6 +178,7 @@ Completed foundation:
 - [x] Filename-derived descriptive artist/track/album metadata parsing.
 - [x] Versioned codec-neutral sequence-example JSONL preparation with canonical audio references and normalized conditioning.
 - [x] Authenticated PCM8/μ-law8 baseline evaluation with bitrate, distortion, throughput, and 4,096-token streaming packing statistics.
+- [x] Bounded, order-preserving token sequence packer with buffer recycling and regression tests; integrated into baseline evaluation to report sequence/token counts. It remains a packing primitive, not a persisted codec-token dataset.
 - [x] Regression coverage and documentation for the above.
 
 ### Explicitly on hold (current phase)
@@ -190,7 +191,7 @@ These are deferred project gates, not completed tasks or evidence that the corpu
 
 ## Next engineering milestone
 
-The current engineering stage is a data-contract and codec-evaluation prototype. The authenticated sequence-example endpoint creates canonical-audio-backed 10-second windows; the codec baseline endpoint compares PCM8/μ-law8 and reports streaming 4,096-token packing statistics. Next: complete a codec-independent packed-sequence contract and tests, then evaluate a real learned codec/decoder on target GPU before implementing production tokenization. Rights clearance, stable artist identity, and human corpus review remain explicitly on hold; therefore no current corpus is represented as rights-cleared and no production codec decision should be inferred from baseline metrics.
+The current engineering stage is a data-contract and codec-evaluation prototype. The authenticated sequence-example endpoint creates canonical-audio-backed 10-second windows; the codec baseline endpoint compares PCM8/μ-law8 and reports streaming 4,096-token packing statistics. A bounded, order-preserving packer with buffer recycling is now implemented and tested. Next coding task: broaden audio decoding beyond WAV and strengthen preprocessing orchestration. In parallel, a production codec decision still requires a pinned learned codec/decoder, target-GPU measurements, and an evaluation corpus approved for that purpose. Rights clearance, stable artist identity, and human corpus review remain explicitly on hold; therefore no current corpus is represented as rights-cleared and no production codec decision should be inferred from baseline metrics.
 
 ## Compute and quality policy
 
