@@ -40,7 +40,7 @@ These are the model-critical tasks. Complete them in order where dependencies re
 - **Milestone 2:** not started.
 - **Milestone 3:** not started.
 - **Active engineering tasks:** 9, grouped into the three milestones above.
-- **Current task:** Milestone 1, Task 3 — codec-specific tokenization and training-data packing.
+- **Current task:** Milestone 1, Task 4 — versioned neural artifacts and initialization/import.
 
 ### Milestone 1, Task 1 progress — complete: learned codec selected and integrated
 
@@ -67,6 +67,17 @@ Task 1 is complete: the selected codec, versioned token layout, decoder input po
 
 Task 2 is complete as an architecture/configuration specification. The model's tensor operations, memory-update kernels, conditioning targets, training data masks, optimizer, training loop, and runtime resource preflight remain implementation work in Tasks 3–5. The reference profile is device-independent and is not a hardware recommendation.
 
+### Milestone 1, Task 3 progress — complete: EnCodec training examples
+
+- [x] Parse and validate the FSCODEC1 v1 container, including codec identity, format, segment scales/boundaries, codebook count/index ranges, payload length, and trailing bytes.
+- [x] Pack frame-aligned four-codebook examples into 300-frame (2-second) chunks while preserving recording order and item identity.
+- [x] Define explicit per-codebook BOS/EOS IDs outside the 1,024-entry codec vocabulary, next-frame labels, loss masks, and attention masks.
+- [x] Carry dataset split, source/token digests, conditioning metadata, segment offsets/scales, and chunk indices into persisted JSONL examples.
+- [x] Mark recurrent-memory update boundaries without fabricating latent memory targets; the architecture's learned memory update is a runtime operation.
+- [x] Add an authenticated preparation endpoint at `POST /datasets/:dataset_id/codec-training-examples/prepare`.
+
+Task 3 is complete as a validated codec-specific example format and packer. The endpoint accepts tokenization receipt references from the caller; it re-verifies source identity and token artifact SHA-256 before parsing. It writes ordered examples grouped by split. These JSONL examples are a durable training-data contract, not yet a tensor loader or train/validation batching implementation. Chunk-level memory state must be computed by the model during sequential training; it is not precomputed as labels.
+
 ## Implemented foundation
 
 - Versioned dataset manifests, authenticated validation/persistence, WAV/FLAC/MP3/Ogg-Vorbis streaming ingestion, integrity verification, resumable uploads, and canonical mono 22.05 kHz preprocessing v2.
@@ -74,6 +85,7 @@ Task 2 is complete as an architecture/configuration specification. The model's t
 - Versioned codec-neutral sequence-example JSONL preparation and a bounded order-preserving token sequence packer.
 - EnCodec 48 kHz discrete tokenization worker and Rust API adapter, with content-addressed FSCODEC1 token artifacts, source-stereo preservation, CPU/CUDA device selection, and live encode/decode runtime/resource telemetry.
 - Versioned Full-Song causal frame-Transformer architecture contract, configuration validation, parameter/resource estimates, and read-only architecture report API.
+- EnCodec-specific FSCODEC1 validation and persisted 2-second, four-codebook training examples with BOS/EOS, masks, split isolation, conditioning, segment metadata, and recurrent-memory boundary markers.
 - Optional authenticated PCM8/μ-law8 reference evaluation.
 - The existing Spectral Analysis runtime remains the only executable generator/training runtime. Neural codec tokenization is now available, but no neural generator or neural training loop has been implemented.
 
