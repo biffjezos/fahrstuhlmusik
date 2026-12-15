@@ -138,7 +138,7 @@ The future `full_song` artifact will use the same outer envelope but its own tra
 ## Current status
 
 - [x] Roadmap recorded in the repository.
-- [ ] Typed model envelope and registry.
+- [x] Typed model envelope and registry.
 - [ ] Multi-model storage and non-destructive import/export.
 - [ ] Model-type-aware UI and API.
 - [ ] Model-specific preprocessing and training sessions.
