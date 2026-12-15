@@ -9,11 +9,11 @@ use anyhow::{anyhow, Result};
 use model_registry::{ModelArtifact, ModelRegistry, ModelType, TrainingMetadata, CURRENT_FORMAT_VERSION};
 use model_library::ModelLibrary;
 use axum::{
-    body::Body,
+    body::{Body, to_bytes},
     extract::{rejection::JsonRejection, Path, State},
     http::{HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
     Json,
     Router,
 };
@@ -583,6 +583,83 @@ async fn ingest_dataset_audio(
     }
 }
 
+async fn create_dataset_upload(
+    State(s): State<AppState>, headers: HeaderMap, Path((dataset_id, item_id)): Path<(String, String)>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    let item = match dataset_ingest::load_manifest_item(&s.dataset_dir, &dataset_id, &item_id).await {
+        Ok(item) => item,
+        Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_ITEM_NOT_REGISTERED", format!("{error:#}")),
+    };
+    match dataset_ingest::create_upload_session(&s.dataset_dir, &dataset_id, &item).await {
+        Ok(session) => (StatusCode::CREATED, Json(session)).into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "UPLOAD_SESSION_CREATE_FAILED", format!("{error:#}")),
+    }
+}
+
+async fn dataset_upload_progress(
+    State(s): State<AppState>, headers: HeaderMap,
+    Path((dataset_id, item_id, upload_id)): Path<(String, String, String)>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    match dataset_ingest::upload_progress(&s.dataset_dir, &dataset_id, &item_id, &upload_id).await {
+        Ok(progress) => Json(progress).into_response(),
+        Err(error) => api_error(StatusCode::NOT_FOUND, "UPLOAD_SESSION_UNAVAILABLE", format!("{error:#}")),
+    }
+}
+
+async fn append_dataset_upload_chunk(
+    State(s): State<AppState>, headers: HeaderMap,
+    Path((dataset_id, item_id, upload_id)): Path<(String, String, String)>, body: Body,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    let offset = match headers.get("upload-offset").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok()) {
+        Some(value) => value,
+        None => return api_error(StatusCode::BAD_REQUEST, "INVALID_UPLOAD_OFFSET", "Provide a numeric Upload-Offset header."),
+    };
+    let bytes = match to_bytes(body, dataset_ingest::UPLOAD_CHUNK_BYTES).await {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::PAYLOAD_TOO_LARGE, "UPLOAD_CHUNK_TOO_LARGE", format!("{error}")),
+    };
+    match dataset_ingest::append_upload_chunk(&s.dataset_dir, &dataset_id, &item_id, &upload_id, offset, bytes).await {
+        Ok(progress) => Json(progress).into_response(),
+        Err(error) => {
+            let message = format!("{error:#}");
+            let status = if message.contains("offset conflict") { StatusCode::CONFLICT }
+                else if message.contains("exceeds the 512 MiB") { StatusCode::PAYLOAD_TOO_LARGE }
+                else if message.contains("busy or locked") { StatusCode::CONFLICT }
+                else { StatusCode::BAD_REQUEST };
+            api_error(status, "UPLOAD_CHUNK_FAILED", message)
+        }
+    }
+}
+
+async fn finalize_dataset_upload(
+    State(s): State<AppState>, headers: HeaderMap,
+    Path((dataset_id, item_id, upload_id)): Path<(String, String, String)>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    let item = match dataset_ingest::load_manifest_item(&s.dataset_dir, &dataset_id, &item_id).await {
+        Ok(item) => item,
+        Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_ITEM_NOT_REGISTERED", format!("{error:#}")),
+    };
+    match dataset_ingest::finalize_upload(&s.dataset_dir, &dataset_id, &item_id, &upload_id, &item).await {
+        Ok(mut receipt) => {
+            receipt.dataset_id = dataset_id;
+            (StatusCode::CREATED, Json(receipt)).into_response()
+        }
+        Err(error) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "UPLOAD_FINALIZE_FAILED", format!("{error:#}")),
+    }
+}
+
 async fn model_types() -> Json<Vec<model_registry::ModelTypeInfo>> {
     Json(ModelRegistry::default().list())
 }
@@ -1143,6 +1220,10 @@ async fn main() -> Result<()> {
         .route("/datasets/validate", post(validate_dataset_manifest))
         .route("/datasets/:dataset_id/status", get(dataset_status))
         .route("/datasets/:dataset_id/items/:item_id/audio", post(ingest_dataset_audio))
+        .route("/datasets/:dataset_id/items/:item_id/uploads", post(create_dataset_upload))
+        .route("/datasets/:dataset_id/items/:item_id/uploads/:upload_id", get(dataset_upload_progress))
+        .route("/datasets/:dataset_id/items/:item_id/uploads/:upload_id/chunks", put(append_dataset_upload_chunk))
+        .route("/datasets/:dataset_id/items/:item_id/uploads/:upload_id/complete", post(finalize_dataset_upload))
         .route("/training-sessions", post(create_training_session))
         .route("/model", get(model_get).post(model_post))
         .route("/model/artifact", get(model_artifact_get))
