@@ -53,6 +53,7 @@ Large datasets can take time and require substantial GPU memory and persistent d
 4. Click **Start training**.
 5. Watch the job state, step and loss metrics. Use **Refresh job** if needed.
 6. A running job writes checkpoints to the persistent data directory. To continue a supported interrupted job, enter its job ID and select **Resume from checkpoint** before starting again.
+7. The worker saves a durable checkpoint every 10 optimizer steps (and at the final step); these checkpoints support resume. When the job reaches **completed**, click **Download trained model** to retrieve the final `.safetensors` revision.
 
 ## What this workflow does—and does not do
 
