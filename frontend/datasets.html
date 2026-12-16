@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-  <link href="./styles.css?v=20261216-auto-dataset7" rel="stylesheet">
+  <link href="./styles.css?v=20261216-datasetfix2" rel="stylesheet">
 <style>main > #dashboard, main > #studio, main > .connection-strip, main > #generation, main > #training, main > #pipeline, main > #models {display:none!important}</style></head>
 <body>
 <div class="app-shell">
@@ -125,11 +125,11 @@
         <div class="dataset-layout">
           <div>
             <div class="step-number">A</div><h3>Load audio and video files</h3>
-            <p class="panel-description">Choose MP3, M4A, WAV, FLAC, MP4 or M4V files. Artist and track details are added to the list first; preprocess when the list is ready.</p>
+            
             <label class="field-label" for="datasetAudioFiles">Training recordings</label>
             <input id="datasetAudioFiles" type="file" accept=".mp3,.m4a,.wav,.flac,.ogg,.mp4,.m4v,.mp4v,audio/*,video/mp4,video/x-m4v" multiple class="form-control file-input">
             <div id="datasetFileList" class="mt-3" aria-live="polite" style="max-height:360px;overflow-y:auto"></div>
-            <div id="datasetProgressStatus" class="inline-status" role="status" aria-live="polite">No training files loaded.</div><button id="preprocessDataset" class="btn-outline-custom mt-3" type="button" disabled>Preprocess listed files</button>
+            <button id="preprocessDataset" class="btn-outline-custom mt-3" type="button" disabled>Preprocess listed files</button>
           </div>
           <div class="dataset-upload">
             <div class="step-number">B</div><h3>Review the generated dataset</h3>
@@ -145,7 +145,7 @@
             
           </div>
         </div>
-        <div class="rights-note"><span>ⓘ</span><div><strong>Rights and split integrity matter.</strong> The app generates train / validation / test splits by artist group where possible. Review the editable manifest. Do not assign recordings by the same artist across different splits.</div></div>
+        <div id="datasetProgressStatus" class="dataset-progress-overlay" role="status" aria-live="polite">No training files loaded.</div>\n      <div class="rights-note"><span>ⓘ</span><div><strong>Rights and split integrity matter.</strong> The app generates train / validation / test splits by artist group where possible. Review the editable manifest. Do not assign recordings by the same artist across different splits.</div></div>
       </div>
     </section>
 
@@ -253,6 +253,6 @@
 </div>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script type="module" src="./app.js?v=20261216-datasetfix1"></script>
-<script type="module" src="./studio.js?v=20261216-datasetfix1"></script>
+<script type="module" src="./studio.js?v=20261216-datasetfix2"></script>
 </body>
 </html>
