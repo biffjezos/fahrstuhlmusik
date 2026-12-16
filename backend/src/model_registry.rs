@@ -127,9 +127,25 @@ impl Default for ModelRegistry {
             },
         };
 
-        // Full-song is intentionally not registered as an executable model.
+        // The Transformer is a first-class trainable model. Its training and
+        // Safetensors lifecycle are dispatched through the dedicated neural worker.
+        let transformer = ModelImplementation {
+            info: ModelTypeInfo {
+                id: "full_song",
+                display_name: "Full-Song Transformer",
+                available: true,
+                training_supported: true,
+                generation_supported: false,
+                input_representation: "EnCodec 48 kHz four-codebook frame tokens",
+                description: "Causal frame Transformer trained with autoregressive next-frame prediction and persistent memory.",
+                preprocessing: None,
+            },
+        };
         Self {
-            implementations: BTreeMap::from([(spectral.info.id, spectral)]),
+            implementations: BTreeMap::from([
+                (spectral.info.id, spectral),
+                (transformer.info.id, transformer),
+            ]),
         }
     }
 }
@@ -145,21 +161,10 @@ impl ModelRegistry {
             ))
     }
 
-    /// Full catalog includes reserved types so clients can explain why they
-    /// cannot yet be selected. Only registered implementations resolve.
+    /// Public model catalog. Transformer training is the primary supported
+    /// workflow; legacy spectral dispatch remains internal and is not advertised.
     pub fn list(&self) -> Vec<ModelTypeInfo> {
-        let mut items: Vec<_> = self.implementations.values().map(|item| item.info).collect();
-        items.push(ModelTypeInfo {
-            id: "full_song",
-            display_name: "Full-Song Transformer",
-            available: true,
-            training_supported: true,
-            generation_supported: false,
-            input_representation: "EnCodec 48 kHz four-codebook frame tokens",
-            description: "Causal frame Transformer trained with autoregressive next-frame prediction and persistent memory.",
-            preprocessing: None,
-        });
-        items
+        self.implementations.get("full_song").map(|item| vec![item.info]).unwrap_or_default()
     }
 
     pub fn validate_artifact(&self, artifact: &ModelArtifact) -> Result<(), String> {
@@ -215,14 +220,14 @@ mod tests {
     }
 
     #[test]
-    fn reserved_full_song_type_is_not_reported_as_available() {
+    fn transformer_is_the_primary_registered_trainable_model() {
         let registry = ModelRegistry::default();
-        assert!(registry.resolve(ModelType::FullSong).is_err());
+        assert!(registry.resolve(ModelType::FullSong).is_ok());
         let types = registry.list();
-        assert_eq!(types.len(), 2);
-        let spectral = types.iter().find(|item| item.id == "spectral_analysis").unwrap();
-        assert!(spectral.available && spectral.training_supported && spectral.generation_supported);
-        let full_song = types.iter().find(|item| item.id == "full_song").unwrap();
-        assert!(!full_song.available && !full_song.training_supported && !full_song.generation_supported);
+        assert_eq!(types.len(), 1);
+        let transformer = types.iter().find(|item| item.id == "full_song").unwrap();
+        assert!(transformer.available && transformer.training_supported);
+        assert!(!transformer.generation_supported);
+        assert_eq!(transformer.input_representation, "EnCodec 48 kHz four-codebook frame tokens");
     }
 }
