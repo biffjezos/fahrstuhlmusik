@@ -309,7 +309,7 @@ pub fn cleanup_trained_dataset_sources(root: &Path, dataset_id: &str) -> Result<
     if manifests_dir.exists() {
         for entry in std::fs::read_dir(manifests_dir)? {
             let entry = entry?;
-            if !entry.file_type()?.is_file() || entry.file_name() == format!("{dataset_id}.json") { continue; }
+            if !entry.file_type()?.is_file() || entry.file_name().to_string_lossy() == format!("{dataset_id}.json") { continue; }
             let other: DatasetManifest = match std::fs::read(entry.path()).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
                 Some(value) => value, None => continue
             };
