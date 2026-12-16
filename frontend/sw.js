@@ -120,7 +120,7 @@ async function runDatasetUpload() {
     state.uploadComplete = true;
     state.uploadQueue = null;
     await writeWorkspace(state);
-    await report(`Dataset ready · ${total} audio file(s) uploaded and SHA-256 verified.`);
+    await report(`Dataset ready · ${total} audio file(s) uploaded or reused and SHA-256 verified.`);
   } catch (error) {
     try {
       const state = await readWorkspace();
