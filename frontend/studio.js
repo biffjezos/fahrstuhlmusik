@@ -7,6 +7,7 @@ let activeFullSongJob = null;
 let convertedDatasetItems = [];
 let datasetWasmReady = false;
 let datasetSplitSeed = "";
+let datasetUploadComplete = false;
 
 function studioConnection() {
   const base = (sessionStorage.getItem("backendUrl") || "").replace(/\/+$/, "");
@@ -149,6 +150,7 @@ function renderConvertedFiles() {
     remove.type = "button"; remove.className = "btn-quiet"; remove.textContent = "Remove";
     remove.addEventListener("click", () => {
       convertedDatasetItems = convertedDatasetItems.filter(entry => entry.item_id !== item.item_id);
+      datasetUploadComplete = false;
       studioManifest = null; tokenizationReport = null;
       try { const manifest = JSON.parse(studio$("datasetManifestEditor").value || "{}"); manifest.items = (manifest.items || []).filter(entry => entry.item_id !== item.item_id); studio$("datasetManifestEditor").value = JSON.stringify(manifest, null, 2); } catch {}
       renderConvertedFiles();
@@ -187,6 +189,7 @@ function persistDatasetWorkspace() {
       const tx = db.transaction("workspace", "readwrite");
       tx.objectStore("workspace").put({
         items: convertedDatasetItems,
+        uploadComplete: datasetUploadComplete,
         manifest: studio$("datasetManifestEditor")?.value || "",
         datasetId: studio$("fullSongDatasetId")?.value || "",
         description: studio$("datasetDescription")?.value || "",
@@ -217,6 +220,7 @@ async function restoreDatasetWorkspace() {
   });
   if (!state) return;
   convertedDatasetItems = Array.isArray(state.items) ? state.items : [];
+  datasetUploadComplete = !!state.uploadComplete;
   if (studio$("datasetManifestEditor")) studio$("datasetManifestEditor").value = state.manifest || "";
   if (studio$("fullSongDatasetId")) studio$("fullSongDatasetId").value = state.datasetId || "";
   if (studio$("datasetDescription")) studio$("datasetDescription").value = state.description || "User-imported music training dataset";
@@ -236,11 +240,16 @@ function renderDatasetManifest() {
   if (studio$("fullSongDatasetId")) studio$("fullSongDatasetId").value = datasetId;
   datasetSplitSeed = datasetId;
   const rights = studio$("datasetRightsBasis")?.value.trim() || "";
+  let previous = {};
+  try { previous = JSON.parse(studio$("datasetManifestEditor")?.value || "{}"); } catch {}
+  const previousItems = new Map((previous.items || []).map(item => [item.item_id, item]));
   const manifest = {
-    manifest_version: 1,
+    ...previous,
+    manifest_version: previous.manifest_version || 1,
     dataset_id: datasetId,
-    description: studio$("datasetDescription")?.value.trim() || "User-imported music training dataset",
+    description: previous.description || studio$("datasetDescription")?.value.trim() || "User-imported music training dataset",
     items: convertedDatasetItems.map(item => ({
+      ...(previousItems.get(item.item_id) || {}),
       item_id: item.item_id,
       audio_sha256: "0".repeat(64),
       duration_ms: item.duration_ms || 1,
@@ -264,7 +273,7 @@ function updateDatasetControls() {
   const backend = !!(sessionStorage.getItem("backendUrl") || "").trim();
   const ready = rights && trainer && modelId && backend;
   if (studio$("preprocessDataset")) studio$("preprocessDataset").disabled = !hasFiles || processed;
-  if (studio$("prepareDataset")) studio$("prepareDataset").disabled = !processed || !rights;
+  if (studio$("prepareDataset")) studio$("prepareDataset").disabled = !processed || !rights || datasetUploadComplete;
   if (studio$("datasetAutoUpload")) studio$("datasetAutoUpload").disabled = !ready;
   if (!ready && studio$("datasetAutoUpload")) studio$("datasetAutoUpload").checked = false;
 }
@@ -310,6 +319,7 @@ studio$("datasetAudioFiles")?.addEventListener("change", async (event) => {
     const usedIds = new Set(convertedDatasetItems.map(item => item.item_id));
     let index = convertedDatasetItems.length, itemId = safeItemId(file.name, index);
     while (usedIds.has(itemId)) itemId = safeItemId(file.name, ++index);
+    datasetUploadComplete = false;
     convertedDatasetItems.push({
       item_id: itemId, original_filename: file.name, source_key: sourceKey, sourceFile: file,
       was_video: /\\.(mp4|m4v|mp4v)$/i.test(file.name),
@@ -430,7 +440,9 @@ async function uploadPreparedDataset() {
     await uploadAudioChunked(manifest.dataset_id, item, source.wav, uploaded, manifest.items.length);
     uploaded++;
   }
+  datasetUploadComplete = true;
   await persistDatasetWorkspace();
+  updateDatasetControls();
   studioStatus("datasetStatus", `Dataset ready · ${uploaded} audio file(s) uploaded and SHA-256 verified. Next: EnCodec tokenization.`);
   studioStatus("pipelineStatus", "Dataset is ingested. Run EnCodec tokenization, pack training examples, then start training.");
 }
