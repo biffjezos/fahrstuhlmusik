@@ -60,7 +60,7 @@ function download(artifact) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 $("fftSize").addEventListener("change", updateEstimate);
-$("initialize").addEventListener("click", () => {
+$("initialize").addEventListener("click", async () => {
   const button = $("initialize");
   button.disabled = true;
   try {
