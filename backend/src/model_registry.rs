@@ -128,9 +128,26 @@ impl Default for ModelRegistry {
                 preprocessing: None,
             },
         };
-        Self {
-            implementations: BTreeMap::from([(transformer.info.id, transformer)]),
-        }
+            // Kept only for deserializing and validating stored JSON artifacts;
+            // it is intentionally absent from the public model catalog.
+            let legacy_spectral = ModelImplementation {
+                info: ModelTypeInfo {
+                    id: "spectral_analysis",
+                    display_name: "Spectral Analysis",
+                    available: false,
+                    training_supported: false,
+                    generation_supported: false,
+                    input_representation: "legacy log-magnitude spectral frames",
+                    description: "Not offered by the primary training workflow.",
+                    preprocessing: None,
+                },
+            };
+            Self {
+                implementations: BTreeMap::from([
+                    (transformer.info.id, transformer),
+                    (legacy_spectral.info.id, legacy_spectral),
+                ]),
+            }
     }
 }
 
@@ -182,7 +199,7 @@ mod tests {
         assert!(encoded.contains("\"type\":\"spectral_analysis\""));
         let decoded: ModelArtifact = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, artifact);
-        assert!(ModelRegistry::default().validate_artifact(&decoded).is_err());
+        ModelRegistry::default().validate_artifact(&decoded).unwrap();
     }
 
     #[test]
