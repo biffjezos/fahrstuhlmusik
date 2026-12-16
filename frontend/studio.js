@@ -697,6 +697,7 @@ studio$("startFullSongTraining")?.addEventListener("click", async () => {
     if(!Number.isFinite(learningRate)||learningRate<1e-7||learningRate>1e-2) throw new Error("Learning rate must be between 1e-7 and 1e-2.");
     const jobId=studio$("fullSongJobId").value.trim() || undefined;
     const resume=studio$("resumeFullSong").checked;
+    studioStatus("fullSongStatus","Checking dataset readiness. If needed, EnCodec tokenization and training-example packing will run automatically before the requested epochs begin…");
     const started=await studioRequest("/models/full-song/train",{method:"POST",json:{model_id:modelId,dataset_id:datasetId,epochs,learning_rate:learningRate,resume,job_id:jobId}});
     activeFullSongJob=started.job_id || jobId;
     if(activeFullSongJob) studio$("fullSongJobId").value=activeFullSongJob;
