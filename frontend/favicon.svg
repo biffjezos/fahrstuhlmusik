@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#172a43"/><stop offset="1" stop-color="#070d18"/></linearGradient>
+    <linearGradient id="metal" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#73869c"/><stop offset=".48" stop-color="#e0e8ef"/><stop offset="1" stop-color="#64788e"/></linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff3a6"/><stop offset="1" stop-color="#ff9d24"/></linearGradient>
+    <filter id="glow"><feGaussianBlur stdDeviation="2.1" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#bg)"/>
+  <g fill="none" stroke="#a9c7e8" stroke-linecap="round" stroke-width="2.2" opacity=".8">
+    <path d="M5 29v6 M9 25v14 M13 21v22 M51 21v22 M55 25v14 M59 29v6"/>
+  </g>
+  <rect x="17" y="8" width="30" height="48" rx="3" fill="url(#metal)" stroke="#d7e3ed" stroke-width="1"/>
+  <rect x="20" y="15" width="24" height="38" rx="1.5" fill="#121b29" stroke="#f9b64d" stroke-width=".8"/>
+  <path d="M21 17h11v35H21z M33 17h10v35H33z" fill="#24354a"/>
+  <path d="M32 17v35" stroke="#f6b74b" stroke-width=".8" opacity=".7"/>
+  <path d="M27 27v11.2c-1.1-.7-2.7-.5-3.5.5-1.1 1.4-.2 3.2 1.5 3.2 1.5 0 2.5-1.2 2.5-2.7V30l7-1.8v7.1c-1.1-.6-2.5-.3-3.3.6-1.1 1.4-.2 3.2 1.5 3.2 1.5 0 2.5-1.2 2.5-2.7V25z" fill="url(#gold)" filter="url(#glow)"/>
+  <rect x="27" y="10" width="10" height="3" rx="1" fill="#111b29"/>
+  <path d="M32 10.5l-1.7 1.8h3.4z" fill="#ffb238"/>
+  <circle cx="49.5" cy="27" r="2" fill="#ffb238"/>
+  <circle cx="49.5" cy="35" r="2" fill="#ffb238"/>
+</svg>
