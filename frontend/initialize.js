@@ -65,7 +65,8 @@ $("initialize").addEventListener("click", async () => {
   button.disabled = true;
   try {
     const artifact = makeArtifact();
-    const backend = (sessionStorage.getItem("backendUrl") || "").replace(/\\/+$/, "");
+    let backend = sessionStorage.getItem("backendUrl") || "";
+    while (backend.endsWith("/")) backend = backend.slice(0, -1);
     const token = sessionStorage.getItem("backendToken") || "";
     if (!backend) throw new Error("Model created locally but not uploaded: configure the backend in Settings, then initialize again.");
     const response = await fetch(`${backend}/models`, {
