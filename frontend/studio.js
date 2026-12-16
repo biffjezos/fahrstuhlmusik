@@ -278,7 +278,7 @@ function renderDatasetManifest() {
     items: convertedDatasetItems.map(item => ({
       ...(previousItems.get(item.item_id) || {}),
       item_id: item.item_id,
-      audio_sha256: "0".repeat(64),
+      audio_sha256: item.audio_sha256 || "0".repeat(64),
       duration_ms: item.duration_ms || 1,
       sample_rate: item.sample_rate || 22050,
       channels: item.channels || 1,
