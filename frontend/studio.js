@@ -229,6 +229,7 @@ async function restoreDatasetWorkspace() {
   renderConvertedFiles();
   studioStatus("datasetStatus", convertedDatasetItems.length ? `Restored ${convertedDatasetItems.length} file(s) from this browser.` : "No training files loaded.");
   updateDatasetControls();
+  maybeEnableAutoUpload();
 }
 function renderDatasetManifest() {
   const datasetId = studio$("fullSongDatasetId")?.value.trim() || `dataset-${crypto.randomUUID()}`;
