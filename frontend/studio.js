@@ -413,6 +413,14 @@ studio$("preprocessDataset")?.addEventListener("click", async () => {
 });
 async function uploadAudioChunked(datasetId, item, blob, fileIndex, totalFiles) {
   const itemPath = `/datasets/${encodeURIComponent(datasetId)}/items/${encodeURIComponent(item.item_id)}`;
+  const availability = await studioRequest(`${itemPath}/availability`);
+  if (availability.available) {
+    item.state = "REUSED";
+    renderConvertedFiles();
+    await persistDatasetWorkspace().catch(() => {});
+    studioStatus("datasetUploadStatus", `Already on server · reused ${item.original_filename} · no upload needed.`);
+    return;
+  }
   const session = await studioRequest(`${itemPath}/uploads`, {method:"POST"});
   if (blob.size > session.max_bytes) throw new Error(`${item.item_id} exceeds the server's ${formatBytes(session.max_bytes)} per-file upload limit.`);
   const uploadPath = `${itemPath}/uploads/${encodeURIComponent(session.upload_id)}`;
