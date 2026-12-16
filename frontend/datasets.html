@@ -141,8 +141,8 @@
             <label class="check-line mt-3"><input id="datasetAutoSplits" type="checkbox" checked> Assign train / validation / test splits automatically by artist group</label><label class="field-label mt-3" for="datasetTrainerSelect">Trainer for the next run</label><select id="datasetTrainerSelect" class="form-select dark-input"><option value="">Select a trainer</option><option value="spectral_analysis">Spectral Analysis</option><option value="full_song">Full-Song Transformer</option></select><label class="field-label mt-3" for="datasetModelId">Existing model ID</label><input id="datasetModelId" class="form-control dark-input" placeholder="Select or enter an existing model ID"><label class="check-line mt-3"><input id="datasetAutoUpload" type="checkbox" disabled> Validate and upload automatically when preprocessing is complete</label>
             <label class="field-label mt-3" for="datasetManifestEditor">Generated manifest (editable)</label>
             <textarea id="datasetManifestEditor" class="form-control dark-input" rows="12" spellcheck="false" placeholder="The app generates this after files are decoded. You can edit metadata, provenance, splits and rights declarations here."></textarea>
-            <button id="prepareDataset" class="btn-primary-custom mt-3" type="button">Validate manifest & upload audio <span>↗</span></button>
-            <div id="datasetUploadStatus" class="inline-status">Audio remains local until you validate and upload.</div>
+            <button id="prepareDataset" class="btn-primary-custom mt-3" type="button" disabled>Validate manifest & upload audio <span>↗</span></button>
+            
           </div>
         </div>
         <div class="rights-note"><span>ⓘ</span><div><strong>Rights and split integrity matter.</strong> The app generates train / validation / test splits by artist group where possible. Review the editable manifest. Do not assign recordings by the same artist across different splits.</div></div>
