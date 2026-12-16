@@ -1045,6 +1045,7 @@ async fn start_full_song_training(
     let worker_examples = examples.clone();
     let worker_model_id = request.model_id.clone();
     let worker_job_id = job_id.clone();
+    let worker_dataset_id = request.dataset_id.clone();
     let epochs = request.epochs;
     let learning_rate = request.learning_rate;
     let resume = request.resume;
@@ -1090,7 +1091,7 @@ async fn start_full_song_training(
                             if published {
                                 status["revision_path"] = serde_json::json!(destination.to_string_lossy());
                                 status["model_path"] = serde_json::json!(latest.to_string_lossy());
-                                match dataset_ingest::cleanup_trained_dataset_sources(&root_worker, status["dataset_id"].as_str().unwrap_or_default()) {
+                                match dataset_ingest::cleanup_trained_dataset_sources(&root_worker, &worker_dataset_id) {
                                     Ok(removed) => {
                                         status["source_audio_cleanup"] = serde_json::json!({"completed":true,"removed_objects":removed,"policy":"shared objects retained; token objects and packed examples preserved"});
                                     }
