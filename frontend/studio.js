@@ -139,7 +139,7 @@ function renderConvertedFiles() {
     const name = document.createElement("strong"); name.textContent = item.original_filename;
     const meta = document.createElement("div"); meta.className = "small-muted";
     const artist = item.metadata?.artist_name || "Artist not identified";
-    const title = item.metadata?.track_name || item.original_filename.replace(/\\.[^.]+$/, "");
+    const title = item.metadata?.track_name || item.original_filename.replace(/\.[^.]+$/, "");
     meta.textContent = `${artist} · ${title} · ${item.duration_seconds.toFixed(1)} sec · ${item.sample_rate} Hz · ${item.channels} ch · ${formatBytes(item.wav.size)} WAV`;
     details.append(name, meta);
     const status = document.createElement("span"); status.className = "tag-muted";
