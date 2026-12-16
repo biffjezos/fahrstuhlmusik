@@ -13,3 +13,12 @@
 @media(max-width:480px){.dataset-file-row{grid-template-columns:minmax(0,1fr) auto}.dataset-file-row .tag-muted{grid-column:2;grid-row:1;width:100px}.dataset-file-row>div{grid-column:1;grid-row:1}.dataset-file-row>button{grid-column:1/-1;justify-self:end}}
 
 .dataset-file-row>div{min-width:0;overflow-wrap:anywhere}
+
+
+/* Primary navigation separators and standalone-page menu */
+.nav-divider{height:1px;background:var(--line);margin:12px 8px}
+.primary-side-nav{gap:5px}
+.primary-menu{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 0;margin:0 auto 24px;max-width:1200px;border-bottom:1px solid var(--line)}
+.primary-menu a{color:#aeb3a8;text-decoration:none;padding:7px 10px;border-radius:7px;font-size:13px}
+.primary-menu a:hover,.primary-menu a.active{color:var(--accent);background:#252a21}
+.primary-menu .menu-divider{width:1px;height:24px;background:var(--line);margin:0 5px}
