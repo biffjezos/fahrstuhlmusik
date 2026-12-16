@@ -146,65 +146,106 @@ function renderConvertedFiles() {
   }
 }
 studio$("datasetAudioFiles")?.addEventListener("change", async (event) => {
-  const files = [...(event.target.files || [])];
-  convertedDatasetItems = [];
-  studioManifest = null;
-  tokenizationReport = null;
-  studio$("datasetManifestEditor").value = "";
-  renderConvertedFiles();
+  const input = event.target;
+  const files = [...(input.files || [])];
+  // Clear only the native picker value so the same file can be selected again.
+  // Keep the in-memory WAVs and manifest: this control is an append operation.
+  input.value = "";
   if (!files.length) return;
+
+  let existingManifest = {};
+  try {
+    existingManifest = JSON.parse(studio$("datasetManifestEditor")?.value || "{}");
+  } catch {
+    studioStatus("datasetStatus", "The current manifest contains invalid JSON. Fix it before adding more files.", true);
+    return;
+  }
+  const previousCount = convertedDatasetItems.length;
+  const existingKeys = new Set(convertedDatasetItems.map(item =>
+    item.source_key || `${item.original_filename}:${item.wav?.size || 0}`
+  ));
   let context;
+  const decodeErrors = [];
   try {
     context = new AudioContext();
     await ensureDatasetWasm();
     for (let index = 0; index < files.length; index++) {
       const file = files[index];
+      const sourceKey = `${file.name}:${file.size}:${file.lastModified}`;
+      if (existingKeys.has(sourceKey) || convertedDatasetItems.some(item => item.original_filename === file.name && !item.source_key)) {
+        continue;
+      }
       studioStatus("datasetStatus", `Decoding ${file.name} locally (${index + 1}/${files.length})…`);
-      const decoded = await context.decodeAudioData(await file.arrayBuffer());
-      const wav = wavFromAudioBuffer(decoded);
-      if (convertedDatasetItems.some(item => item.original_filename === file.name)) continue;\n      const itemId = safeItemId(file.name, convertedDatasetItems.length);
-      const stem = file.name.replace(/\.[^.]+$/, "");
-      const artistTitle = stem.split(" - ");
-      const artist = artistTitle.length > 1 ? artistTitle[0].trim() : "";
-      const parsedArtistId = artist ? artist.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"") : "";
-      const metadata = { source_filename:file.name, artist_id:parsedArtistId || "unknown-artist" };
-      if (artist) metadata.artist_name = artist;
-      if (artistTitle.length > 1) metadata.track_name = artistTitle.slice(1).join(" - ").trim();
-      convertedDatasetItems.push({
-        item_id:itemId, original_filename:file.name, was_video:/\.(mp4|m4v|mp4v)$/i.test(file.name),
-        wav, duration_seconds:decoded.duration, duration_ms:Math.max(1, Math.round(decoded.duration * 1000)),
-        sample_rate:decoded.sampleRate, channels:Math.min(2, decoded.numberOfChannels), metadata
-      });
+      try {
+        const decoded = await context.decodeAudioData(await file.arrayBuffer());
+        const wav = wavFromAudioBuffer(decoded);
+        const itemId = safeItemId(file.name, convertedDatasetItems.length);
+        const stem = file.name.replace(/\.[^.]+$/, "");
+        const artistTitle = stem.split(" - ");
+        const artist = artistTitle.length > 1 ? artistTitle[0].trim() : "";
+        const parsedArtistId = artist ? artist.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"") : "";
+        const metadata = { source_filename:file.name, artist_id:parsedArtistId || "unknown-artist" };
+        if (artist) metadata.artist_name = artist;
+        if (artistTitle.length > 1) metadata.track_name = artistTitle.slice(1).join(" - ").trim();
+        convertedDatasetItems.push({
+          item_id:itemId, original_filename:file.name, source_key:sourceKey,
+          was_video:/\.(mp4|m4v|mp4v)$/i.test(file.name),
+          wav, duration_seconds:decoded.duration, duration_ms:Math.max(1, Math.round(decoded.duration * 1000)),
+          sample_rate:decoded.sampleRate, channels:Math.min(2, decoded.numberOfChannels), metadata
+        });
+        existingKeys.add(sourceKey);
+      } catch (error) {
+        decodeErrors.push(`${file.name}: ${error.message}`);
+      }
     }
-    const datasetId = studio$("fullSongDatasetId").value.trim() || `dataset-${crypto.randomUUID()}`;
+
+    if (!convertedDatasetItems.length) {
+      studioStatus("datasetStatus", `No audio files are loaded yet. ${decodeErrors.join("; ")}`, true);
+      return;
+    }
+
+    const datasetId = existingManifest.dataset_id || studio$("fullSongDatasetId").value.trim() || `dataset-${crypto.randomUUID()}`;
     studio$("fullSongDatasetId").value = datasetId;
     datasetSplitSeed = datasetId;
     let splitWarning = "";
-    try { await assignInitialSplits(convertedDatasetItems, datasetId); }
-    catch (error) {
+    try {
+      await assignInitialSplits(convertedDatasetItems, datasetId);
+    } catch (error) {
       splitWarning = error.message;
-      for (const item of convertedDatasetItems) item.split = "train";
+      for (const item of convertedDatasetItems) if (!item.split) item.split = "train";
     }
+
     renderConvertedFiles();
     const rights = studio$("datasetRightsBasis").value.trim();
+    const previousEntries = new Map((existingManifest.items || []).map(item => [item.item_id, item]));
     const manifest = {
-      manifest_version:1, dataset_id:datasetId,
-      description:studio$("datasetDescription").value.trim() || "User-imported music training dataset",
+      ...existingManifest,
+      manifest_version: existingManifest.manifest_version || 1,
+      dataset_id:datasetId,
+      description:existingManifest.description || studio$("datasetDescription").value.trim() || "User-imported music training dataset",
       items:convertedDatasetItems.map(item => ({
-        item_id:item.item_id, audio_sha256:"0".repeat(64), duration_ms:item.duration_ms,
-        sample_rate:item.sample_rate, channels:item.channels, split:item.split,
-        provenance:`Imported locally from ${item.original_filename}`,
-        rights_basis:rights,
-        metadata:item.metadata
+        ...(previousEntries.get(item.item_id) || {}),
+        item_id:item.item_id, audio_sha256:previousEntries.get(item.item_id)?.audio_sha256 || "0".repeat(64),
+        duration_ms:item.duration_ms, sample_rate:item.sample_rate, channels:item.channels,
+        split:item.split || previousEntries.get(item.item_id)?.split || "train",
+        provenance:previousEntries.get(item.item_id)?.provenance || `Imported locally from ${item.original_filename}`,
+        rights_basis:previousEntries.get(item.item_id)?.rights_basis || rights,
+        metadata:{ ...item.metadata, ...(previousEntries.get(item.item_id)?.metadata || {}) }
       }))
     };
     studio$("datasetManifestEditor").value = JSON.stringify(manifest, null, 2);
-    studioStatus("datasetStatus", `Loaded ${convertedDatasetItems.length} file(s). Review the detected artist/title metadata and rights, then validate and upload.${splitWarning ? " Split setup needs attention: " + splitWarning : ""}`);\n    if (studio$("dashboardDatasetCount")) studio$("dashboardDatasetCount").textContent = `${convertedDatasetItems.length} files`;\n    if (studio$("workflowDatasetInfo")) studio$("workflowDatasetInfo").textContent = `${convertedDatasetItems.length} file(s) loaded · ${splitWarning ? "split review needed" : "metadata ready"}.`;
+    studioManifest = null;
+    tokenizationReport = null;
+    const added = convertedDatasetItems.length - previousCount;
+    const issueText = decodeErrors.length ? ` Some files could not be decoded: ${decodeErrors.join("; ")}.` : "";
+    studioStatus("datasetStatus", `Added ${added} file(s); ${convertedDatasetItems.length} total. Existing audio and manifest entries were preserved. Review metadata and rights, then validate and upload.${splitWarning ? " Split setup needs attention: " + splitWarning : ""}${issueText}`, decodeErrors.length > 0);
+    if (studio$("dashboardDatasetCount")) studio$("dashboardDatasetCount").textContent = `${convertedDatasetItems.length} files`;
+    if (studio$("workflowDatasetInfo")) studio$("workflowDatasetInfo").textContent = `${convertedDatasetItems.length} file(s) loaded · ${splitWarning ? "split review needed" : "metadata ready"}.`;
     studioStatus("pipelineStatus", "The manifest is generated automatically in the editor. Review it before sending audio to the GPU server.");
   } catch (error) {
-    convertedDatasetItems = [];
+    // A failed new file must never discard files that were already decoded.
     renderConvertedFiles();
-    studioStatus("datasetStatus", `Local audio conversion failed: ${error.message}. Try a browser that supports the source audio codec/container.`, true);
+    studioStatus("datasetStatus", `Could not add the selected files: ${error.message}. Previously loaded audio and manifest entries were kept.`, true);
   } finally {
     if (context && context.state !== "closed") await context.close();
   }
