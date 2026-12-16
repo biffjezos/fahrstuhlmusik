@@ -500,7 +500,7 @@ async function uploadPreparedDataset() {
   studioManifest = manifest;
   studio$("fullSongDatasetId").value = manifest.dataset_id;
   studio$("datasetManifestEditor").value = JSON.stringify(manifest, null, 2);
-  studioStatus("datasetStatus", "Checking manifest metadata, IDs, SHA-256 digests, split consistency and required fields…");
+  studioStatus("datasetStatus", "Checking manifest fields, SHA-256 digest format, duplicate-content and artist split consistency, and required metadata…");
   const validation = await studioRequest("/datasets/validate", {method:"POST",json:manifest});
   if (autoSplits) {
     const splitReport = await studioRequest(`/datasets/${encodeURIComponent(manifest.dataset_id)}/splits/assign`, {method:"POST",json:{seed:manifest.dataset_id,train_ratio:0.8,validation_ratio:0.1,test_ratio:0.1}});
