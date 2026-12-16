@@ -1195,54 +1195,6 @@ async fn import_full_song_artifact(
     }
 }
 
-async fn full_song_models_list(State(s): State<AppState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &s.token) {
-        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
-    }
-    let root = s.dataset_dir.join("models").join("full-song");
-    match tokio::task::spawn_blocking(move || -> Result<Vec<serde_json::Value>> {
-        let mut models = Vec::new();
-        if !root.exists() { return Ok(models); }
-        for entry in fs::read_dir(&root)? {
-            let entry = entry?;
-            if !entry.file_type()?.is_dir() { continue; }
-            let model_id = entry.file_name().to_string_lossy().into_owned();
-            let artifact = entry.path().join("weights.safetensors");
-            let manifest = match neural_artifact::validate(&artifact, Some(&model_id)) {
-                Ok(value) => value,
-                Err(_) => continue,
-            };
-            let revisions = entry.path().join("revisions");
-            let trained = revisions.is_dir() && fs::read_dir(&revisions)
-                .map(|items| items.filter_map(Result::ok).any(|item| item.path().join("weights.safetensors").is_file()))
-                .unwrap_or(false);
-            models.push(serde_json::json!({
-                "model_id": manifest.model_id,
-                "type": "full_song",
-                "name": "Full-Song Transformer",
-                "created_at": null,
-                "trained": trained,
-                "parameter_count": manifest.parameter_count,
-                "training": {
-                    "sample_rate": manifest.config.sample_rate,
-                    "codec_id": manifest.codec_id,
-                    "architecture_id": manifest.architecture_id,
-                    "layers": manifest.config.layers,
-                    "hidden_size": manifest.config.hidden_size,
-                    "attention_heads": manifest.config.attention_heads,
-                    "feed_forward_size": manifest.config.feed_forward_size
-                }
-            }));
-        }
-        models.sort_by(|a,b| a["model_id"].as_str().cmp(&b["model_id"].as_str()));
-        Ok(models)
-    }).await {
-        Ok(Ok(models)) => Json(models).into_response(),
-        Ok(Err(error)) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRANSFORMER_LIBRARY_READ_FAILED", format!("{error:#}")),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRANSFORMER_LIBRARY_TASK_FAILED", format!("{error:#}")),
-    }
-}
-
 async fn download_full_song_model(
     State(s): State<AppState>, headers: HeaderMap, Path(model_id): Path<String>,
 ) -> Response {
@@ -1556,20 +1508,50 @@ async fn models_snapshot(State(s): State<AppState>, headers: HeaderMap,
 }
 
 async fn models_list(State(s): State<AppState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &s.token) { return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token"); }
-    match s.library.list_summaries(&s.registry) {
-        Ok(items) => {
-            let active = s.active_model_id.read().await.clone();
-            let summaries: Vec<_> = items.into_iter().map(|a| {
-                let is_active = a.model_id == active;
-                serde_json::json!({
-                    "model_id": a.model_id, "type": a.model_type.as_str(), "name": a.name,
-                    "created_at": a.created_at, "training": a.training, "active": is_active
-                })
-            }).collect();
-            Json(summaries).into_response()
-        },
-        Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "MODEL_LIBRARY_READ_FAILED", format!("{e:#}"))
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    let root = s.dataset_dir.join("models").join("full-song");
+    match tokio::task::spawn_blocking(move || -> Result<Vec<serde_json::Value>> {
+        let mut models = Vec::new();
+        if !root.exists() { return Ok(models); }
+        for entry in fs::read_dir(&root)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() { continue; }
+            let model_id = entry.file_name().to_string_lossy().into_owned();
+            let artifact = entry.path().join("weights.safetensors");
+            let manifest = match neural_artifact::validate(&artifact, Some(&model_id)) {
+                Ok(value) => value,
+                Err(_) => continue,
+            };
+            let revisions = entry.path().join("revisions");
+            let trained = revisions.is_dir() && fs::read_dir(&revisions)
+                .map(|items| items.filter_map(Result::ok).any(|item| item.path().join("weights.safetensors").is_file()))
+                .unwrap_or(false);
+            models.push(serde_json::json!({
+                "model_id": manifest.model_id,
+                "type": "full_song",
+                "name": "Full-Song Transformer",
+                "created_at": null,
+                "trained": trained,
+                "parameter_count": manifest.parameter_count,
+                "training": {
+                    "sample_rate": manifest.config.sample_rate,
+                    "codec_id": manifest.codec_id,
+                    "architecture_id": manifest.architecture_id,
+                    "layers": manifest.config.layers,
+                    "hidden_size": manifest.config.hidden_size,
+                    "attention_heads": manifest.config.attention_heads,
+                    "feed_forward_size": manifest.config.feed_forward_size
+                }
+            }));
+        }
+        models.sort_by(|a,b| a["model_id"].as_str().cmp(&b["model_id"].as_str()));
+        Ok(models)
+    }).await {
+        Ok(Ok(models)) => Json(models).into_response(),
+        Ok(Err(error)) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRANSFORMER_LIBRARY_READ_FAILED", format!("{error:#}")),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRANSFORMER_LIBRARY_TASK_FAILED", format!("{error:#}")),
     }
 }
 
@@ -1891,8 +1873,7 @@ async fn main() -> Result<()> {
     let app = Router::new()
         .route("/health", get(health))
         .route("/model-types", get(model_types))
-        .route("/models/full-song", get(full_song_models_list))
-        .route("/models/full-song/:model_id/download", get(download_full_song_model))
+        .route("/models/:id/download", get(download_full_song_model))
         .route("/models/full-song/architecture", get(full_song_architecture))
         .route("/models/full-song/train", post(start_full_song_training))
         .route("/models/full-song/training-jobs/:job_id", get(full_song_training_job_status).post(cancel_full_song_training_job))
