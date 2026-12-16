@@ -117,10 +117,31 @@ impl DatasetManifest {
             splits.insert(item.split);
         }
 
+        // Ingestion is useful before a dataset is large enough for a leakage-resistant
+        // train/validation/test split. Split completeness is enforced only at training time.
+        Ok(())
+    }
+
+    pub fn validate_for_training(&self) -> Result<(), String> {
+        self.validate()?;
+        let mut splits = HashSet::new();
+        let mut groups = HashSet::new();
+        for item in &self.items {
+            splits.insert(item.split);
+            let group = item.metadata.get("artist_id")
+                .map(|value| value.trim().to_lowercase())
+                .filter(|value| !value.is_empty())
+                .map(|value| format!("artist:{value}"))
+                .unwrap_or_else(|| format!("audio:{}", item.audio_sha256.to_ascii_lowercase()));
+            groups.insert(group);
+        }
         for required in [DatasetSplit::Train, DatasetSplit::Validation, DatasetSplit::Test] {
             if !splits.contains(&required) {
-                return Err(format!("Dataset is missing the {:?} split.", required));
+                return Err(format!("Training requires train, validation and test splits. Dataset is missing the {:?} split. At least three independent artist/audio groups are needed; you can upload fewer files now and add more before training.", required));
             }
+        }
+        if groups.len() < 3 {
+            return Err("Training requires at least three independent artist/audio groups to populate train, validation and test without leakage. Your files are safely uploaded; add recordings from more artists before starting training.".into());
         }
         Ok(())
     }
@@ -373,7 +394,8 @@ mod tests {
         assert!(value.validate().unwrap_err().contains("SHA-256"));
         let mut value = manifest();
         value.items.pop();
-        assert!(value.validate().unwrap_err().contains("Test split"));
+        assert!(value.validate().is_ok());
+        assert!(value.validate_for_training().unwrap_err().contains("test splits"));
     }
 
     #[test]
