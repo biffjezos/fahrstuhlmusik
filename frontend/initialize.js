@@ -65,8 +65,22 @@ $("initialize").addEventListener("click", () => {
   button.disabled = true;
   try {
     const artifact = makeArtifact();
+    const backend = (sessionStorage.getItem("backendUrl") || "").replace(/\\/+$/, "");
+    const token = sessionStorage.getItem("backendToken") || "";
+    if (!backend) throw new Error("Model created locally but not uploaded: configure the backend in Settings, then initialize again.");
+    const response = await fetch(`${backend}/models`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(token ? { "Authorization": `Bearer ${token}` } : {}) },
+      body: JSON.stringify(artifact)
+    });
+    if (!response.ok) {
+      const raw = await response.text();
+      let detail = raw;
+      try { const parsed = JSON.parse(raw); detail = parsed?.error?.message || parsed?.message || raw; } catch {}
+      throw new Error(`Model was initialized locally but server upload failed (${response.status}): ${detail}`);
+    }
     download(artifact);
-    $("status").textContent = `Initialized ${artifact.name} · ${artifact.weights.bins.toLocaleString()} values · ${artifact.training.parameters.initialization} weights. Upload it on the Training page under Model library.`;
+    $("status").textContent = `Initialized and uploaded ${artifact.name} · ${artifact.weights.bins.toLocaleString()} values. It is now in the server model library.`;
     $("status").className = "small text-success mt-3";
   } catch (error) {
     $("status").textContent = error.message;
