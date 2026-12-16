@@ -885,6 +885,23 @@ async fn ingest_dataset_audio(
     }
 }
 
+async fn dataset_item_availability(
+    State(s): State<AppState>, headers: HeaderMap, Path((dataset_id, item_id)): Path<(String, String)>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    let item = match dataset_ingest::load_manifest_item(&s.dataset_dir, &dataset_id, &item_id).await {
+        Ok(item) => item,
+        Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_ITEM_NOT_REGISTERED", format!("{error:#}")),
+    };
+    match dataset_ingest::reuse_existing_object(&s.dataset_dir, &dataset_id, &item).await {
+        Ok(Some(receipt)) => Json(serde_json::json!({"available":true,"reused":true,"receipt":receipt})).into_response(),
+        Ok(None) => Json(serde_json::json!({"available":false,"reused":false})).into_response(),
+        Err(error) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "EXISTING_AUDIO_OBJECT_INVALID", format!("{error:#}")),
+    }
+}
+
 async fn create_dataset_upload(
     State(s): State<AppState>, headers: HeaderMap, Path((dataset_id, item_id)): Path<(String, String)>,
 ) -> Response {
@@ -1073,6 +1090,14 @@ async fn start_full_song_training(
                             if published {
                                 status["revision_path"] = serde_json::json!(destination.to_string_lossy());
                                 status["model_path"] = serde_json::json!(latest.to_string_lossy());
+                                match dataset_ingest::cleanup_trained_dataset_sources(&root_worker, status["dataset_id"].as_str().unwrap_or_default()) {
+                                    Ok(removed) => {
+                                        status["source_audio_cleanup"] = serde_json::json!({"completed":true,"removed_objects":removed,"policy":"shared objects retained; token objects and packed examples preserved"});
+                                    }
+                                    Err(error) => {
+                                        status["source_audio_cleanup"] = serde_json::json!({"completed":false,"error":format!("{error:#}")});
+                                    }
+                                }
                             } else {
                                 let _ = fs::remove_file(&pending);
                                 status["state"] = serde_json::json!("failed");
@@ -1891,6 +1916,7 @@ async fn main() -> Result<()> {
         .route("/datasets/:dataset_id/codec-evaluation/run", post(evaluate_dataset_codecs))
         .route("/datasets/:dataset_id/items/:item_id/preprocess", post(preprocess_dataset_audio))
         .route("/datasets/:dataset_id/items/:item_id/audio", post(ingest_dataset_audio))
+        .route("/datasets/:dataset_id/items/:item_id/availability", get(dataset_item_availability))
         .route("/datasets/:dataset_id/items/:item_id/uploads", post(create_dataset_upload))
         .route("/datasets/:dataset_id/items/:item_id/uploads/:upload_id", get(dataset_upload_progress))
         .route("/datasets/:dataset_id/items/:item_id/uploads/:upload_id/chunks", put(append_dataset_upload_chunk))
