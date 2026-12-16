@@ -7,11 +7,13 @@ let convertedDatasetItems = [];
 let datasetSplitSeed = "";
 let datasetUploadComplete = false;
 let datasetUploadQueue = null;
+let datasetWorkspaceLoaded = false;
 let datasetWorkerRegistration = null;
 if ("serviceWorker" in navigator) {
   datasetWorkerRegistration = navigator.serviceWorker.register("./sw.js", {scope:"./"}).catch(() => null);
-  navigator.serviceWorker.addEventListener("message", event => {
+  navigator.serviceWorker.addEventListener("message", async event => {
     if (event.data?.type !== "DATASET_UPLOAD_STATUS") return;
+    if (!datasetWorkspaceLoaded) await restoreDatasetWorkspace().catch(() => {});
     studioStatus("datasetStatus", event.data.message, !!event.data.bad);
     if (String(event.data.message).startsWith("Dataset ready")) {
       datasetUploadComplete = true;
@@ -200,27 +202,34 @@ function persistDatasetWorkspace() {
     request.onsuccess = () => {
       const db = request.result;
       const tx = db.transaction("workspace", "readwrite");
-      tx.objectStore("workspace").put({
-        items: convertedDatasetItems,
-        uploadComplete: datasetUploadComplete,
-        uploadQueue: datasetUploadQueue,
-        manifest: studio$("datasetManifestEditor")?.value || "",
-        datasetId: studio$("fullSongDatasetId")?.value || "",
-        description: studio$("datasetDescription")?.value || "",
-        rights: studio$("datasetRightsBasis")?.value || "",
-        rightsConfirmed: !!studio$("datasetRightsConfirmed")?.checked,
-        autoSplits: !!studio$("datasetAutoSplits")?.checked,
-        trainer: studio$("datasetTrainerSelect")?.value || "",
-        modelId: studio$("datasetModelId")?.value || "",
-        autoUpload: !!studio$("datasetAutoUpload")?.checked
-      }, "current");
+      const store = tx.objectStore("workspace");
+      const get = store.get("current");
+      get.onsuccess = () => {
+        const previous = get.result || {};
+        store.put({
+          ...previous,
+          items: datasetWorkspaceLoaded ? convertedDatasetItems : (previous.items || convertedDatasetItems),
+          uploadComplete: datasetWorkspaceLoaded ? datasetUploadComplete : !!previous.uploadComplete,
+          uploadQueue: datasetWorkspaceLoaded ? datasetUploadQueue : (previous.uploadQueue || null),
+          manifest: studio$("datasetManifestEditor") ? studio$("datasetManifestEditor").value : (previous.manifest || ""),
+          datasetId: studio$("fullSongDatasetId") ? studio$("fullSongDatasetId").value : (previous.datasetId || ""),
+          description: studio$("datasetDescription") ? studio$("datasetDescription").value : (previous.description || ""),
+          rights: studio$("datasetRightsBasis") ? studio$("datasetRightsBasis").value : (previous.rights || ""),
+          rightsConfirmed: studio$("datasetRightsConfirmed") ? studio$("datasetRightsConfirmed").checked : !!previous.rightsConfirmed,
+          autoSplits: studio$("datasetAutoSplits") ? studio$("datasetAutoSplits").checked : previous.autoSplits !== false,
+          trainer: studio$("datasetTrainerSelect") ? studio$("datasetTrainerSelect").value : (previous.trainer || ""),
+          modelId: studio$("datasetModelId") ? studio$("datasetModelId").value : (previous.modelId || ""),
+          autoUpload: studio$("datasetAutoUpload") ? studio$("datasetAutoUpload").checked : !!previous.autoUpload
+        }, "current");
+      };
+      get.onerror = () => { db.close(); reject(get.error); };
       tx.oncomplete = () => { db.close(); resolve(); };
       tx.onerror = () => { db.close(); reject(tx.error); };
     };
   });
 }
 async function restoreDatasetWorkspace() {
-  if (!("indexedDB" in window)) return;
+  if (!("indexedDB" in window)) { datasetWorkspaceLoaded = true; return; }
   const state = await new Promise((resolve, reject) => {
     const request = indexedDB.open("fahrstuhlmusik-dataset-workspace", 1);
     request.onupgradeneeded = () => request.result.createObjectStore("workspace");
@@ -232,10 +241,11 @@ async function restoreDatasetWorkspace() {
       get.onerror = () => { db.close(); reject(get.error); };
     };
   });
-  if (!state) return;
+  if (!state) { datasetWorkspaceLoaded = true; return; }
   convertedDatasetItems = Array.isArray(state.items) ? state.items : [];
   datasetUploadComplete = !!state.uploadComplete;
   datasetUploadQueue = state.uploadQueue || null;
+  datasetWorkspaceLoaded = true;
   if (studio$("datasetManifestEditor")) studio$("datasetManifestEditor").value = state.manifest || "";
   if (studio$("fullSongDatasetId")) studio$("fullSongDatasetId").value = state.datasetId || "";
   if (studio$("datasetDescription")) studio$("datasetDescription").value = state.description || "User-imported music training dataset";
@@ -323,6 +333,7 @@ async function maybeEnableAutoUpload() {
   }
 }
 studio$("datasetAudioFiles")?.addEventListener("change", async (event) => {
+  if (!datasetWorkspaceLoaded) await restoreDatasetWorkspace();
   const input = event.target, files = [...(input.files || [])];
   input.value = "";
   if (!files.length) return;
