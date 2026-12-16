@@ -4,7 +4,7 @@ use anyhow::{anyhow, Result};
 use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::{collections::VecDeque, fs::File, io::BufReader, path::Path, sync::atomic::{AtomicU64, Ordering}, time::{SystemTime, UNIX_EPOCH}};
+use std::{collections::VecDeque, fs::File, io::{BufReader, Read}, path::Path, sync::atomic::{AtomicU64, Ordering}, time::{SystemTime, UNIX_EPOCH}};
 
 static PREPROCESS_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -41,6 +41,20 @@ fn sample_at(ring: &VecDeque<f64>, base: u64, index: i64, first: f64, last: f64,
 /// Stream-decode, arithmetic-mean downmix, and windowed-sinc resample to mono 22.05 kHz.
 /// Uses a bounded sample window; output is deterministic for a given source and version.
 pub fn canonicalize_wav(source: &Path, destination: &Path) -> Result<(u64, u64)> {
+    let mut probe = File::open(source)?;
+    let mut magic = [0u8; 8];
+    let magic_len = probe.read(&mut magic)?;
+    drop(probe);
+    if magic_len == 8 && &magic == b"FMSKPCM1" {
+        let nonce = PREPROCESS_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let decoded_path = destination.with_extension(format!("decoded-{}-{nonce}.wav", std::process::id()));
+        let result = (|| {
+            decode_to_float_wav(source, &decoded_path)?;
+            canonicalize_wav(&decoded_path, destination)
+        })();
+        let _ = std::fs::remove_file(&decoded_path);
+        return result;
+    }
     let file = File::open(source)?;
     let mut reader = WavReader::new(BufReader::new(file))?;
     let spec = reader.spec();
