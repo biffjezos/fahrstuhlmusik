@@ -747,7 +747,7 @@ async function refreshModelLibrary() {
   $("refreshModels").disabled = true;
   libraryMessage("Loading model library...");
   try {
-    const response = await libraryRequest("/models/full-song");
+    const response = await libraryRequest("/models");
     const models = await response.json();
     if ($("dashboardModelCount")) $("dashboardModelCount").textContent = `${models.length} models`;
     const dashboardModel = models[0];
@@ -824,7 +824,7 @@ async function refreshModelLibrary() {
         return button;
       };
       actions.appendChild(makeButton("Export Safetensors", "btn-outline-primary", async () => {
-        const response = await libraryRequest("/models/full-song/" + encodeURIComponent(model.model_id) + "/download");
+        const response = await libraryRequest("/models/" + encodeURIComponent(model.model_id) + "/download");
         const blob = await response.blob();
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a"); link.href = url;
