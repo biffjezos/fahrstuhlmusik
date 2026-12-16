@@ -268,6 +268,68 @@ async fn object_matches_digest(path: &Path, expected: &str) -> Result<bool> {
     Ok(hex_digest(&hasher.finalize()).eq_ignore_ascii_case(expected))
 }
 
+/// Reuse a previously ingested content-addressed object for another dataset item.
+/// The source digest and declared audio metadata are rechecked before a dataset receipt is written.
+pub async fn reuse_existing_object(root: &Path, dataset_id: &str, item: &DatasetItem) -> Result<Option<IngestReceipt>> {
+    if !valid_id(dataset_id) || !valid_id(&item.item_id) || !valid_sha256(&item.audio_sha256) {
+        return Err(anyhow!("Invalid dataset or item identity."));
+    }
+    let digest = item.audio_sha256.to_ascii_lowercase();
+    let object_key = format!("objects/{}/{}", &digest[..2], digest);
+    let object_path = root.join(&object_key);
+    if !fs::try_exists(&object_path).await? { return Ok(None); }
+    if !object_matches_digest(&object_path, &digest).await? {
+        return Err(anyhow!("Existing content-addressed audio object failed SHA-256 verification."));
+    }
+    let path_for_validation = object_path.clone();
+    let item_for_validation = item.clone();
+    let duration_ms = tokio::task::spawn_blocking(move || validate_audio(&path_for_validation, &item_for_validation))
+        .await??;
+    let bytes = fs::metadata(&object_path).await?.len();
+    let receipt = IngestReceipt { dataset_id: dataset_id.to_owned(), item_id: item.item_id.clone(),
+        audio_sha256: digest, bytes, object_key, sample_rate: item.sample_rate,
+        channels: item.channels, duration_ms };
+    let records_dir = root.join("records").join(dataset_id);
+    fs::create_dir_all(&records_dir).await?;
+    let temp = temporary_path(&records_dir);
+    fs::write(&temp, serde_json::to_vec_pretty(&receipt)?).await?;
+    fs::rename(&temp, records_dir.join(format!("{}.json", item.item_id))).await?;
+    Ok(Some(receipt))
+}
+
+/// Remove raw source objects only after a successful completed training run.
+/// Objects shared with another dataset are retained; token objects and packed examples are untouched.
+pub fn cleanup_trained_dataset_sources(root: &Path, dataset_id: &str) -> Result<usize> {
+    if !valid_id(dataset_id) { return Err(anyhow!("Invalid dataset identifier.")); }
+    let manifest_path = root.join("manifests").join(format!("{dataset_id}.json"));
+    let manifest: DatasetManifest = serde_json::from_slice(&std::fs::read(&manifest_path)?)?;
+    manifest.validate().map_err(|e| anyhow!(e))?;
+    let mut shared = std::collections::HashSet::new();
+    let manifests_dir = root.join("manifests");
+    if manifests_dir.exists() {
+        for entry in std::fs::read_dir(manifests_dir)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_file() || entry.file_name() == format!("{dataset_id}.json") { continue; }
+            let other: DatasetManifest = match std::fs::read(entry.path()).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+                Some(value) => value, None => continue
+            };
+            for item in other.items { shared.insert(item.audio_sha256.to_ascii_lowercase()); }
+        }
+    }
+    let mut removed = 0usize;
+    for item in &manifest.items {
+        let digest = item.audio_sha256.to_ascii_lowercase();
+        if shared.contains(&digest) { continue; }
+        let object = root.join("objects").join(&digest[..2]).join(&digest);
+        match std::fs::remove_file(object) {
+            Ok(()) => removed += 1,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(removed)
+}
+
 #[cfg(test)]
 fn validate_wav(path: &Path, item: &DatasetItem) -> Result<u64> {
     let mut reader = hound::WavReader::open(path)
