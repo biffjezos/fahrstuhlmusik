@@ -17,6 +17,7 @@ if ("serviceWorker" in navigator) {
     studioStatus("datasetStatus", event.data.message, !!event.data.bad);
     if (String(event.data.message).startsWith("Dataset ready")) {
       datasetUploadComplete = true;
+      convertedDatasetItems.forEach(item => { item.state = "UPLOADED"; });
       datasetUploadQueue = null;
       renderConvertedFiles();
       persistDatasetWorkspace().catch(() => {});
@@ -52,7 +53,6 @@ async function studioRequest(path, options = {}) {
   return type.includes("application/json") ? response.json() : response;
 }
 function studioStatus(id, message, bad = false) {
-  if (id === "datasetStatus" || id === "datasetUploadStatus") id = "datasetProgressStatus";
   const el = studio$(id); if (!el) return;
   el.textContent = message;
   el.style.color = bad ? "#ff9b80" : "";
@@ -160,7 +160,7 @@ function renderConvertedFiles() {
     meta.textContent = item.payload ? `${artist} · ${title} · ${item.duration_seconds.toFixed(1)} sec · ${item.sample_rate} Hz · ${item.channels} ch · ${formatBytes(item.payload.size)} PCM` : `${artist} · ${title}`;
     details.append(name, meta);
     const status = document.createElement("span"); status.className = "tag-muted";
-    status.textContent = item.payload ? (item.was_video ? "VIDEO → AUDIO → PCM" : "AUDIO → PCM") : "ADDED";
+    status.textContent = item.state || (datasetUploadComplete ? "UPLOADED" : item.payload ? "PROCESSED" : "ADDED");
     const remove = document.createElement("button");
     remove.type = "button"; remove.className = "btn-quiet"; remove.textContent = "Remove"; remove.disabled = !!datasetUploadQueue;
     remove.addEventListener("click", () => {
@@ -243,7 +243,7 @@ async function restoreDatasetWorkspace() {
     };
   });
   if (!state) { datasetWorkspaceLoaded = true; return; }
-  convertedDatasetItems = Array.isArray(state.items) ? state.items : [];
+  convertedDatasetItems = Array.isArray(state.items) ? state.items.map(item => ({...item, state: item.state || (item.payload ? "PROCESSED" : "ADDED")})) : [];
   datasetUploadComplete = !!state.uploadComplete;
   datasetUploadQueue = state.uploadQueue || null;
   datasetWorkspaceLoaded = true;
@@ -354,7 +354,7 @@ studio$("datasetAudioFiles")?.addEventListener("change", async (event) => {
     convertedDatasetItems.push({
       item_id: itemId, original_filename: file.name, source_key: sourceKey, sourceFile: file,
       was_video: /\\.(mp4|m4v|mp4v)$/i.test(file.name),
-      duration_seconds: 0, duration_ms: 1, sample_rate: 0, channels: 0, payload: null,
+      duration_seconds: 0, duration_ms: 1, sample_rate: 0, channels: 0, payload: null, state: "ADDED",
       metadata: {source_filename:file.name, artist_id:artistId || "unknown-artist", ...(parsed.artist_name ? {artist_name:parsed.artist_name} : {}), track_name:parsed.track_name}
     });
   }
@@ -374,6 +374,7 @@ studio$("preprocessDataset")?.addEventListener("click", async () => {
       studioStatus("datasetStatus", `Preprocessing ${item.original_filename} · ${index + 1}/${pending.length}…`);
       const decoded = await context.decodeAudioData(await item.sourceFile.arrayBuffer());
       item.payload = pcmFromAudioBuffer(decoded);
+      item.state = "PROCESSED";
       item.duration_seconds = decoded.duration;
       item.duration_ms = Math.max(1, Math.round(decoded.duration * 1000));
       item.sample_rate = decoded.sampleRate;
@@ -404,6 +405,9 @@ async function uploadAudioChunked(datasetId, item, blob, fileIndex, totalFiles) 
   if (blob.size > session.max_bytes) throw new Error(`${item.item_id} exceeds the server's ${formatBytes(session.max_bytes)} per-file upload limit.`);
   const uploadPath = `${itemPath}/uploads/${encodeURIComponent(session.upload_id)}`;
   let offset = Number(session.offset || 0), retries = 0;
+  let lastOffset = offset, lastSampleAt = performance.now();
+  item.state = "UPLOADING";
+  renderConvertedFiles();
   while (offset < blob.size) {
     const end = Math.min(offset + session.chunk_size, blob.size);
     const chunk = blob.slice(offset, end);
@@ -427,9 +431,17 @@ async function uploadAudioChunked(datasetId, item, blob, fileIndex, totalFiles) 
     const confirmedOffset = Number(confirmed.offset);
     if (!Number.isFinite(confirmedOffset) || confirmedOffset < 0 || confirmedOffset > blob.size) throw new Error(`The server returned an invalid upload offset for ${item.item_id}.`);
     offset = confirmedOffset;
-    studioStatus("datasetUploadStatus", `Uploading ${fileIndex + 1}/${totalFiles} · ${item.item_id} · ${formatBytes(offset)} / ${formatBytes(blob.size)}`);
+    const now = performance.now();
+    const elapsed = Math.max(0.001, (now - lastSampleAt) / 1000);
+    const speed = Math.max(0, offset - lastOffset) / elapsed;
+    const rate = speed >= 1024 * 1024 ? `${(speed / (1024 * 1024)).toFixed(2)} MB/s` : `${(speed / 1024).toFixed(1)} kB/s`;
+    lastOffset = offset; lastSampleAt = now;
+    studioStatus("datasetUploadStatus", `Uploading ${fileIndex + 1}/${totalFiles} · ${item.original_filename} · ${formatBytes(offset)} / ${formatBytes(blob.size)} · ${rate}`);
   }
   await studioRequest(`${uploadPath}/complete`, {method:"POST"});
+  item.state = "UPLOADED";
+  renderConvertedFiles();
+  await persistDatasetWorkspace().catch(() => {});
 }
 async function startBackgroundDatasetUpload() {
   if (!datasetUploadQueue || !("serviceWorker" in navigator)) return false;
