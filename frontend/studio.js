@@ -18,6 +18,7 @@ if ("serviceWorker" in navigator) {
     if (String(event.data.message).startsWith("Dataset ready")) {
       datasetUploadComplete = true;
       datasetUploadQueue = null;
+      renderConvertedFiles();
       persistDatasetWorkspace().catch(() => {});
       updateDatasetControls();
     }
