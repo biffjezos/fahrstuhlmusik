@@ -161,7 +161,7 @@ function renderConvertedFiles() {
     const status = document.createElement("span"); status.className = "tag-muted";
     status.textContent = item.payload ? (item.was_video ? "VIDEO → AUDIO → PCM" : "AUDIO → PCM") : "ADDED";
     const remove = document.createElement("button");
-    remove.type = "button"; remove.className = "btn-quiet"; remove.textContent = "Remove";
+    remove.type = "button"; remove.className = "btn-quiet"; remove.textContent = "Remove"; remove.disabled = !!datasetUploadQueue;
     remove.addEventListener("click", () => {
       convertedDatasetItems = convertedDatasetItems.filter(entry => entry.item_id !== item.item_id);
       datasetUploadComplete = false;
@@ -476,6 +476,8 @@ async function uploadPreparedDataset() {
   if ("serviceWorker" in navigator) {
     const connection = studioConnection();
     datasetUploadQueue = {backend:connection.base,token:connection.token,manifest,nextIndex:0,uploadId:null,offset:0,status:"pending"};
+    renderConvertedFiles();
+    updateDatasetControls();
     await persistDatasetWorkspace();
     if (await startBackgroundDatasetUpload()) {
       studioStatus("datasetStatus", `Uploading dataset · ${manifest.items.length} audio file(s)…`);
