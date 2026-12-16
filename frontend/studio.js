@@ -299,10 +299,13 @@ function updateDatasetControls() {
   const modelId = !!studio$("datasetModelId")?.value.trim();
   const backend = !!(sessionStorage.getItem("backendUrl") || "").trim();
   const ready = rights && trainer && modelId && backend;
-  if (studio$("preprocessDataset")) studio$("preprocessDataset").disabled = !hasFiles || processed;
+  if (studio$("preprocessDataset")) studio$("preprocessDataset").disabled = !hasFiles || processed || !!datasetUploadQueue;
   if (studio$("prepareDataset")) studio$("prepareDataset").disabled = !processed || !rights || datasetUploadComplete || !!datasetUploadQueue;
-  if (studio$("datasetAutoUpload")) studio$("datasetAutoUpload").disabled = !ready;
+  if (studio$("datasetAutoUpload")) studio$("datasetAutoUpload").disabled = !ready || !!datasetUploadQueue;
   if (!ready && studio$("datasetAutoUpload")) studio$("datasetAutoUpload").checked = false;
+  for (const id of ["datasetManifestEditor","datasetDescription","datasetRightsBasis","datasetRightsConfirmed","datasetAutoSplits","datasetTrainerSelect","datasetModelId"]) {
+    if (studio$(id)) studio$(id).disabled = !!datasetUploadQueue;
+  }
 }
 async function validateAutoUploadPrerequisites() {
   const trainer = studio$("datasetTrainerSelect")?.value;
