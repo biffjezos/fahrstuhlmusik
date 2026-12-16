@@ -171,7 +171,7 @@ function cleanDatasetStem(filename) {
 function extractArtistTrack(filename) {
   const stem = cleanDatasetStem(filename);
   let parts = stem.split(/\s+-\s+|---+/).map(value => value.trim()).filter(Boolean);
-  if (parts.length >= 2 && !/\\s+-\\s+/.test(stem)) parts = parts.map(value => value.replace(/-/g, " ").trim());
+  if (parts.length >= 2 && !/\s+-\s+/.test(stem)) parts = parts.map(value => value.replace(/-/g, " ").trim());
   if (parts.length < 2) {
     const compact = stem.match(/^(.+?)---(.+)$/);
     if (compact) parts = [compact[1].replace(/-/g, " ").trim(), compact[2].replace(/-/g, " ").trim()];
