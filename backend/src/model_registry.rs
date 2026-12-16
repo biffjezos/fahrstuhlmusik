@@ -151,12 +151,12 @@ impl ModelRegistry {
         let mut items: Vec<_> = self.implementations.values().map(|item| item.info).collect();
         items.push(ModelTypeInfo {
             id: "full_song",
-            display_name: "Full-Song Model",
-            available: false,
-            training_supported: false,
+            display_name: "Full-Song Transformer",
+            available: true,
+            training_supported: true,
             generation_supported: false,
-            input_representation: "sequence-based audio representation (planned)",
-            description: "Reserved for complete-song generation; implementation is not available yet.",
+            input_representation: "EnCodec 48 kHz four-codebook frame tokens",
+            description: "Causal frame Transformer trained with autoregressive next-frame prediction and persistent memory.",
             preprocessing: None,
         });
         items
