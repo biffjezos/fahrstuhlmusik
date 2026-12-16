@@ -710,17 +710,3 @@ const settings = (()=>{try{return JSON.parse(sessionStorage.getItem("appSettings
 if(studio$("durationSummary")) studio$("durationSummary").textContent=`${settings.generationSeconds || 12} sec`;
 if(studio$("temperatureSummary")) studio$("temperatureSummary").textContent=String(settings.temperature || 0.8);
 
-const trainerSelector = studio$("trainerSelector");
-if (trainerSelector) {
-  const trainerPanels = {
-    "full-song": studio$("fullSongTrainerPanel"),
-    "spectral": studio$("spectralTrainerPanel")
-  };
-  const showTrainer = () => {
-    for (const [key, panel] of Object.entries(trainerPanels)) {
-      if (panel) panel.hidden = key !== trainerSelector.value;
-    }
-  };
-  trainerSelector.addEventListener("change", showTrainer);
-  showTrainer();
-}
