@@ -884,3 +884,30 @@ window.addEventListener("unhandledrejection", (event) => {
   const reason = event.reason;
   notify(reason instanceof Error ? reason.message : String(reason || "An unexpected asynchronous error occurred."));
 });
+
+if ($("dashboardBackend")) {
+  const checked = sessionStorage.getItem("backendHealthCheck");
+  const checkedUrl = sessionStorage.getItem("backendHealthCheckUrl");
+  if (!backend) {
+    $("dashboardBackend").textContent = "Not connected";
+  } else if (checked === "ok" && checkedUrl === backend) {
+    $("dashboardBackend").textContent = "Connected";
+    if ($("workflowSettingsInfo")) $("workflowSettingsInfo").textContent = "Backend connection checked successfully.";
+  } else {
+    $("dashboardBackend").textContent = "Checking…";
+    fetch(`${backend}/health`, { headers: headers(false) })
+      .then(response => { if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.json(); })
+      .then(() => {
+        sessionStorage.setItem("backendHealthCheck", "ok");
+        sessionStorage.setItem("backendHealthCheckUrl", backend);
+        $("dashboardBackend").textContent = "Connected";
+        if ($("workflowSettingsInfo")) $("workflowSettingsInfo").textContent = "Backend connection checked successfully.";
+      })
+      .catch(() => {
+        sessionStorage.setItem("backendHealthCheck", "failed");
+        sessionStorage.setItem("backendHealthCheckUrl", backend);
+        $("dashboardBackend").textContent = "Unavailable";
+        if ($("workflowSettingsInfo")) $("workflowSettingsInfo").textContent = "Backend check failed. Review Settings.";
+      });
+  }
+}
