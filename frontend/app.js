@@ -166,25 +166,34 @@ async function fetchUpdatedModel() {
 if ($("saveConnection")) $("saveConnection").onclick = () => {
   backend = $("backendUrl").value.trim().replace(/\/+$/, "");
   token = $("backendToken").value.trim();
-
   $("backendUrl").value = backend;
   $("backendToken").value = token;
-
   sessionStorage.setItem("backendUrl", backend);
   sessionStorage.setItem("backendToken", token);
-
-  status(
-    "connectionStatus",
-    backend
-      ? "Connection settings saved for this browser session."
-      : "No backend URL saved. Local preprocessing is still available."
-  );
-  if (backend) { loadModelTypes(); refreshModelLibrary(); }
-if ($("dashboardBackend")) {
-  if (!backend) $("dashboardBackend").textContent = "Not connected";
-  else fetch(`${backend}/health`, {headers:headers(false)}).then(response => { if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.json(); }).then(() => { $("dashboardBackend").textContent = "Connected"; if ($("workflowSettingsInfo")) $("workflowSettingsInfo").textContent = "Connection successful."; }).catch(() => { $("dashboardBackend").textContent = "Unavailable"; if ($("workflowSettingsInfo")) $("workflowSettingsInfo").textContent = "Backend check failed. Review Settings."; });
-}
+  status("connectionStatus", backend ? "Connection settings saved for this browser session." : "No backend URL saved.");
+  if (backend) {
+    loadModelTypes();
+    refreshModelLibrary();
+  }
 };
+
+async function refreshDashboardConnection() {
+  const target = $("dashboardBackend");
+  if (!target) return;
+  if (!backend) {
+    target.textContent = "Not connected";
+    return;
+  }
+  try {
+    const response = await fetch(`${backend}/health`, { headers: headers(false) });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    await response.json();
+    target.textContent = "Connected";
+  } catch {
+    target.textContent = "Unavailable";
+  }
+}
+refreshDashboardConnection();
 
 if ($("checkConnection")) $("checkConnection").onclick = async () => {
   if (!backend) {

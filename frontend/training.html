@@ -126,7 +126,7 @@
         <div class="dataset-layout">
           <div>
             <div class="step-number">A</div><h3>Load audio and video files</h3>
-            <p class="panel-description">Choose MP3, M4A, WAV, FLAC, MP4 or M4V files. The browser decodes the media locally; the Rust/WASM preprocessor converts decoded PCM to WAV before upload.</p>
+            <p class="panel-description">Choose MP3, M4A, WAV, FLAC, MP4 or M4V files. Artist and track details are added to the list first; preprocess when the list is ready.</p>
             <label class="field-label" for="datasetAudioFiles">Training recordings</label>
             <input id="datasetAudioFiles" type="file" accept=".mp3,.m4a,.wav,.flac,.ogg,.mp4,.m4v,.mp4v,audio/*,video/mp4,video/x-m4v" multiple class="form-control file-input">
             <div id="datasetFileList" class="mt-3" aria-live="polite" style="max-height:360px;overflow-y:auto"></div>
@@ -143,7 +143,7 @@
             <label class="field-label mt-3" for="datasetManifestEditor">Generated manifest (editable)</label>
             <textarea id="datasetManifestEditor" class="form-control dark-input" rows="12" spellcheck="false" placeholder="The app generates this after files are decoded. You can edit metadata, provenance, splits and rights declarations here."></textarea>
             <button id="prepareDataset" class="btn-primary-custom mt-3" type="button">Validate manifest & upload audio <span>↗</span></button>
-            <div id="datasetUploadStatus" class="inline-status">Audio remains local until you validate and upload.</div>
+            <div id="datasetUploadStatus" class="inline-status">Preprocess files, review the manifest and confirm usage rights before upload.</div>
           </div>
         </div>
         <div class="rights-note"><span>ⓘ</span><div><strong>Rights and split integrity matter.</strong> The app generates train / validation / test splits by artist group where possible. Review the editable manifest. Do not assign recordings by the same artist across different splits.</div></div>
@@ -169,7 +169,7 @@
           <input id="musicFiles" class="form-control file-input" type="file" accept=".mp3,.mp4,.m4a,.mp4a,.mp4v,audio/*,video/mp4" multiple>
           <div class="button-row"><button id="preprocess" class="btn-outline-custom">Preprocess locally</button><button id="train" class="btn-primary-custom" disabled>Preprocess files first</button></div>
           <div id="preprocessStatus" class="inline-status">No files selected.</div>
-          <div id="trainStatus" class="inline-status">Connect backend and preprocess audio to train.</div>
+          <div id="trainStatus" class="inline-status">Choose training files and preprocess them to continue.</div>
           <div class="progress custom-progress" role="progressbar" aria-label="Preprocessing progress"><div id="progress" class="progress-bar" style="width:0%"></div></div>
         </div>
         <div class="panel neural-panel" id="fullSongTrainerPanel">
@@ -245,7 +245,7 @@
         <div class="model-io">
           <div><span class="field-label">Legacy artifact export / import</span><p class="panel-description">Portable JSON model files for the Spectral Analysis baseline.</p></div>
           <div class="input-action"><button id="saveModel" class="btn-quiet">Export active model</button><input id="modelFile" class="form-control file-input" type="file" accept=".json,application/json"><button id="loadModel" class="btn-quiet">Upload</button></div>
-          <div id="modelStatus" class="inline-status">Connect the backend to save or load models.</div>
+          <div id="modelStatus" class="inline-status">Import or export JSON artifacts for the Spectral Analysis baseline.</div>
         </div>
       </div>
     </section>
@@ -254,7 +254,7 @@
   </main>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-<script type="module" src="./app.js?v=20261216-workflowfix1"></script>
-<script type="module" src="./studio.js?v=20261216-workflowfix1"></script>
+<script type="module" src="./app.js?v=20261216-datasetfix1"></script>
+<script type="module" src="./studio.js?v=20261216-datasetfix1"></script>
 </body>
 </html>
