@@ -1,8 +1,8 @@
 //! Versioned model artifacts and model-type dispatch.
 //!
-//! The spectral-statistics implementation remains the only executable model
-//! type in this step. Full-song is deliberately reserved, not advertised as
-//! trainable until its implementation is complete.
+//! Transformer is the primary trainable model. Its EnCodec token pipeline,
+//! Safetensors artifacts, and PyTorch training worker are dispatched through
+//! the dedicated neural workflow rather than the spectral frame runtime.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
