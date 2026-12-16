@@ -114,19 +114,6 @@ pub struct ModelRegistry {
 
 impl Default for ModelRegistry {
     fn default() -> Self {
-        let spectral = ModelImplementation {
-            info: ModelTypeInfo {
-                id: "spectral_analysis",
-                display_name: "Spectral Analysis",
-                available: true,
-                training_supported: true,
-                generation_supported: true,
-                input_representation: "log-magnitude spectral frames",
-                description: "Statistical spectral baseline using mean frequency-bin values and sampled adjacent-frame transitions.",
-                preprocessing: Some(PreprocessingDefaults { sample_rate: 22050, fft_size: 1024, hop_size: 256, max_frequency: 4000 }),
-            },
-        };
-
         // The Transformer is a first-class trainable model. Its training and
         // Safetensors lifecycle are dispatched through the dedicated neural worker.
         let transformer = ModelImplementation {
@@ -142,10 +129,7 @@ impl Default for ModelRegistry {
             },
         };
         Self {
-            implementations: BTreeMap::from([
-                (spectral.info.id, spectral),
-                (transformer.info.id, transformer),
-            ]),
+            implementations: BTreeMap::from([(transformer.info.id, transformer)]),
         }
     }
 }
@@ -198,7 +182,7 @@ mod tests {
         assert!(encoded.contains("\"type\":\"spectral_analysis\""));
         let decoded: ModelArtifact = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, artifact);
-        ModelRegistry::default().validate_artifact(&decoded).unwrap();
+        assert!(ModelRegistry::default().validate_artifact(&decoded).is_err());
     }
 
     #[test]
