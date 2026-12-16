@@ -379,6 +379,18 @@ studio$("preprocessDataset")?.addEventListener("click", async () => {
       item.duration_ms = Math.max(1, Math.round(decoded.duration * 1000));
       item.sample_rate = decoded.sampleRate;
       item.channels = Math.min(2, decoded.numberOfChannels);
+      renderConvertedFiles();
+      updateDatasetControls();
+      studioStatus("datasetStatus", `Processed ${index + 1}/${pending.length} · ${item.original_filename}`);
+      await persistDatasetWorkspace();
+
+      item.state = "FINGERPRINTING";
+      renderConvertedFiles();
+      studioStatus("datasetStatus", `Calculating SHA-256 · ${index + 1}/${pending.length} · ${item.original_filename}`);
+      item.audio_sha256 = await sha256(item.payload);
+      item.state = "PROCESSED";
+      renderConvertedFiles();
+      await persistDatasetWorkspace();
     }
     const manifest = renderDatasetManifest();
     try {
@@ -469,7 +481,16 @@ async function uploadPreparedDataset() {
     if (!item.provenance?.trim()) item.provenance = `Imported locally: ${item.item_id}`;
     const source = convertedDatasetItems.find(entry => entry.item_id === item.item_id);
     if (!source) throw new Error(`Manifest item ${item.item_id} has no matching loaded audio file.`);
-    item.audio_sha256 = await sha256(source.payload);
+    if (!source.audio_sha256) {
+      source.state = "FINGERPRINTING";
+      renderConvertedFiles();
+      studioStatus("datasetStatus", `Calculating SHA-256 · ${item.item_id}`);
+      source.audio_sha256 = await sha256(source.payload);
+      source.state = "PROCESSED";
+      renderConvertedFiles();
+      await persistDatasetWorkspace();
+    }
+    item.audio_sha256 = source.audio_sha256;
     item.duration_ms = source.duration_ms;
     item.sample_rate = source.sample_rate;
     item.channels = source.channels;
@@ -479,7 +500,7 @@ async function uploadPreparedDataset() {
   studioManifest = manifest;
   studio$("fullSongDatasetId").value = manifest.dataset_id;
   studio$("datasetManifestEditor").value = JSON.stringify(manifest, null, 2);
-  studioStatus("datasetStatus", "Validating manifest…");
+  studioStatus("datasetStatus", "Checking manifest metadata, IDs, SHA-256 digests, split consistency and required fields…");
   const validation = await studioRequest("/datasets/validate", {method:"POST",json:manifest});
   if (autoSplits) {
     const splitReport = await studioRequest(`/datasets/${encodeURIComponent(manifest.dataset_id)}/splits/assign`, {method:"POST",json:{seed:manifest.dataset_id,train_ratio:0.8,validation_ratio:0.1,test_ratio:0.1}});
