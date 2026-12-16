@@ -11,3 +11,5 @@
 .dataset-file-row .tag-muted{width:150px;min-height:32px;display:flex;align-items:center;justify-content:center;text-align:center;white-space:normal;line-height:1.35}
 @media(max-width:760px){.dataset-progress-overlay{left:12px;right:12px;bottom:10px}.dataset-file-row{grid-template-columns:minmax(0,1fr) 110px auto}.dataset-file-row .tag-muted{width:110px}}
 @media(max-width:480px){.dataset-file-row{grid-template-columns:minmax(0,1fr) auto}.dataset-file-row .tag-muted{grid-column:2;grid-row:1;width:100px}.dataset-file-row>div{grid-column:1;grid-row:1}.dataset-file-row>button{grid-column:1/-1;justify-self:end}}
+
+.dataset-file-row>div{min-width:0;overflow-wrap:anywhere}
