@@ -27,7 +27,7 @@
     <nav class="side-nav">
       <a href="./quickguide.html"><span class="nav-icon">?</span> Training quickguide</a>
       <a href="./settings.html"><span class="nav-icon">⚙</span> Settings</a>
-      <a href="./initialize.html"><span class="nav-icon">✳</span> Baseline initializer</a>
+      
     </nav>
     <div class="sidebar-foot">
       <div class="status-orb"></div>
@@ -155,7 +155,7 @@
         <div><div class="eyebrow">03 / LEARN</div><h2>Training workbench</h2></div>
       </div>
       <div class="training-grid">
-        <div class="panel" id="spectralTrainerPanel">
+        <div class="panel" id="spectralTrainerPanel" hidden>
           <div class="panel-top"><span class="panel-kicker">BASELINE TRAINER</span><span class="tag-muted">AVAILABLE</span></div>
           <h3>Spectral Analysis</h3>
           
@@ -172,8 +172,8 @@
           <div class="progress custom-progress" role="progressbar" aria-label="Preprocessing progress"><div id="progress" class="progress-bar" style="width:0%"></div></div>
         </div>
         <div class="panel neural-panel" id="fullSongTrainerPanel">
-          <div class="panel-top"><span class="panel-kicker">NEURAL TRAINER</span><span class="tag-experimental">RESEARCH PREVIEW</span></div>
-          <h3>Full-Song Transformer</h3>
+          <div class="panel-top"><span class="panel-kicker">PRIMARY MODEL</span><span class="tag-muted">TRANSFORMER</span></div>
+          <h3>Transformer Trainer</h3>
           
           <div class="architecture-stats" id="architectureSummary">
             <div><small>CODEC</small><strong>EnCodec · 48 kHz</strong></div>
@@ -189,7 +189,7 @@
             <div><label class="field-label" for="fullSongJobId">Resume job ID (optional)</label><input id="fullSongJobId" class="form-control dark-input" placeholder="Existing job ID"></div>
           </div>
           <div class="button-row">
-            <button id="initializeFullSong" class="btn-outline-custom" type="button">Initialize model</button>
+            <button id="initializeFullSong" class="btn-outline-custom" type="button">Initialize Transformer</button>
             <button id="validateFullSongArtifact" class="btn-quiet" type="button">Validate artifact</button>
             <button id="startFullSongTraining" class="btn-primary-custom" type="button">Start training <span>↗</span></button>
           </div>
@@ -203,7 +203,7 @@
             <button id="refreshFullSongJob" class="btn-quiet" type="button">Refresh job</button>
             <button id="downloadFullSongRevision" class="btn-outline-custom" type="button" disabled>Download trained model</button>
           </div>
-          <div id="fullSongStatus" class="inline-status">Initialize a model and prepare EnCodec training examples before starting a job.</div>
+          <div id="fullSongStatus" class="inline-status">Initialize the Transformer, prepare EnCodec training examples, then start a training job.</div>
           <div class="job-metrics" id="fullSongJobMetrics"><div><small>STATE</small><strong>—</strong></div><div><small>STEP</small><strong>—</strong></div><div><small>LOSS</small><strong>—</strong></div></div>
           
         </div>
