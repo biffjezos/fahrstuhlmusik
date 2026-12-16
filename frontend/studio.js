@@ -179,7 +179,10 @@ studio$("datasetAudioFiles")?.addEventListener("change", async (event) => {
       try {
         const decoded = await context.decodeAudioData(await file.arrayBuffer());
         const wav = wavFromAudioBuffer(decoded);
-        const itemId = safeItemId(file.name, convertedDatasetItems.length);
+        const usedIds = new Set(convertedDatasetItems.map(item => item.item_id));
+        let itemIndex = convertedDatasetItems.length;
+        let itemId = safeItemId(file.name, itemIndex);
+        while (usedIds.has(itemId)) itemId = safeItemId(file.name, ++itemIndex);
         const stem = file.name.replace(/\.[^.]+$/, "");
         const artistTitle = stem.split(" - ");
         const artist = artistTitle.length > 1 ? artistTitle[0].trim() : "";
