@@ -119,7 +119,11 @@ async function assignInitialSplits(items, seed) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(item);
   }
-  if (groups.size < 3) throw new Error("The Full-Song dataset needs at least three independent artist/audio groups to create train, validation and test splits. Add recordings from more artists, or edit artist_id values only when they genuinely represent independent sources.");
+  if (groups.size < 3) {
+    // Keep the dataset uploadable; training readiness is checked only when Start training is pressed.
+    for (const item of items) item.split = "train";
+    return false;
+  }
   const ordered = await Promise.all([...groups.entries()].map(async ([key, group]) => ({
     key, group, orderHash: await sha256Text(`${seed}${key}`)
   })));
@@ -144,6 +148,7 @@ async function assignInitialSplits(items, seed) {
     for (const item of group) item.split = splitNames[targetIndex];
     counts[targetIndex] += group.length;
   });
+  return true;
 }
 function renderConvertedFiles() {
   const host = studio$("datasetFileList");
@@ -393,12 +398,7 @@ studio$("preprocessDataset")?.addEventListener("click", async () => {
       await persistDatasetWorkspace();
     }
     const manifest = renderDatasetManifest();
-    try {
-      await assignInitialSplits(convertedDatasetItems, manifest.dataset_id);
-      renderDatasetManifest();
-    } catch (error) {
-      studioStatus("datasetStatus", `Audio preprocessed. Split assignment needs review: ${error.message}`, true);
-    }
+    if (await assignInitialSplits(convertedDatasetItems, manifest.dataset_id)) renderDatasetManifest();
     renderConvertedFiles();
     updateDatasetControls();
     await persistDatasetWorkspace();
@@ -504,20 +504,19 @@ async function uploadPreparedDataset() {
     item.channels = source.channels;
   }
   const autoSplits = studio$("datasetAutoSplits").checked;
-  if (autoSplits) await assignInitialSplits(manifest.items, manifest.dataset_id);
+  const splitsAssigned = autoSplits ? await assignInitialSplits(manifest.items, manifest.dataset_id) : false;
   studioManifest = manifest;
   studio$("fullSongDatasetId").value = manifest.dataset_id;
   studio$("datasetManifestEditor").value = JSON.stringify(manifest, null, 2);
   studioStatus("datasetStatus", "Checking manifest fields, SHA-256 digest format, duplicate-content and artist split consistency, and required metadata…");
   const validation = await studioRequest("/datasets/validate", {method:"POST",json:manifest});
-  if (autoSplits) {
+  if (splitsAssigned) {
     const splitReport = await studioRequest(`/datasets/${encodeURIComponent(manifest.dataset_id)}/splits/assign`, {method:"POST",json:{seed:manifest.dataset_id,train_ratio:0.8,validation_ratio:0.1,test_ratio:0.1}});
     studioStatus("datasetStatus", `Manifest valid · ${validation.item_count} files · train ${splitReport.splits.train} / validation ${splitReport.splits.validation} / test ${splitReport.splits.test}.`);
-    studioStatus("datasetUploadStatus", "Uploading audio…");
   } else {
-    studioStatus("datasetStatus", `Manifest valid · ${validation.item_count} files · train ${validation.splits.train} / validation ${validation.splits.validation} / test ${validation.splits.test}.`);
-    studioStatus("datasetUploadStatus", "Uploading audio…");
+    studioStatus("datasetStatus", `Manifest valid · ${validation.item_count} files. Split readiness will be checked when training starts.`);
   }
+  studioStatus("datasetUploadStatus", "Uploading audio…");
   const filenameItems = manifest.items.filter(item => String(item.metadata?.source_filename || "").includes(" - ")).map(item => ({item_id:item.item_id,filename:item.metadata.source_filename,kind:"track"}));
   if (filenameItems.length) await studioRequest(`/datasets/${encodeURIComponent(manifest.dataset_id)}/metadata/parse-filenames`, {method:"POST",json:{items:filenameItems}});
   if ("serviceWorker" in navigator) {
