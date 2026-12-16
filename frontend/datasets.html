@@ -15,15 +15,15 @@
 <div class="app-shell">
   <aside class="sidebar">
     <a class="brand" href="./index.html"><span class="brand-mark">f<span>m</span></span><span>fahrstuhl<span class="brand-light">musik</span></span></a>
-    <div class="workspace-label">WORKSPACE</div>
+    <div class="workspace-label">NAVIGATION</div>
     <nav class="side-nav" aria-label="Main navigation">
       <a href="./index.html"><span class="nav-icon">◈</span> Dashboard</a>
       <a class="active" href="./datasets.html"><span class="nav-icon">▤</span> Datasets</a>
-      <a href="./training.html"><span class="nav-icon">⌁</span> Training</a>
+      <a href="./training.html"><span class="nav-icon">⌁</span> TRAIN / TRAINING</a>
       <a href="./models.html"><span class="nav-icon">◫</span> Model library</a>
-      <a href="./generation.html"><span class="nav-icon">⌘</span> Generation</a>
+      <a href="./generation.html"><span class="nav-icon">⌘</span> CREATE / GENERATION</a>
     </nav>
-    <div class="workspace-label side-bottom-label">CONFIGURATION</div>
+    <div class="workspace-label side-bottom-label">SETTINGS</div>
     <nav class="side-nav">
       <a href="./quickguide.html"><span class="nav-icon">?</span> Training quickguide</a>
       <a href="./settings.html"><span class="nav-icon">⚙</span> Settings</a>
@@ -37,7 +37,7 @@
 
   <main class="main-content">
     <header class="topbar">
-      <div class="crumb">WORKSPACE <span>/</span> MUSIC STUDIO</div>
+      <div class="crumb">PREPARE <span>/</span> DATASET</div>
       <div class="topbar-actions">
         <span class="version-chip">BUILD · c75a7c3</span>
         <a class="icon-link" href="./settings.html" aria-label="Settings">⚙</a>
@@ -45,17 +45,17 @@
     </header>
 
     <section id="dashboard" class="section-block">
-      <div class="section-heading"><div><div class="eyebrow">OVERVIEW</div><h2>Studio dashboard</h2><p>Your backend, datasets, models and current training progress.</p></div></div>
+      <div class="section-heading"><div><div class="eyebrow">OVERVIEW</div><h2>Studio dashboard</h2></div></div>
       <div class="row g-3 mb-4">
         <div class="col-md-3"><div class="panel"><div class="panel-kicker">BACKEND</div><h3 id="dashboardBackend">Checking…</h3><p class="panel-description">Connection status · <a href="./settings.html">Settings ↗</a></p></div></div>
         <div class="col-md-3"><div class="panel"><div class="panel-kicker">ACTIVE MODEL</div><h3 id="dashboardModel">—</h3><p class="panel-description">Model properties and training metrics</p></div></div>
         <div class="col-md-3"><div class="panel"><div class="panel-kicker">MODEL LIBRARY</div><h3 id="dashboardModelCount">— models</h3><p class="panel-description">Stored model artifacts</p></div></div>
         <div class="col-md-3"><div class="panel"><div class="panel-kicker">AUDIO CORPUS</div><h3 id="dashboardDatasetCount">— files</h3><p class="panel-description">Prepared training recordings</p></div></div>
       </div>
-      <div class="section-heading"><div><div class="eyebrow">WORKFLOW</div><h2>Next steps</h2><p>Complete each stage to prepare and run an experiment.</p></div></div>
+      <div class="section-heading"><div><div class="eyebrow">WORKFLOW</div><h2>Next steps</h2></div></div>
       <div class="panel pipeline-panel">
         <div class="pipeline-step"><span class="pipeline-index">1</span><div><strong>Settings</strong><p>Workspace and preprocessing defaults.</p><span class="small-muted" id="workflowSettingsInfo"></span></div><a class="btn-outline-custom" href="./settings.html">Open settings ↗</a></div>
-        <div class="pipeline-step"><span class="pipeline-index">2</span><div><strong>Prepare dataset</strong><p>Load recordings, review metadata and remove invalid entries.</p><span class="small-muted" id="workflowDatasetInfo">No dataset summary loaded.</span></div><a class="btn-outline-custom" href="./datasets.html">Open datasets ↗</a></div>
+        <div class="pipeline-step"><span class="pipeline-index">2</span><div><strong>Prepare dataset</strong><span class="small-muted" id="workflowDatasetInfo">No dataset summary loaded.</span></div><a class="btn-outline-custom" href="./datasets.html">Open datasets ↗</a></div>
         <div class="pipeline-step"><span class="pipeline-index">3</span><div><strong>Select model</strong><p>Review model architecture, initialize or import an artifact.</p><span class="small-muted" id="workflowModelInfo">Select a model to see its properties.</span></div><a class="btn-outline-custom" href="./models.html">Open model library ↗</a></div>
         <div class="pipeline-step"><span class="pipeline-index">4</span><div><strong>Training</strong><p>Configure the selected trainer and monitor steps and loss.</p><span class="small-muted" id="workflowTrainingInfo">No active training job.</span></div><a class="btn-outline-custom" href="./training.html">Open training ↗</a></div>
         <div class="pipeline-step"><span class="pipeline-index">5</span><div><strong>Generate</strong><p>Render audio with a compatible trained model.</p><span class="small-muted">Select a trained model before generating.</span></div><a class="btn-outline-custom" href="./generation.html">Open generation ↗</a></div>
@@ -106,7 +106,7 @@
           <button id="generate" class="btn-generate">Generate audio <span>↗</span></button>
           <div id="generateStatus" class="inline-status">Select a trained model to begin.</div>
           <audio id="player" class="audio-player" controls></audio>
-          <div class="fine-print">Full-Song neural inference is not yet exposed by the backend. This renderer currently uses the registered Spectral Analysis baseline.</div>
+          
         </div>
         <div class="panel visual-panel">
           <div class="panel-kicker">SIGNAL / VISUALIZER</div>
@@ -118,7 +118,7 @@
 
     <section id="datasets" class="section-block">
       <div class="section-heading">
-        <div><div class="eyebrow">02 / PREPARE</div><h2>Dataset workspace</h2><p>Select multiple recordings. The app extracts audio from video locally and creates the server manifest automatically.</p></div>
+        <div><div class="eyebrow">02 / PREPARE</div><h2>Dataset workspace</h2></div>
         <span class="section-note">LOCAL DECODE · AUTO MANIFEST · VERIFIED UPLOAD</span>
       </div>
       <div class="panel">
@@ -151,13 +151,13 @@
 
     <section id="training" class="section-block">
       <div class="section-heading">
-        <div><div class="eyebrow">03 / LEARN</div><h2>Training workbench</h2><p>Two separate paths: the existing spectral baseline and the Full-Song research pipeline.</p></div>
+        <div><div class="eyebrow">03 / LEARN</div><h2>Training workbench</h2></div>
       </div>
       <div class="training-grid">
         <div class="panel">
           <div class="panel-top"><span class="panel-kicker">BASELINE TRAINER</span><span class="tag-muted">AVAILABLE</span></div>
           <h3>Spectral Analysis</h3>
-          <p class="panel-description">A lightweight statistical baseline. Preprocessing runs locally in the browser via Rust/WASM; training runs on the backend CUDA runtime.</p>
+          
           <label class="field-label" for="trainingModelSelect">Continue training</label>
           <select id="trainingModelSelect" class="form-select dark-input"><option value="">Default active model (new training)</option></select>
           <label class="field-label mt-3" for="trainingModelType">Model type</label>
@@ -173,7 +173,7 @@
         <div class="panel neural-panel">
           <div class="panel-top"><span class="panel-kicker">NEURAL TRAINER</span><span class="tag-experimental">RESEARCH PREVIEW</span></div>
           <h3>Full-Song Transformer</h3>
-          <p class="panel-description">Four EnCodec codebooks, long-context causal Transformer, recurrent memory, and resumable training jobs.</p>
+          
           <div class="architecture-stats" id="architectureSummary">
             <div><small>CODEC</small><strong>EnCodec · 48 kHz</strong></div>
             <div><small>CODEBOOKS</small><strong>4 × 1,024</strong></div>
@@ -230,7 +230,7 @@
 
     <section id="models" class="section-block">
       <div class="section-heading">
-        <div><div class="eyebrow">05 / ASSETS</div><h2>Model library</h2><p>Keep snapshots, import artifacts, and switch between compatible baseline models.</p></div>
+        <div><div class="eyebrow">05 / ASSETS</div><h2>Model library</h2></div>
         <button id="refreshModels" class="btn-outline-custom" type="button">↻ Refresh library</button>
       </div>
       <div class="panel">
