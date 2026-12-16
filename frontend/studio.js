@@ -138,11 +138,22 @@ function renderConvertedFiles() {
     const details = document.createElement("div");
     const name = document.createElement("strong"); name.textContent = item.original_filename;
     const meta = document.createElement("div"); meta.className = "small-muted";
-    const artist = item.metadata?.artist_name || "Artist not identified";\n    const title = item.metadata?.track_name || item.original_filename.replace(/\\.[^.]+$/, "");\n    meta.textContent = `${artist} · ${title} · ${item.duration_seconds.toFixed(1)} sec · ${item.sample_rate} Hz · ${item.channels} ch · ${formatBytes(item.wav.size)} WAV`;
+    const artist = item.metadata?.artist_name || "Artist not identified";
+    const title = item.metadata?.track_name || item.original_filename.replace(/\.[^.]+$/, "");
+    meta.textContent = `${artist} · ${title} · ${item.duration_seconds.toFixed(1)} sec · ${item.sample_rate} Hz · ${item.channels} ch · ${formatBytes(item.wav.size)} WAV`;
     details.append(name, meta);
     const status = document.createElement("span"); status.className = "tag-muted";
     status.textContent = item.was_video ? "VIDEO → AUDIO → WAV" : "AUDIO → WAV";
-    const remove = document.createElement("button");\n    remove.type = "button"; remove.className = "btn-quiet"; remove.textContent = "Remove";\n    remove.addEventListener("click", () => {\n      convertedDatasetItems = convertedDatasetItems.filter(entry => entry.item_id !== item.item_id);\n      studioManifest = null; tokenizationReport = null;\n      try { const manifest = JSON.parse(studio$("datasetManifestEditor").value || "{}"); manifest.items = (manifest.items || []).filter(entry => entry.item_id !== item.item_id); studio$("datasetManifestEditor").value = JSON.stringify(manifest, null, 2); } catch {}\n      renderConvertedFiles();\n      studioStatus("datasetStatus", `${convertedDatasetItems.length} file(s) remaining. Validate the updated manifest before upload.`);\n    });\n    row.append(details, status, remove); host.appendChild(row);
+    const remove = document.createElement("button");
+    remove.type = "button"; remove.className = "btn-quiet"; remove.textContent = "Remove";
+    remove.addEventListener("click", () => {
+      convertedDatasetItems = convertedDatasetItems.filter(entry => entry.item_id !== item.item_id);
+      studioManifest = null; tokenizationReport = null;
+      try { const manifest = JSON.parse(studio$("datasetManifestEditor").value || "{}"); manifest.items = (manifest.items || []).filter(entry => entry.item_id !== item.item_id); studio$("datasetManifestEditor").value = JSON.stringify(manifest, null, 2); } catch {}
+      renderConvertedFiles();
+      studioStatus("datasetStatus", `${convertedDatasetItems.length} file(s) remaining. Validate the updated manifest before upload.`);
+    });
+    row.append(details, status, remove); host.appendChild(row);
   }
 }
 studio$("datasetAudioFiles")?.addEventListener("change", async (event) => {
@@ -362,6 +373,7 @@ studio$("evaluateDatasetCodec")?.addEventListener("click", async () => {
 
 studio$("initializeFullSong")?.addEventListener("click", async () => {
   const button = studio$("initializeFullSong"); button.disabled = true;
+  studioStatus("fullSongStatus", "Initializing Full-Song model…");
   try {
     const modelId = studio$("fullSongModelId").value.trim();
     const seed = Number(studio$("fullSongSeed").value);
@@ -506,3 +518,18 @@ loadArchitectureSummary();
 const settings = (()=>{try{return JSON.parse(sessionStorage.getItem("appSettings")||"{}")}catch{return {}}})();
 if(studio$("durationSummary")) studio$("durationSummary").textContent=`${settings.generationSeconds || 12} sec`;
 if(studio$("temperatureSummary")) studio$("temperatureSummary").textContent=String(settings.temperature || 0.8);
+
+const trainerSelector = studio$("trainerSelector");
+if (trainerSelector) {
+  const trainerPanels = {
+    "full-song": studio$("fullSongTrainerPanel"),
+    "spectral": studio$("spectralTrainerPanel")
+  };
+  const showTrainer = () => {
+    for (const [key, panel] of Object.entries(trainerPanels)) {
+      if (panel) panel.hidden = key !== trainerSelector.value;
+    }
+  };
+  trainerSelector.addEventListener("change", showTrainer);
+  showTrainer();
+}

@@ -179,7 +179,11 @@ if ($("saveConnection")) $("saveConnection").onclick = () => {
       ? "Connection settings saved for this browser session."
       : "No backend URL saved. Local preprocessing is still available."
   );
-  if (backend) { loadModelTypes(); refreshModelLibrary(); }\nif ($("dashboardBackend")) {\n  if (!backend) $("dashboardBackend").textContent = "Not connected";\n  else fetch(`${backend}/health`, {headers:headers(false)}).then(response => { if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.json(); }).then(() => { $("dashboardBackend").textContent = "Connected"; if ($("workflowSettingsInfo")) $("workflowSettingsInfo").textContent = "Connection successful."; }).catch(() => { $("dashboardBackend").textContent = "Unavailable"; if ($("workflowSettingsInfo")) $("workflowSettingsInfo").textContent = "Backend check failed. Review Settings."; });\n}
+  if (backend) { loadModelTypes(); refreshModelLibrary(); }
+if ($("dashboardBackend")) {
+  if (!backend) $("dashboardBackend").textContent = "Not connected";
+  else fetch(`${backend}/health`, {headers:headers(false)}).then(response => { if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.json(); }).then(() => { $("dashboardBackend").textContent = "Connected"; if ($("workflowSettingsInfo")) $("workflowSettingsInfo").textContent = "Connection successful."; }).catch(() => { $("dashboardBackend").textContent = "Unavailable"; if ($("workflowSettingsInfo")) $("workflowSettingsInfo").textContent = "Backend check failed. Review Settings."; });
+}
 };
 
 if ($("checkConnection")) $("checkConnection").onclick = async () => {
@@ -735,7 +739,11 @@ async function refreshModelLibrary() {
   libraryMessage("Loading model library...");
   try {
     const response = await libraryRequest("/models");
-    const models = await response.json();\n    if ($("dashboardModelCount")) $("dashboardModelCount").textContent = `${models.length} models`;\n    const activeDashboardModel = models.find(model => model.active);\n    if ($("dashboardModel")) $("dashboardModel").textContent = activeDashboardModel?.name || "None selected";\n    if ($("workflowModelInfo")) $("workflowModelInfo").textContent = activeDashboardModel ? `${activeDashboardModel.type} · ${activeDashboardModel.model_id}` : "No active model selected.";
+    const models = await response.json();
+    if ($("dashboardModelCount")) $("dashboardModelCount").textContent = `${models.length} models`;
+    const activeDashboardModel = models.find(model => model.active);
+    if ($("dashboardModel")) $("dashboardModel").textContent = activeDashboardModel?.name || "None selected";
+    if ($("workflowModelInfo")) $("workflowModelInfo").textContent = activeDashboardModel ? `${activeDashboardModel.type} · ${activeDashboardModel.model_id}` : "No active model selected.";
     const trainedSelect = $("trainedModelSelect");
     const trainingSelect = $("trainingModelSelect");
     const previousSelection = trainedSelect.value;
@@ -876,3 +884,30 @@ window.addEventListener("unhandledrejection", (event) => {
   const reason = event.reason;
   notify(reason instanceof Error ? reason.message : String(reason || "An unexpected asynchronous error occurred."));
 });
+
+if ($("dashboardBackend")) {
+  const checked = sessionStorage.getItem("backendHealthCheck");
+  const checkedUrl = sessionStorage.getItem("backendHealthCheckUrl");
+  if (!backend) {
+    $("dashboardBackend").textContent = "Not connected";
+  } else if (checked === "ok" && checkedUrl === backend) {
+    $("dashboardBackend").textContent = "Connected";
+    if ($("workflowSettingsInfo")) $("workflowSettingsInfo").textContent = "Backend connection checked successfully.";
+  } else {
+    $("dashboardBackend").textContent = "Checking…";
+    fetch(`${backend}/health`, { headers: headers(false) })
+      .then(response => { if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.json(); })
+      .then(() => {
+        sessionStorage.setItem("backendHealthCheck", "ok");
+        sessionStorage.setItem("backendHealthCheckUrl", backend);
+        $("dashboardBackend").textContent = "Connected";
+        if ($("workflowSettingsInfo")) $("workflowSettingsInfo").textContent = "Backend connection checked successfully.";
+      })
+      .catch(() => {
+        sessionStorage.setItem("backendHealthCheck", "failed");
+        sessionStorage.setItem("backendHealthCheckUrl", backend);
+        $("dashboardBackend").textContent = "Unavailable";
+        if ($("workflowSettingsInfo")) $("workflowSettingsInfo").textContent = "Backend check failed. Review Settings.";
+      });
+  }
+}
