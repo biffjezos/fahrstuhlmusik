@@ -55,8 +55,10 @@ fn decode_fmsk_pcm(source: &Path, destination: &Path) -> Result<DecodedAudioInfo
     while remaining > 0 {
         let amount = remaining.min(buffer.len() as u64) as usize;
         file.read_exact(&mut buffer[..amount])?;
-        for bytes in buffer[..amount].chunks_exact(4) {
-            let sample = f32::from_le_bytes(bytes.try_into()?);
+        let (samples, remainder) = buffer[..amount].as_chunks::<4>();
+        if !remainder.is_empty() { return Err(anyhow!("Fahrstuhlmusik PCM payload is not aligned to float32 samples.")); }
+        for bytes in samples {
+            let sample = f32::from_le_bytes(*bytes);
             if !sample.is_finite() { return Err(anyhow!("Fahrstuhlmusik PCM contains a non-finite sample.")); }
             writer.write_sample(sample)?;
         }
