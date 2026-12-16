@@ -750,9 +750,11 @@ async function refreshModelLibrary() {
     const response = await libraryRequest("/models/full-song");
     const models = await response.json();
     if ($("dashboardModelCount")) $("dashboardModelCount").textContent = `${models.length} models`;
-    const activeDashboardModel = models.find(model => model.active);
-    if ($("dashboardModel")) $("dashboardModel").textContent = activeDashboardModel?.name || "None selected";
-    if ($("workflowModelInfo")) $("workflowModelInfo").textContent = activeDashboardModel ? `${activeDashboardModel.type} · ${activeDashboardModel.model_id}` : "No active model selected.";
+    const dashboardModel = models[0];
+    if ($("dashboardModel")) $("dashboardModel").textContent = dashboardModel?.name || "No Transformer initialized";
+    if ($("workflowModelInfo")) $("workflowModelInfo").textContent = dashboardModel
+      ? dashboardModel.model_id + " · " + (dashboardModel.trained ? "trained" : "initialized")
+      : "No Transformer initialized yet.";
     const trainedSelect = $("trainedModelSelect");
     const trainingSelect = $("trainingModelSelect");
     const previousTrainingSelection = trainingSelect.value;
