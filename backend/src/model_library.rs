@@ -1,19 +1,9 @@
 //! Persistent, non-destructive storage for versioned model artifacts.
-use crate::model_registry::{ModelArtifact, ModelRegistry, ModelType, TrainingMetadata};
+use crate::model_registry::{ModelArtifact, ModelRegistry};
 use anyhow::{anyhow, Context, Result};
 use std::{fs, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(1);
-
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct ModelSummary {
-    pub model_id: String,
-    #[serde(rename = "type")]
-    pub model_type: ModelType,
-    pub name: String,
-    pub created_at: Option<String>,
-    pub training: TrainingMetadata,
-}
 
 #[derive(Clone)]
 pub struct ModelLibrary { root: PathBuf }
@@ -103,32 +93,6 @@ impl ModelLibrary {
         Ok(artifact)
     }
 
-    /// Read one artifact at a time and retain only lightweight metadata for the UI.
-    pub fn list_summaries(&self, registry: &ModelRegistry) -> Result<Vec<ModelSummary>> {
-        if !self.root.exists() { return Ok(Vec::new()); }
-        let mut items = Vec::new();
-        for entry in fs::read_dir(&self.root)? {
-            let entry = entry?;
-            if entry.path().extension().and_then(|x| x.to_str()) != Some("json") { continue; }
-            let bytes = fs::read(entry.path())?;
-            let artifact: ModelArtifact = serde_json::from_slice(&bytes)
-                .with_context(|| format!("Invalid model artifact at {}", entry.path().display()))?;
-            registry.validate_artifact(&artifact).map_err(|e| anyhow!(e))?;
-            if self.artifact_path(&artifact.model_id)? != entry.path() {
-                return Err(anyhow!("Model library filename does not match artifact ID."));
-            }
-            items.push(ModelSummary {
-                model_id: artifact.model_id,
-                model_type: artifact.model_type,
-                name: artifact.name,
-                created_at: artifact.created_at,
-                training: artifact.training,
-            });
-        }
-        items.sort_by(|a,b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.model_id.cmp(&b.model_id)));
-        Ok(items)
-    }
-
     pub fn delete(&self, id: &str) -> Result<()> {
         let path = self.artifact_path(id)?;
         if !path.exists() { return Err(anyhow!("Model '{id}' was not found.")); }
@@ -154,7 +118,7 @@ mod tests {
     #[test] fn stores_multiple_models_without_overwriting() {
         let dir=temp_dir(); let _=fs::remove_dir_all(&dir); let lib=ModelLibrary::new(&dir); let reg=ModelRegistry::default();
         lib.import_new(&artifact("one"),&reg).unwrap(); lib.import_new(&artifact("two"),&reg).unwrap();
-        assert_eq!(lib.list_summaries(&reg).unwrap().len(),2);
+        assert!(lib.contains("one").unwrap() && lib.contains("two").unwrap());
         assert!(lib.import_new(&artifact("one"),&reg).is_err());
         assert_eq!(lib.get("one",&reg).unwrap().model_id,"one");
         fs::remove_dir_all(dir).unwrap();
@@ -177,7 +141,7 @@ mod tests {
     #[test] fn delete_removes_only_selected_model() {
         let dir=temp_dir(); let _=fs::remove_dir_all(&dir); let lib=ModelLibrary::new(&dir); let reg=ModelRegistry::default();
         lib.import_new(&artifact("one"),&reg).unwrap(); lib.import_new(&artifact("two"),&reg).unwrap();
-        lib.delete("one").unwrap(); assert_eq!(lib.list_summaries(&reg).unwrap().len(),1);
+        lib.delete("one").unwrap(); assert!(!lib.contains("one").unwrap() && lib.contains("two").unwrap());
         fs::remove_dir_all(dir).unwrap();
     }
 }
