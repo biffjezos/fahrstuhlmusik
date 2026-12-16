@@ -162,21 +162,22 @@ function renderConvertedFiles() {
   }
 }
 function cleanDatasetStem(filename) {
-  return filename.replace(/\\.[^.]+$/, "")
-    .replace(/\\s*\\((?:\\d+\\s*kbps|\\d{3,4}p)\\)\\s*/gi, " ")
-    .replace(/\\b\\d{3,4}p\\b/gi, " ")
-    .replace(/\\b(?:official\\s+video|official\\s+audio|lyrics|lyric\\s+video|music\\s+video)\\b/gi, " ")
-    .replace(/\\s+/g, " ").trim();
+  return filename.replace(/\.[^.]+$/, "")
+    .replace(/\s*\((?:\d+\s*kbps|\d{3,4}p)\)\s*/gi, " ")
+    .replace(/\b\d{3,4}p\b/gi, " ")
+    .replace(/\b(?:official\s+video|official\s+audio|lyrics|lyric\s+video|music\s+video)\b/gi, " ")
+    .replace(/\s+/g, " ").trim();
 }
 function extractArtistTrack(filename) {
   const stem = cleanDatasetStem(filename);
-  let parts = stem.split(/\\s+-\\s+|---+/).map(value => value.trim()).filter(Boolean);
+  let parts = stem.split(/\s+-\s+|---+/).map(value => value.trim()).filter(Boolean);
+  if (parts.length >= 2 && !/\\s+-\\s+/.test(stem)) parts = parts.map(value => value.replace(/-/g, " ").trim());
   if (parts.length < 2) {
     const compact = stem.match(/^(.+?)---(.+)$/);
     if (compact) parts = [compact[1].replace(/-/g, " ").trim(), compact[2].replace(/-/g, " ").trim()];
   }
   if (parts.length < 2) return { artist_name: "", track_name: stem };
-  return { artist_name: parts[0], track_name: parts.slice(1).join(" - ").replace(/\\s*\\(.*?\\)\\s*$/, "").trim() };
+  return { artist_name: parts[0], track_name: parts.slice(1).join(" - ").replace(/\s*\(.*?\)\s*$/, "").trim() };
 }
 function persistDatasetWorkspace() {
   if (!("indexedDB" in window)) return Promise.resolve();
@@ -383,7 +384,7 @@ async function uploadAudioChunked(datasetId, item, blob, fileIndex, totalFiles) 
       offset = Number(progress.offset);
       retries = 0;
     } catch (error) {
-      const expected = String(error.message).match(/(?:expects?|expected) byte\\s+(\\d+)/i);
+      const expected = String(error.message).match(/(?:expects?|expected) byte\s+(\d+)/i);
       if (!String(error.message).startsWith("409") || retries++ >= 3) throw error;
       if (expected) offset = Number(expected[1]);
       else {
