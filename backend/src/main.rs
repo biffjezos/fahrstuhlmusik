@@ -343,7 +343,7 @@ impl GpuEngine {
 
         let frame_count = (
             (seconds * 22050.0) as usize / hop
-        ).clamp(8, 12000);
+        ).clamp(8, 110_000);
 
         let total_samples = frame_count * hop + nfft;
 
@@ -1701,7 +1701,7 @@ async fn generate(
         return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_WEIGHTS", format!("{error:#}"));
     }
 
-    let seconds = req.seconds.unwrap_or(12.0).clamp(2.0, 60.0);
+    let seconds = req.seconds.unwrap_or(12.0).clamp(2.0, 600.0);
     let temperature = req.temperature.unwrap_or(0.8).clamp(0.1, 2.0);
 
     let audio = match runtime.generate(&s.gpu, &weights, seconds, temperature) {

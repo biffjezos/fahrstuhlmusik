@@ -1,13 +1,29 @@
-import initDatasetWasm, { encode_wav } from "./pkg/audio_preprocessor.js";
 
 const studio$ = (id) => document.getElementById(id);
 let studioManifest = null;
 let tokenizationReport = null;
 let activeFullSongJob = null;
 let convertedDatasetItems = [];
-let datasetWasmReady = false;
 let datasetSplitSeed = "";
 let datasetUploadComplete = false;
+let datasetUploadQueue = null;
+let datasetWorkspaceLoaded = false;
+let datasetWorkerRegistration = null;
+if ("serviceWorker" in navigator) {
+  datasetWorkerRegistration = navigator.serviceWorker.register("./sw.js", {scope:"./"}).catch(() => null);
+  navigator.serviceWorker.addEventListener("message", async event => {
+    if (event.data?.type !== "DATASET_UPLOAD_STATUS") return;
+    if (!datasetWorkspaceLoaded) await restoreDatasetWorkspace().catch(() => {});
+    studioStatus("datasetStatus", event.data.message, !!event.data.bad);
+    if (String(event.data.message).startsWith("Dataset ready")) {
+      datasetUploadComplete = true;
+      datasetUploadQueue = null;
+      renderConvertedFiles();
+      persistDatasetWorkspace().catch(() => {});
+      updateDatasetControls();
+    }
+  });
+}
 
 function studioConnection() {
   const base = (sessionStorage.getItem("backendUrl") || "").replace(/\/+$/, "");
@@ -57,13 +73,7 @@ function safeItemId(filename, index) {
   const slug = stem.normalize("NFKD").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
   return `${slug || "audio"}-${index + 1}`;
 }
-async function ensureDatasetWasm() {
-  if (!datasetWasmReady) {
-    await initDatasetWasm();
-    datasetWasmReady = true;
-  }
-}
-function wavFromAudioBuffer(buffer) {
+function pcmFromAudioBuffer(buffer) {
   const channels = buffer.numberOfChannels > 1 ? 2 : 1;
   const frames = buffer.length;
   const source = Array.from({length: buffer.numberOfChannels}, (_, i) => buffer.getChannelData(i));
@@ -72,20 +82,25 @@ function wavFromAudioBuffer(buffer) {
   for (let i = 0; i < frames; i++) {
     for (let c = 0; c < channels; c++) {
       let sample;
-      if (channels === 1) {
-        sample = source.reduce((sum, channel) => sum + channel[i] / source.length, 0);
-      } else if (source.length === 2) {
-        sample = source[c][i];
-      } else {
+      if (channels === 1) sample = source.reduce((sum, channel) => sum + channel[i] / source.length, 0);
+      else if (source.length === 2) sample = source[c][i];
+      else {
         const group = source.filter((_, channelIndex) => channelIndex % 2 === c);
         sample = group.reduce((sum, channel) => sum + channel[i] / group.length, 0);
       }
-      interleaved[offset++] = sample;
+      interleaved[offset++] = Math.max(-1, Math.min(1, sample));
     }
   }
-  const wavBytes = encode_wav(interleaved, buffer.sampleRate, channels);
-  if (!wavBytes || wavBytes.length < 44) throw new Error("WASM audio conversion returned an invalid WAV file.");
-  return new Blob([wavBytes], {type:"audio/wav"});
+  const payload = new Uint8Array(32 + interleaved.byteLength);
+  const header = new DataView(payload.buffer);
+  payload.set(new TextEncoder().encode("FMSKPCM1"), 0);
+  header.setUint32(8, buffer.sampleRate, true);
+  header.setUint16(12, channels, true);
+  header.setUint16(14, 1, true);
+  header.setBigUint64(16, BigInt(frames), true);
+  header.setBigUint64(24, BigInt(interleaved.byteLength), true);
+  payload.set(new Uint8Array(interleaved.buffer), 32);
+  return new Blob([payload], {type:"application/vnd.fahrstuhlmusik.pcm"});
 }
 async function sha256(blob) {
   const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
@@ -136,18 +151,18 @@ function renderConvertedFiles() {
   host.replaceChildren();
   for (const item of convertedDatasetItems) {
     const row = document.createElement("div");
-    row.className = "d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 border-bottom";
+    row.className = "dataset-file-row";
     const details = document.createElement("div");
     const name = document.createElement("strong"); name.textContent = item.original_filename;
     const meta = document.createElement("div"); meta.className = "small-muted";
     const artist = item.metadata?.artist_name || "Artist not identified";
     const title = item.metadata?.track_name || item.original_filename.replace(/\.[^.]+$/, "");
-    meta.textContent = item.wav ? `${artist} · ${title} · ${item.duration_seconds.toFixed(1)} sec · ${item.sample_rate} Hz · ${item.channels} ch · ${formatBytes(item.wav.size)} WAV` : `${artist} · ${title} · waiting for preprocessing`;
+    meta.textContent = item.payload ? `${artist} · ${title} · ${item.duration_seconds.toFixed(1)} sec · ${item.sample_rate} Hz · ${item.channels} ch · ${formatBytes(item.payload.size)} PCM` : `${artist} · ${title}`;
     details.append(name, meta);
     const status = document.createElement("span"); status.className = "tag-muted";
-    status.textContent = item.wav ? (item.was_video ? "VIDEO → AUDIO → WAV" : "AUDIO → WAV") : "ADDED · NOT PREPROCESSED";
+    status.textContent = item.payload ? (item.was_video ? "VIDEO → AUDIO → PCM" : "AUDIO → PCM") : "ADDED";
     const remove = document.createElement("button");
-    remove.type = "button"; remove.className = "btn-quiet"; remove.textContent = "Remove";
+    remove.type = "button"; remove.className = "btn-quiet"; remove.textContent = "Remove"; remove.disabled = !!datasetUploadQueue;
     remove.addEventListener("click", () => {
       convertedDatasetItems = convertedDatasetItems.filter(entry => entry.item_id !== item.item_id);
       datasetUploadComplete = false;
@@ -188,26 +203,34 @@ function persistDatasetWorkspace() {
     request.onsuccess = () => {
       const db = request.result;
       const tx = db.transaction("workspace", "readwrite");
-      tx.objectStore("workspace").put({
-        items: convertedDatasetItems,
-        uploadComplete: datasetUploadComplete,
-        manifest: studio$("datasetManifestEditor")?.value || "",
-        datasetId: studio$("fullSongDatasetId")?.value || "",
-        description: studio$("datasetDescription")?.value || "",
-        rights: studio$("datasetRightsBasis")?.value || "",
-        rightsConfirmed: !!studio$("datasetRightsConfirmed")?.checked,
-        autoSplits: !!studio$("datasetAutoSplits")?.checked,
-        trainer: studio$("datasetTrainerSelect")?.value || "",
-        modelId: studio$("datasetModelId")?.value || "",
-        autoUpload: !!studio$("datasetAutoUpload")?.checked
-      }, "current");
+      const store = tx.objectStore("workspace");
+      const get = store.get("current");
+      get.onsuccess = () => {
+        const previous = get.result || {};
+        store.put({
+          ...previous,
+          items: datasetWorkspaceLoaded ? convertedDatasetItems : (previous.items || convertedDatasetItems),
+          uploadComplete: datasetWorkspaceLoaded ? datasetUploadComplete : !!previous.uploadComplete,
+          uploadQueue: datasetUploadQueue ? (previous.uploadQueue || datasetUploadQueue) : null,
+          manifest: studio$("datasetManifestEditor") ? studio$("datasetManifestEditor").value : (previous.manifest || ""),
+          datasetId: studio$("fullSongDatasetId") ? studio$("fullSongDatasetId").value : (previous.datasetId || ""),
+          description: studio$("datasetDescription") ? studio$("datasetDescription").value : (previous.description || ""),
+          rights: studio$("datasetRightsBasis") ? studio$("datasetRightsBasis").value : (previous.rights || ""),
+          rightsConfirmed: studio$("datasetRightsConfirmed") ? studio$("datasetRightsConfirmed").checked : !!previous.rightsConfirmed,
+          autoSplits: studio$("datasetAutoSplits") ? studio$("datasetAutoSplits").checked : previous.autoSplits !== false,
+          trainer: studio$("datasetTrainerSelect") ? studio$("datasetTrainerSelect").value : (previous.trainer || ""),
+          modelId: studio$("datasetModelId") ? studio$("datasetModelId").value : (previous.modelId || ""),
+          autoUpload: studio$("datasetAutoUpload") ? studio$("datasetAutoUpload").checked : !!previous.autoUpload
+        }, "current");
+      };
+      get.onerror = () => { db.close(); reject(get.error); };
       tx.oncomplete = () => { db.close(); resolve(); };
       tx.onerror = () => { db.close(); reject(tx.error); };
     };
   });
 }
 async function restoreDatasetWorkspace() {
-  if (!("indexedDB" in window)) return;
+  if (!("indexedDB" in window)) { datasetWorkspaceLoaded = true; return; }
   const state = await new Promise((resolve, reject) => {
     const request = indexedDB.open("fahrstuhlmusik-dataset-workspace", 1);
     request.onupgradeneeded = () => request.result.createObjectStore("workspace");
@@ -219,9 +242,11 @@ async function restoreDatasetWorkspace() {
       get.onerror = () => { db.close(); reject(get.error); };
     };
   });
-  if (!state) return;
+  if (!state) { datasetWorkspaceLoaded = true; return; }
   convertedDatasetItems = Array.isArray(state.items) ? state.items : [];
   datasetUploadComplete = !!state.uploadComplete;
+  datasetUploadQueue = state.uploadQueue || null;
+  datasetWorkspaceLoaded = true;
   if (studio$("datasetManifestEditor")) studio$("datasetManifestEditor").value = state.manifest || "";
   if (studio$("fullSongDatasetId")) studio$("fullSongDatasetId").value = state.datasetId || "";
   if (studio$("datasetDescription")) studio$("datasetDescription").value = state.description || "User-imported music training dataset";
@@ -235,6 +260,7 @@ async function restoreDatasetWorkspace() {
   studioStatus("datasetStatus", convertedDatasetItems.length ? `Restored ${convertedDatasetItems.length} file(s) from this browser.` : "No training files loaded.");
   updateDatasetControls();
   maybeEnableAutoUpload();
+  if (datasetUploadQueue) startBackgroundDatasetUpload();
 }
 function renderDatasetManifest() {
   const datasetId = studio$("fullSongDatasetId")?.value.trim() || `dataset-${crypto.randomUUID()}`;
@@ -267,16 +293,19 @@ function renderDatasetManifest() {
 }
 function updateDatasetControls() {
   const hasFiles = convertedDatasetItems.length > 0;
-  const processed = hasFiles && convertedDatasetItems.every(item => !!item.wav);
+  const processed = hasFiles && convertedDatasetItems.every(item => !!item.payload);
   const rights = !!studio$("datasetRightsConfirmed")?.checked;
   const trainer = !!studio$("datasetTrainerSelect")?.value;
   const modelId = !!studio$("datasetModelId")?.value.trim();
   const backend = !!(sessionStorage.getItem("backendUrl") || "").trim();
   const ready = rights && trainer && modelId && backend;
-  if (studio$("preprocessDataset")) studio$("preprocessDataset").disabled = !hasFiles || processed;
-  if (studio$("prepareDataset")) studio$("prepareDataset").disabled = !processed || !rights || datasetUploadComplete;
-  if (studio$("datasetAutoUpload")) studio$("datasetAutoUpload").disabled = !ready;
+  if (studio$("preprocessDataset")) studio$("preprocessDataset").disabled = !hasFiles || processed || !!datasetUploadQueue;
+  if (studio$("prepareDataset")) studio$("prepareDataset").disabled = !processed || !rights || datasetUploadComplete || !!datasetUploadQueue;
+  if (studio$("datasetAutoUpload")) studio$("datasetAutoUpload").disabled = !ready || !!datasetUploadQueue;
   if (!ready && studio$("datasetAutoUpload")) studio$("datasetAutoUpload").checked = false;
+  for (const id of ["datasetManifestEditor","datasetDescription","datasetRightsBasis","datasetRightsConfirmed","datasetAutoSplits","datasetTrainerSelect","datasetModelId"]) {
+    if (studio$(id)) studio$(id).disabled = !!datasetUploadQueue;
+  }
 }
 async function validateAutoUploadPrerequisites() {
   const trainer = studio$("datasetTrainerSelect")?.value;
@@ -308,6 +337,7 @@ async function maybeEnableAutoUpload() {
   }
 }
 studio$("datasetAudioFiles")?.addEventListener("change", async (event) => {
+  if (!datasetWorkspaceLoaded) await restoreDatasetWorkspace();
   const input = event.target, files = [...(input.files || [])];
   input.value = "";
   if (!files.length) return;
@@ -324,12 +354,12 @@ studio$("datasetAudioFiles")?.addEventListener("change", async (event) => {
     convertedDatasetItems.push({
       item_id: itemId, original_filename: file.name, source_key: sourceKey, sourceFile: file,
       was_video: /\\.(mp4|m4v|mp4v)$/i.test(file.name),
-      duration_seconds: 0, duration_ms: 1, sample_rate: 0, channels: 0, wav: null,
+      duration_seconds: 0, duration_ms: 1, sample_rate: 0, channels: 0, payload: null,
       metadata: {source_filename:file.name, artist_id:artistId || "unknown-artist", ...(parsed.artist_name ? {artist_name:parsed.artist_name} : {}), track_name:parsed.track_name}
     });
   }
   renderConvertedFiles();
-  studioStatus("datasetStatus", `${convertedDatasetItems.length} file(s) added. Artist and track details are ready for review; preprocess when ready.`);
+  studioStatus("datasetStatus", `${convertedDatasetItems.length} file(s) added.`);
   updateDatasetControls();
   try { await persistDatasetWorkspace(); } catch(error) { studioStatus("datasetStatus", `Could not save this dataset in the browser: ${error.message}`, true); }
 });
@@ -338,13 +368,12 @@ studio$("preprocessDataset")?.addEventListener("click", async () => {
   let context;
   try {
     context = new AudioContext();
-    await ensureDatasetWasm();
-    const pending = convertedDatasetItems.filter(item => !item.wav);
+        const pending = convertedDatasetItems.filter(item => !item.payload);
     for (let index = 0; index < pending.length; index++) {
       const item = pending[index];
       studioStatus("datasetStatus", `Preprocessing ${item.original_filename} · ${index + 1}/${pending.length}…`);
       const decoded = await context.decodeAudioData(await item.sourceFile.arrayBuffer());
-      item.wav = wavFromAudioBuffer(decoded);
+      item.payload = pcmFromAudioBuffer(decoded);
       item.duration_seconds = decoded.duration;
       item.duration_ms = Math.max(1, Math.round(decoded.duration * 1000));
       item.sample_rate = decoded.sampleRate;
@@ -402,8 +431,21 @@ async function uploadAudioChunked(datasetId, item, blob, fileIndex, totalFiles) 
   }
   await studioRequest(`${uploadPath}/complete`, {method:"POST"});
 }
+async function startBackgroundDatasetUpload() {
+  if (!datasetUploadQueue || !("serviceWorker" in navigator)) return false;
+  try {
+    let registration = await datasetWorkerRegistration;
+    if (!registration?.active) registration = await navigator.serviceWorker.ready;
+    if (!registration?.active) return false;
+    if (registration.sync) await registration.sync.register("fahrstuhlmusik-dataset-upload").catch(() => {});
+    registration.active.postMessage({type:"START_DATASET_UPLOAD"});
+    return true;
+  } catch {
+    return false;
+  }
+}
 async function uploadPreparedDataset() {
-  if (!convertedDatasetItems.length || convertedDatasetItems.some(item => !item.wav)) throw new Error("Preprocess every listed file first.");
+  if (!convertedDatasetItems.length || convertedDatasetItems.some(item => !item.payload)) throw new Error("Preprocess every listed file first.");
   if (!studio$("datasetRightsConfirmed").checked) throw new Error("Confirm that you have permission to use these recordings for model training.");
   let manifest;
   try { manifest = JSON.parse(studio$("datasetManifestEditor").value); }
@@ -415,7 +457,7 @@ async function uploadPreparedDataset() {
     if (!item.provenance?.trim()) item.provenance = `Imported locally: ${item.item_id}`;
     const source = convertedDatasetItems.find(entry => entry.item_id === item.item_id);
     if (!source) throw new Error(`Manifest item ${item.item_id} has no matching loaded audio file.`);
-    item.audio_sha256 = await sha256(source.wav);
+    item.audio_sha256 = await sha256(source.payload);
     item.duration_ms = source.duration_ms;
     item.sample_rate = source.sample_rate;
     item.channels = source.channels;
@@ -435,10 +477,23 @@ async function uploadPreparedDataset() {
   }
   const filenameItems = manifest.items.filter(item => String(item.metadata?.source_filename || "").includes(" - ")).map(item => ({item_id:item.item_id,filename:item.metadata.source_filename,kind:"track"}));
   if (filenameItems.length) await studioRequest(`/datasets/${encodeURIComponent(manifest.dataset_id)}/metadata/parse-filenames`, {method:"POST",json:{items:filenameItems}});
+  if ("serviceWorker" in navigator) {
+    const connection = studioConnection();
+    datasetUploadQueue = {backend:connection.base,token:connection.token,manifest,nextIndex:0,uploadId:null,offset:0,status:"pending"};
+    renderConvertedFiles();
+    updateDatasetControls();
+    await persistDatasetWorkspace();
+    if (await startBackgroundDatasetUpload()) {
+      studioStatus("datasetStatus", `Uploading dataset · ${manifest.items.length} audio file(s)…`);
+      return;
+    }
+    datasetUploadQueue = null;
+    await persistDatasetWorkspace();
+  }
   let uploaded = 0;
   for (const item of manifest.items) {
     const source = convertedDatasetItems.find(entry => entry.item_id === item.item_id);
-    await uploadAudioChunked(manifest.dataset_id, item, source.wav, uploaded, manifest.items.length);
+    await uploadAudioChunked(manifest.dataset_id, item, source.payload, uploaded, manifest.items.length);
     uploaded++;
   }
   datasetUploadComplete = true;
@@ -462,7 +517,7 @@ for (const id of ["datasetDescription","datasetRightsBasis","datasetRightsConfir
 }
 studio$("datasetAutoUpload")?.addEventListener("change", async () => {
   await persistDatasetWorkspace().catch(() => {});
-  if (studio$("datasetAutoUpload").checked && convertedDatasetItems.length && convertedDatasetItems.every(item => item.wav)) {
+  if (studio$("datasetAutoUpload").checked && convertedDatasetItems.length && convertedDatasetItems.every(item => item.payload)) {
     try { await uploadPreparedDataset(); } catch(error) { studioStatus("datasetStatus", error.message, true); }
   }
 });

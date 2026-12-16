@@ -66,8 +66,8 @@ function validate(settings) {
   if (!Number.isInteger(settings.maxFrequency) || settings.maxFrequency < 1000 || settings.maxFrequency > Math.min(11025, settings.sampleRate / 2)) {
     return "Maximum analysis frequency must be at least 1,000 Hz and no higher than the supported Nyquist frequency (11,025 Hz).";
   }
-  if (!Number.isInteger(settings.generationSeconds) || settings.generationSeconds < 2 || settings.generationSeconds > 60) {
-    return "Generation duration must be between 2 and 60 seconds.";
+  if (!Number.isInteger(settings.generationSeconds) || settings.generationSeconds < 2 || settings.generationSeconds > 600) {
+    return "Generation duration must be between 2 and 600 seconds.";
   }
   if (!Number.isFinite(settings.temperature) || settings.temperature < 0.1 || settings.temperature > 2) {
     return "Temperature must be between 0.1 and 2.0.";
