@@ -11,7 +11,7 @@ let datasetSplitSeed = "";
 function studioConnection() {
   const base = (sessionStorage.getItem("backendUrl") || "").replace(/\/+$/, "");
   const token = sessionStorage.getItem("backendToken") || "";
-  if (!base) throw new Error("Save a backend URL in the connection panel first.");
+  if (!base) throw new Error("Add your backend URL in Settings first.");
   return { base, token };
 }
 async function studioRequest(path, options = {}) {
@@ -138,73 +138,117 @@ function renderConvertedFiles() {
     const details = document.createElement("div");
     const name = document.createElement("strong"); name.textContent = item.original_filename;
     const meta = document.createElement("div"); meta.className = "small-muted";
-    meta.textContent = `${item.duration_seconds.toFixed(1)} sec · ${item.sample_rate} Hz · ${item.channels} ch · ${formatBytes(item.wav.size)} WAV`;
+    const artist = item.metadata?.artist_name || "Artist not identified";\n    const title = item.metadata?.track_name || item.original_filename.replace(/\\.[^.]+$/, "");\n    meta.textContent = `${artist} · ${title} · ${item.duration_seconds.toFixed(1)} sec · ${item.sample_rate} Hz · ${item.channels} ch · ${formatBytes(item.wav.size)} WAV`;
     details.append(name, meta);
     const status = document.createElement("span"); status.className = "tag-muted";
     status.textContent = item.was_video ? "VIDEO → AUDIO → WAV" : "AUDIO → WAV";
-    row.append(details, status); host.appendChild(row);
+    const remove = document.createElement("button");\n    remove.type = "button"; remove.className = "btn-quiet"; remove.textContent = "Remove";\n    remove.addEventListener("click", () => {\n      convertedDatasetItems = convertedDatasetItems.filter(entry => entry.item_id !== item.item_id);\n      studioManifest = null; tokenizationReport = null;\n      try { const manifest = JSON.parse(studio$("datasetManifestEditor").value || "{}"); manifest.items = (manifest.items || []).filter(entry => entry.item_id !== item.item_id); studio$("datasetManifestEditor").value = JSON.stringify(manifest, null, 2); } catch {}\n      renderConvertedFiles();\n      studioStatus("datasetStatus", `${convertedDatasetItems.length} file(s) remaining. Validate the updated manifest before upload.`);\n    });\n    row.append(details, status, remove); host.appendChild(row);
   }
 }
 studio$("datasetAudioFiles")?.addEventListener("change", async (event) => {
-  const files = [...(event.target.files || [])];
-  convertedDatasetItems = [];
-  studioManifest = null;
-  tokenizationReport = null;
-  studio$("datasetManifestEditor").value = "";
-  renderConvertedFiles();
+  const input = event.target;
+  const files = [...(input.files || [])];
+  // Clear only the native picker value so the same file can be selected again.
+  // Keep the in-memory WAVs and manifest: this control is an append operation.
+  input.value = "";
   if (!files.length) return;
+
+  let existingManifest = {};
+  try {
+    existingManifest = JSON.parse(studio$("datasetManifestEditor")?.value || "{}");
+  } catch {
+    studioStatus("datasetStatus", "The current manifest contains invalid JSON. Fix it before adding more files.", true);
+    return;
+  }
+  const previousCount = convertedDatasetItems.length;
+  const existingKeys = new Set(convertedDatasetItems.map(item =>
+    item.source_key || `${item.original_filename}:${item.wav?.size || 0}`
+  ));
   let context;
+  const decodeErrors = [];
   try {
     context = new AudioContext();
     await ensureDatasetWasm();
     for (let index = 0; index < files.length; index++) {
       const file = files[index];
+      const sourceKey = `${file.name}:${file.size}:${file.lastModified}`;
+      if (existingKeys.has(sourceKey) || convertedDatasetItems.some(item => item.original_filename === file.name && !item.source_key)) {
+        continue;
+      }
       studioStatus("datasetStatus", `Decoding ${file.name} locally (${index + 1}/${files.length})…`);
-      const decoded = await context.decodeAudioData(await file.arrayBuffer());
-      const wav = wavFromAudioBuffer(decoded);
-      const itemId = safeItemId(file.name, index);
-      const stem = file.name.replace(/\.[^.]+$/, "");
-      const artistTitle = stem.split(" - ");
-      const artist = artistTitle.length > 1 ? artistTitle[0].trim() : "";
-      const parsedArtistId = artist ? artist.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"") : "";
-      const metadata = { source_filename:file.name, artist_id:parsedArtistId || "unknown-artist" };
-      if (artist) metadata.artist_name = artist;
-      if (artistTitle.length > 1) metadata.track_name = artistTitle.slice(1).join(" - ").trim();
-      convertedDatasetItems.push({
-        item_id:itemId, original_filename:file.name, was_video:/\.(mp4|m4v|mp4v)$/i.test(file.name),
-        wav, duration_seconds:decoded.duration, duration_ms:Math.max(1, Math.round(decoded.duration * 1000)),
-        sample_rate:decoded.sampleRate, channels:Math.min(2, decoded.numberOfChannels), metadata
-      });
+      try {
+        const decoded = await context.decodeAudioData(await file.arrayBuffer());
+        const wav = wavFromAudioBuffer(decoded);
+        const usedIds = new Set(convertedDatasetItems.map(item => item.item_id));
+        let itemIndex = convertedDatasetItems.length;
+        let itemId = safeItemId(file.name, itemIndex);
+        while (usedIds.has(itemId)) itemId = safeItemId(file.name, ++itemIndex);
+        const stem = file.name.replace(/\.[^.]+$/, "");
+        const artistTitle = stem.split(" - ");
+        const artist = artistTitle.length > 1 ? artistTitle[0].trim() : "";
+        const parsedArtistId = artist ? artist.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"") : "";
+        const metadata = { source_filename:file.name, artist_id:parsedArtistId || "unknown-artist" };
+        if (artist) metadata.artist_name = artist;
+        if (artistTitle.length > 1) metadata.track_name = artistTitle.slice(1).join(" - ").trim();
+        convertedDatasetItems.push({
+          item_id:itemId, original_filename:file.name, source_key:sourceKey,
+          was_video:/\.(mp4|m4v|mp4v)$/i.test(file.name),
+          wav, duration_seconds:decoded.duration, duration_ms:Math.max(1, Math.round(decoded.duration * 1000)),
+          sample_rate:decoded.sampleRate, channels:Math.min(2, decoded.numberOfChannels), metadata
+        });
+        existingKeys.add(sourceKey);
+      } catch (error) {
+        decodeErrors.push(`${file.name}: ${error.message}`);
+      }
     }
-    const datasetId = studio$("fullSongDatasetId").value.trim() || `dataset-${crypto.randomUUID()}`;
+
+    if (!convertedDatasetItems.length) {
+      studioStatus("datasetStatus", `No audio files are loaded yet. ${decodeErrors.join("; ")}`, true);
+      return;
+    }
+
+    const datasetId = existingManifest.dataset_id || studio$("fullSongDatasetId").value.trim() || `dataset-${crypto.randomUUID()}`;
     studio$("fullSongDatasetId").value = datasetId;
     datasetSplitSeed = datasetId;
     let splitWarning = "";
-    try { await assignInitialSplits(convertedDatasetItems, datasetId); }
-    catch (error) {
+    try {
+      await assignInitialSplits(convertedDatasetItems, datasetId);
+    } catch (error) {
       splitWarning = error.message;
-      for (const item of convertedDatasetItems) item.split = "train";
+      for (const item of convertedDatasetItems) if (!item.split) item.split = "train";
     }
+
     renderConvertedFiles();
     const rights = studio$("datasetRightsBasis").value.trim();
+    const previousEntries = new Map((existingManifest.items || []).map(item => [item.item_id, item]));
     const manifest = {
-      manifest_version:1, dataset_id:datasetId,
-      description:studio$("datasetDescription").value.trim() || "User-imported music training dataset",
+      ...existingManifest,
+      manifest_version: existingManifest.manifest_version || 1,
+      dataset_id:datasetId,
+      description:existingManifest.description || studio$("datasetDescription").value.trim() || "User-imported music training dataset",
       items:convertedDatasetItems.map(item => ({
-        item_id:item.item_id, audio_sha256:"0".repeat(64), duration_ms:item.duration_ms,
-        sample_rate:item.sample_rate, channels:item.channels, split:item.split,
-        provenance:`Imported locally from ${item.original_filename}`,
-        rights_basis:rights,
-        metadata:item.metadata
+        ...(previousEntries.get(item.item_id) || {}),
+        item_id:item.item_id, audio_sha256:previousEntries.get(item.item_id)?.audio_sha256 || "0".repeat(64),
+        duration_ms:item.duration_ms, sample_rate:item.sample_rate, channels:item.channels,
+        split:item.split || previousEntries.get(item.item_id)?.split || "train",
+        provenance:previousEntries.get(item.item_id)?.provenance || `Imported locally from ${item.original_filename}`,
+        rights_basis:previousEntries.get(item.item_id)?.rights_basis || rights,
+        metadata:{ ...item.metadata, ...(previousEntries.get(item.item_id)?.metadata || {}) }
       }))
     };
     studio$("datasetManifestEditor").value = JSON.stringify(manifest, null, 2);
-    studioStatus("datasetStatus", `Loaded ${convertedDatasetItems.length} file(s). Video audio tracks were decoded locally; the WASM preprocessor encoded every item as WAV. Review rights and metadata, then validate and upload.${splitWarning ? " Split setup needs attention: " + splitWarning : ""}`);
+    studioManifest = null;
+    tokenizationReport = null;
+    const added = convertedDatasetItems.length - previousCount;
+    const issueText = decodeErrors.length ? ` Some files could not be decoded: ${decodeErrors.join("; ")}.` : "";
+    studioStatus("datasetStatus", `Added ${added} file(s); ${convertedDatasetItems.length} total. Existing audio and manifest entries were preserved. Review metadata and rights, then validate and upload.${splitWarning ? " Split setup needs attention: " + splitWarning : ""}${issueText}`, decodeErrors.length > 0);
+    if (studio$("dashboardDatasetCount")) studio$("dashboardDatasetCount").textContent = `${convertedDatasetItems.length} files`;
+    if (studio$("workflowDatasetInfo")) studio$("workflowDatasetInfo").textContent = `${convertedDatasetItems.length} file(s) loaded · ${splitWarning ? "split review needed" : "metadata ready"}.`;
     studioStatus("pipelineStatus", "The manifest is generated automatically in the editor. Review it before sending audio to the GPU server.");
   } catch (error) {
-    convertedDatasetItems = [];
+    // A failed new file must never discard files that were already decoded.
     renderConvertedFiles();
-    studioStatus("datasetStatus", `Local audio conversion failed: ${error.message}. Try a browser that supports the source audio codec/container.`, true);
+    studioStatus("datasetStatus", `Could not add the selected files: ${error.message}. Previously loaded audio and manifest entries were kept.`, true);
   } finally {
     if (context && context.state !== "closed") await context.close();
   }
@@ -324,7 +368,7 @@ studio$("initializeFullSong")?.addEventListener("click", async () => {
     if (!modelId || !/^[a-zA-Z0-9_-]{1,96}$/.test(modelId)) throw new Error("Model ID must use 1–96 letters, digits, hyphens, or underscores.");
     if (!Number.isSafeInteger(seed) || seed < 0) throw new Error("Seed must be a non-negative integer.");
     const result = await studioRequest("/models/full-song/initialize", {method:"POST",json:{model_id:modelId,seed}});
-    studioStatus("fullSongStatus", `Initialized ${modelId}. Artifact manifest: ${JSON.stringify(result)}`);
+    studioStatus("fullSongStatus", `Initialized ${modelId} · ${Number(result?.manifest?.parameter_count || result?.parameter_count || 0).toLocaleString()} parameters · artifact ready.`);
   } catch (error) { studioStatus("fullSongStatus", error.message, true); }
   finally { button.disabled = false; }
 });
@@ -351,7 +395,7 @@ studio$("importFullSongArtifact")?.addEventListener("click", async () => {
     const response=await fetch(`${base}/models/full-song/import/${encodeURIComponent(modelId)}`,{method:"POST",headers,body:file});
     if(!response.ok) { const message=await response.text(); throw new Error(`Artifact import failed: ${response.status} ${message}`); }
     const result=await response.json();
-    studioStatus("fullSongStatus",`Imported and validated artifact for ${modelId}. ${JSON.stringify(result.manifest || {})}`);
+    studioStatus("fullSongStatus",`Imported and validated ${modelId} · ${Number(result?.manifest?.parameter_count || result?.parameter_count || 0).toLocaleString()} parameters.`);
   } catch(error) { studioStatus("fullSongStatus",error.message,true); }
   finally { button.disabled=false; }
 });

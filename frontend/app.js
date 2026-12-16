@@ -27,8 +27,8 @@ function getSettings() {
   }
 }
 
-$("backendUrl").value = backend;
-$("backendToken").value = token;
+if ($("backendUrl")) $("backendUrl").value = backend;
+if ($("backendToken")) $("backendToken").value = token;
 
 function notify(message, type = "danger", title = "") {
   let host = $("notificationHost");
@@ -163,7 +163,7 @@ async function fetchUpdatedModel() {
   return model;
 }
 
-$("saveConnection").onclick = () => {
+if ($("saveConnection")) $("saveConnection").onclick = () => {
   backend = $("backendUrl").value.trim().replace(/\/+$/, "");
   token = $("backendToken").value.trim();
 
@@ -179,10 +179,10 @@ $("saveConnection").onclick = () => {
       ? "Connection settings saved for this browser session."
       : "No backend URL saved. Local preprocessing is still available."
   );
-  if (backend) { loadModelTypes(); refreshModelLibrary(); }
+  if (backend) { loadModelTypes(); refreshModelLibrary(); }\nif ($("dashboardBackend")) {\n  if (!backend) $("dashboardBackend").textContent = "Not connected";\n  else fetch(`${backend}/health`, {headers:headers(false)}).then(response => { if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.json(); }).then(() => { $("dashboardBackend").textContent = "Connected"; if ($("workflowSettingsInfo")) $("workflowSettingsInfo").textContent = "Connection successful."; }).catch(() => { $("dashboardBackend").textContent = "Unavailable"; if ($("workflowSettingsInfo")) $("workflowSettingsInfo").textContent = "Backend check failed. Review Settings."; });\n}
 };
 
-$("checkConnection").onclick = async () => {
+if ($("checkConnection")) $("checkConnection").onclick = async () => {
   if (!backend) {
     return status(
       "connectionStatus",
@@ -677,7 +677,7 @@ $("loadModel").onclick = async () => {
   } catch (error) {
     status(
       "modelStatus",
-      `Model upload failed: ${error.message}`,
+      `Model upload failed: ${error.message}${/HTTP 400/.test(error.message) ? " · This endpoint accepts Spectral Analysis JSON models only. Import Full-Song .safetensors files with the Full-Song artifact importer on the Training page." : ""}`,
       true
     );
   } finally {
@@ -735,7 +735,7 @@ async function refreshModelLibrary() {
   libraryMessage("Loading model library...");
   try {
     const response = await libraryRequest("/models");
-    const models = await response.json();
+    const models = await response.json();\n    if ($("dashboardModelCount")) $("dashboardModelCount").textContent = `${models.length} models`;\n    const activeDashboardModel = models.find(model => model.active);\n    if ($("dashboardModel")) $("dashboardModel").textContent = activeDashboardModel?.name || "None selected";\n    if ($("workflowModelInfo")) $("workflowModelInfo").textContent = activeDashboardModel ? `${activeDashboardModel.type} · ${activeDashboardModel.model_id}` : "No active model selected.";
     const trainedSelect = $("trainedModelSelect");
     const trainingSelect = $("trainingModelSelect");
     const previousSelection = trainedSelect.value;

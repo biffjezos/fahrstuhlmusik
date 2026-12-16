@@ -1283,12 +1283,14 @@ async fn create_training_session(
     }))).into_response()
 }
 
-async fn health(State(s): State<AppState>) -> Json<serde_json::Value> {
+async fn health(State(_s): State<AppState>) -> Json<serde_json::Value> {
+    // Health describes service readiness, not the revision of the legacy
+    // in-memory Spectral Analysis model. Model state belongs to /models.
     Json(serde_json::json!({
         "ok": true,
+        "status": "ok",
         "cuda_device": "CUDA device 0",
-        "cuda_required": true,
-        "model_version": s.model.read().await.version
+        "cuda_required": true
     }))
 }
 

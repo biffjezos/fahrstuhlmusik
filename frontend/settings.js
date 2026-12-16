@@ -1,3 +1,12 @@
+const backendUrl = document.getElementById("backendUrl");
+const backendToken = document.getElementById("backendToken");
+const connectionStatus = document.getElementById("connectionStatus");
+backendUrl.value = sessionStorage.getItem("backendUrl") || "";
+backendToken.value = sessionStorage.getItem("backendToken") || "";
+function connectionHeaders(){ const token=backendToken.value.trim(); return token ? {Authorization:`Bearer ${token}`} : {}; }
+document.getElementById("saveConnection").addEventListener("click",()=>{ const url=backendUrl.value.trim().replace(/\/+$/,""); sessionStorage.setItem("backendUrl",url); sessionStorage.setItem("backendToken",backendToken.value.trim()); backendUrl.value=url; connectionStatus.textContent=url?"Connection settings saved for this browser session.":"Enter a backend URL."; });
+document.getElementById("checkConnection").addEventListener("click",async()=>{ const url=backendUrl.value.trim().replace(/\/+$/,""); if(!url){connectionStatus.textContent="Enter a backend URL first.";return;} connectionStatus.textContent="Checking backend…"; try{const response=await fetch(`${url}/health`,{headers:connectionHeaders()}); if(!response.ok) throw new Error(`HTTP ${response.status}`); const health=await response.json(); connectionStatus.textContent=health.status==="ok"||health.healthy?"Connection successful.":"Backend responded successfully."; }catch(error){connectionStatus.textContent=`Connection failed: ${error.message}`;} });
+
 const DEFAULTS = {
   batchSize: 128,
   sampleRate: 22050,
