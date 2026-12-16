@@ -126,7 +126,7 @@
           <div>
             <div class="step-number">A</div><h3>Load audio and video files</h3>
             
-            <label class="field-label" for="datasetAudioFiles">Training recordings</label>
+            <label class="field-label" for="datasetAudioFiles">Audio/video files</label>
             <input id="datasetAudioFiles" type="file" accept=".mp3,.m4a,.wav,.flac,.ogg,.mp4,.m4v,.mp4v,audio/*,video/mp4,video/x-m4v" multiple class="form-control file-input">
             <div id="datasetFileList" class="mt-3" aria-live="polite" style="max-height:360px;overflow-y:auto"></div>
             <button id="preprocessDataset" class="btn-outline-custom mt-3" type="button" disabled>Preprocess listed files</button>
@@ -141,12 +141,13 @@
             <label class="check-line mt-3"><input id="datasetAutoSplits" type="checkbox" checked> Assign train / validation / test splits automatically by artist group</label><label class="field-label mt-3" for="datasetTrainerSelect">Trainer for the next run</label><select id="datasetTrainerSelect" class="form-select dark-input"><option value="">Select a trainer</option><option value="spectral_analysis">Spectral Analysis</option><option value="full_song">Full-Song Transformer</option></select><label class="field-label mt-3" for="datasetModelId">Existing model ID</label><input id="datasetModelId" class="form-control dark-input" placeholder="Select or enter an existing model ID"><label class="check-line mt-3"><input id="datasetAutoUpload" type="checkbox" disabled> Validate and upload automatically when preprocessing is complete</label>
             <label class="field-label mt-3" for="datasetManifestEditor">Generated manifest (editable)</label>
             <textarea id="datasetManifestEditor" class="form-control dark-input" rows="12" spellcheck="false" placeholder="The app generates this after files are decoded. You can edit metadata, provenance, splits and rights declarations here."></textarea>
-            <button id="prepareDataset" class="btn-primary-custom mt-3" type="button" disabled>Validate manifest & upload audio <span>↗</span></button>
+            <button id="prepareDataset" class="btn-primary-custom mt-3" type="button" disabled>Upload processed files to server <span>↗</span></button>
             
           </div>
         </div>
         <div id="datasetStatus" class="dataset-progress-overlay" role="status" aria-live="polite">No training files loaded.</div>
-        <div id="datasetUploadStatus" class="inline-status" role="status" aria-live="polite"></div>\n      <div class="rights-note"><span>ⓘ</span><div><strong>Rights and split integrity matter.</strong> The app generates train / validation / test splits by artist group where possible. Review the editable manifest. Do not assign recordings by the same artist across different splits.</div></div>
+        <div id="datasetUploadStatus" class="inline-status" role="status" aria-live="polite"></div>
+        <div class="rights-note"><span>ⓘ</span><div><strong>Rights and split integrity matter.</strong> The app generates train / validation / test splits by artist group where possible. Review the editable manifest. Do not assign recordings by the same artist across different splits.</div></div>
       </div>
     </section>
 
