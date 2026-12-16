@@ -1063,10 +1063,18 @@ async fn start_full_song_training(
                             let _ = fs::create_dir_all(&revision);
                             let source = worker_job.join("final.safetensors");
                             let destination = revision.join("weights.safetensors");
-                            if fs::copy(&source, &destination).is_ok()
-                                && neural_artifact::validate(&destination, Some(&worker_model_id)).is_ok() {
+                            let latest = root_worker.join("models").join("full-song").join(&worker_model_id).join("weights.safetensors");
+                            let pending = latest.with_extension("safetensors.pending");
+                            let published = fs::copy(&source, &destination).is_ok()
+                                && neural_artifact::validate(&destination, Some(&worker_model_id)).is_ok()
+                                && fs::copy(&destination, &pending).is_ok()
+                                && neural_artifact::validate(&pending, Some(&worker_model_id)).is_ok()
+                                && fs::rename(&pending, &latest).is_ok();
+                            if published {
                                 status["revision_path"] = serde_json::json!(destination.to_string_lossy());
+                                status["model_path"] = serde_json::json!(latest.to_string_lossy());
                             } else {
+                                let _ = fs::remove_file(&pending);
                                 status["state"] = serde_json::json!("failed");
                                 status["error"] = serde_json::json!("Could not validate and publish the completed model revision.");
                             }
@@ -1184,6 +1192,85 @@ async fn import_full_song_artifact(
         Ok(Ok(manifest)) => Json(serde_json::json!({"imported": true, "manifest": manifest})).into_response(),
         Ok(Err(error)) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "FULL_SONG_ARTIFACT_INVALID", format!("{error:#}")),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "FULL_SONG_ARTIFACT_IMPORT_TASK_FAILED", format!("{error:#}")),
+    }
+}
+
+async fn full_song_models_list(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    let root = s.dataset_dir.join("models").join("full-song");
+    match tokio::task::spawn_blocking(move || -> Result<Vec<serde_json::Value>> {
+        let mut models = Vec::new();
+        if !root.exists() { return Ok(models); }
+        for entry in fs::read_dir(&root)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() { continue; }
+            let model_id = entry.file_name().to_string_lossy().into_owned();
+            let artifact = entry.path().join("weights.safetensors");
+            let manifest = match neural_artifact::validate(&artifact, Some(&model_id)) {
+                Ok(value) => value,
+                Err(_) => continue,
+            };
+            let revisions = entry.path().join("revisions");
+            let trained = revisions.is_dir() && fs::read_dir(&revisions)
+                .map(|items| items.filter_map(Result::ok).any(|item| item.path().join("weights.safetensors").is_file()))
+                .unwrap_or(false);
+            models.push(serde_json::json!({
+                "model_id": manifest.model_id,
+                "type": "full_song",
+                "name": "Full-Song Transformer",
+                "created_at": null,
+                "trained": trained,
+                "parameter_count": manifest.parameter_count,
+                "training": {
+                    "sample_rate": manifest.config.sample_rate,
+                    "codec_id": manifest.codec_id,
+                    "architecture_id": manifest.architecture_id,
+                    "layers": manifest.config.layers,
+                    "hidden_size": manifest.config.hidden_size,
+                    "attention_heads": manifest.config.attention_heads,
+                    "feed_forward_size": manifest.config.feed_forward_size
+                }
+            }));
+        }
+        models.sort_by(|a,b| a["model_id"].as_str().cmp(&b["model_id"].as_str()));
+        Ok(models)
+    }).await {
+        Ok(Ok(models)) => Json(models).into_response(),
+        Ok(Err(error)) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRANSFORMER_LIBRARY_READ_FAILED", format!("{error:#}")),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRANSFORMER_LIBRARY_TASK_FAILED", format!("{error:#}")),
+    }
+}
+
+async fn download_full_song_model(
+    State(s): State<AppState>, headers: HeaderMap, Path(model_id): Path<String>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    if !safe_job_id(&model_id) {
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_ID", "Invalid model ID.");
+    }
+    let path = s.dataset_dir.join("models").join("full-song").join(&model_id).join("weights.safetensors");
+    let validation_path = path.clone();
+    let expected_model_id = model_id.clone();
+    match tokio::task::spawn_blocking(move || neural_artifact::validate(&validation_path, Some(&expected_model_id))).await {
+        Ok(Ok(_)) => {},
+        Ok(Err(error)) => return api_error(StatusCode::NOT_FOUND, "TRANSFORMER_MODEL_NOT_FOUND", format!("{error:#}")),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRANSFORMER_MODEL_VALIDATION_FAILED", format!("{error:#}")),
+    }
+    match tokio::fs::read(&path).await {
+        Ok(bytes) => {
+            let mut response = Response::new(Body::from(bytes));
+            *response.status_mut() = StatusCode::OK;
+            response.headers_mut().insert(axum::http::header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
+            response.headers_mut().insert(axum::http::header::CONTENT_DISPOSITION,
+                HeaderValue::from_str(&format!("attachment; filename={model_id}.safetensors")).unwrap());
+            response.headers_mut().insert(axum::http::header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response
+        }
+        Err(error) => api_error(StatusCode::NOT_FOUND, "TRANSFORMER_MODEL_READ_FAILED", format!("{error:#}")),
     }
 }
 
@@ -1804,6 +1891,8 @@ async fn main() -> Result<()> {
     let app = Router::new()
         .route("/health", get(health))
         .route("/model-types", get(model_types))
+        .route("/models/full-song", get(full_song_models_list))
+        .route("/models/full-song/:model_id/download", get(download_full_song_model))
         .route("/models/full-song/architecture", get(full_song_architecture))
         .route("/models/full-song/train", post(start_full_song_training))
         .route("/models/full-song/training-jobs/:job_id", get(full_song_training_job_status).post(cancel_full_song_training_job))
