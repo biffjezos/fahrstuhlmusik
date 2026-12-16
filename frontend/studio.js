@@ -542,7 +542,7 @@ async function uploadPreparedDataset() {
   datasetUploadComplete = true;
   await persistDatasetWorkspace();
   updateDatasetControls();
-  studioStatus("datasetUploadStatus", `Upload complete · ${uploaded} audio file(s) · SHA-256 verified.`);
+  studioStatus("datasetUploadStatus", `Dataset ingest complete · ${uploaded} audio file(s) uploaded or reused · SHA-256 verified.`);
   studioStatus("datasetStatus", "Dataset is ready for training.");
   studioStatus("pipelineStatus", "Dataset is ingested. Run EnCodec tokenization, pack training examples, then start training.");
 }
