@@ -755,7 +755,6 @@ async function refreshModelLibrary() {
     if ($("workflowModelInfo")) $("workflowModelInfo").textContent = activeDashboardModel ? `${activeDashboardModel.type} · ${activeDashboardModel.model_id}` : "No active model selected.";
     const trainedSelect = $("trainedModelSelect");
     const trainingSelect = $("trainingModelSelect");
-    const previousSelection = trainedSelect.value;
     const previousTrainingSelection = trainingSelect.value;
     trainingSelect.replaceChildren();
     const defaultTrainingOption = document.createElement("option");
@@ -769,21 +768,16 @@ async function refreshModelLibrary() {
       trainingOption.value = model.model_id;
       trainingOption.textContent = `${model.name} · ${model.model_id}${model.active ? " · Active" : ""}`;
       trainingSelect.appendChild(trainingOption);
-      const option = document.createElement("option");
-      option.value = model.model_id;
-      option.textContent = `${model.name} · ${model.model_id}${model.active ? " · Active" : ""}`;
-      option.selected = model.active || model.model_id === previousSelection;
-      trainedSelect.appendChild(option);
+      // Transformer generation is not exposed yet; never offer it to the spectral renderer.
     }
     if ([...trainingSelect.options].some(option => option.value === previousTrainingSelection)) {
       trainingSelect.value = previousTrainingSelection;
     }
-    if (!trainedSelect.options.length) {
-      const option = document.createElement("option");
-      option.value = "";
-      option.textContent = "No compatible trained models available";
-      trainedSelect.appendChild(option);
-    }
+    trainedSelect.replaceChildren();
+    const unavailable = document.createElement("option");
+    unavailable.value = "";
+    unavailable.textContent = "Transformer generation is not exposed yet";
+    trainedSelect.appendChild(unavailable);
     const host = $("modelLibraryList");
     host.replaceChildren();
     if (!models.length) {
