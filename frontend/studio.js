@@ -210,7 +210,7 @@ function persistDatasetWorkspace() {
           ...previous,
           items: datasetWorkspaceLoaded ? convertedDatasetItems : (previous.items || convertedDatasetItems),
           uploadComplete: datasetWorkspaceLoaded ? datasetUploadComplete : !!previous.uploadComplete,
-          uploadQueue: datasetWorkspaceLoaded ? datasetUploadQueue : (previous.uploadQueue || null),
+          uploadQueue: datasetUploadQueue ? (previous.uploadQueue || datasetUploadQueue) : null,
           manifest: studio$("datasetManifestEditor") ? studio$("datasetManifestEditor").value : (previous.manifest || ""),
           datasetId: studio$("fullSongDatasetId") ? studio$("fullSongDatasetId").value : (previous.datasetId || ""),
           description: studio$("datasetDescription") ? studio$("datasetDescription").value : (previous.description || ""),
