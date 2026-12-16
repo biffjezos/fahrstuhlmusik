@@ -59,7 +59,7 @@ function studioStatus(id, message, bad = false) {
 }
 function safeDatasetId() {
   const value = studioManifest?.dataset_id || studio$("fullSongDatasetId")?.value.trim();
-  if (!value) throw new Error("Select training files and create a dataset first.");
+  if (!value) throw new Error("No dataset has been prepared yet. Open PREPARE / DATASET, choose audio/video files under Audio/video files, then select Preprocess listed files.");
   return value;
 }
 function formatBytes(bytes) {
@@ -483,9 +483,11 @@ async function uploadPreparedDataset() {
   const validation = await studioRequest("/datasets/validate", {method:"POST",json:manifest});
   if (autoSplits) {
     const splitReport = await studioRequest(`/datasets/${encodeURIComponent(manifest.dataset_id)}/splits/assign`, {method:"POST",json:{seed:manifest.dataset_id,train_ratio:0.8,validation_ratio:0.1,test_ratio:0.1}});
-    studioStatus("datasetStatus", `Manifest valid · ${validation.item_count} files · train ${splitReport.splits.train} / validation ${splitReport.splits.validation} / test ${splitReport.splits.test}. Uploading audio…`);
+    studioStatus("datasetStatus", `Manifest valid · ${validation.item_count} files · train ${splitReport.splits.train} / validation ${splitReport.splits.validation} / test ${splitReport.splits.test}.`);
+    studioStatus("datasetUploadStatus", "Uploading audio…");
   } else {
-    studioStatus("datasetStatus", `Manifest valid · ${validation.item_count} files · train ${validation.splits.train} / validation ${validation.splits.validation} / test ${validation.splits.test}. Uploading audio…`);
+    studioStatus("datasetStatus", `Manifest valid · ${validation.item_count} files · train ${validation.splits.train} / validation ${validation.splits.validation} / test ${validation.splits.test}.`);
+    studioStatus("datasetUploadStatus", "Uploading audio…");
   }
   const filenameItems = manifest.items.filter(item => String(item.metadata?.source_filename || "").includes(" - ")).map(item => ({item_id:item.item_id,filename:item.metadata.source_filename,kind:"track"}));
   if (filenameItems.length) await studioRequest(`/datasets/${encodeURIComponent(manifest.dataset_id)}/metadata/parse-filenames`, {method:"POST",json:{items:filenameItems}});
@@ -496,7 +498,7 @@ async function uploadPreparedDataset() {
     updateDatasetControls();
     await persistDatasetWorkspace();
     if (await startBackgroundDatasetUpload()) {
-      studioStatus("datasetStatus", `Uploading dataset · ${manifest.items.length} audio file(s)…`);
+      studioStatus("datasetUploadStatus", `Uploading ${manifest.items.length} audio file(s)…`);
       return;
     }
     datasetUploadQueue = null;
@@ -511,13 +513,14 @@ async function uploadPreparedDataset() {
   datasetUploadComplete = true;
   await persistDatasetWorkspace();
   updateDatasetControls();
-  studioStatus("datasetStatus", `Dataset ready · ${uploaded} audio file(s) uploaded and SHA-256 verified. Next: EnCodec tokenization.`);
+  studioStatus("datasetUploadStatus", `Upload complete · ${uploaded} audio file(s) · SHA-256 verified.`);
+  studioStatus("datasetStatus", "Dataset is ready for training.");
   studioStatus("pipelineStatus", "Dataset is ingested. Run EnCodec tokenization, pack training examples, then start training.");
 }
 studio$("prepareDataset")?.addEventListener("click", async () => {
   const button = studio$("prepareDataset"); button.disabled = true;
   try { await uploadPreparedDataset(); }
-  catch(error) { studioStatus("datasetStatus", error.message, true); }
+  catch(error) { studioStatus("datasetUploadStatus", error.message, true); }
   finally { updateDatasetControls(); }
 });
 for (const id of ["datasetDescription","datasetRightsBasis","datasetRightsConfirmed","datasetAutoSplits","datasetTrainerSelect","datasetModelId","datasetAutoUpload","datasetManifestEditor"]) {
