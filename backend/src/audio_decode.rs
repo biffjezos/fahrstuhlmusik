@@ -209,7 +209,7 @@ mod tests {
         assert_eq!(info.frames, 2);
         let mut reader = WavReader::open(&output).unwrap();
         let decoded = reader.samples::<f32>().collect::<std::result::Result<Vec<_>, _>>().unwrap();
-        assert_eq!(decoded, samples);
+        assert_eq!(decoded, samples.to_vec());
         std::fs::remove_dir_all(root).unwrap();
     }
 
