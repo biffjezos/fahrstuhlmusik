@@ -1012,8 +1012,8 @@ async fn start_full_song_training(
         Ok(value) => value,
         Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_MANIFEST_NOT_FOUND", format!("{error:#}")),
     };
-    if let Err(error) = manifest.validate() {
-        return api_error(StatusCode::UNPROCESSABLE_ENTITY, "INVALID_DATASET_MANIFEST", format!("{error:#}"));
+    if let Err(error) = manifest.validate_for_training() {
+        return api_error(StatusCode::UNPROCESSABLE_ENTITY, "DATASET_NOT_READY_FOR_TRAINING", format!("{error:#}"));
     }
     let root = s.dataset_dir.clone();
     let artifact = root.join("models").join("full-song").join(&request.model_id).join("weights.safetensors");
@@ -1022,7 +1022,28 @@ async fn start_full_song_training(
     }
     let examples = root.join("training-examples").join(&request.dataset_id).join("encodec-frame-examples-v1.jsonl");
     if !examples.is_file() {
-        return api_error(StatusCode::NOT_FOUND, "TRAINING_EXAMPLES_NOT_FOUND", "Prepare EnCodec Full-Song training examples before starting training.");
+        // Make Start training a complete workflow: tokenize the verified uploads and
+        // pack split-isolated examples automatically when this dataset has not been prepared yet.
+        let prepare_root = root.clone();
+        let prepare_manifest = manifest.clone();
+        let prepared = tokio::task::spawn_blocking(move || -> anyhow::Result<codec_training_data::PreparedCodecTrainingData> {
+            let token_report = codec_runtime::tokenize_dataset(&prepare_root, &prepare_manifest)?;
+            let items = token_report.items.into_iter().map(|item| codec_training_data::TokenizedItemRef {
+                item_id: item.item_id,
+                source_sha256: item.source_sha256,
+                token_sha256: item.token_sha256,
+                token_object_key: item.token_object_key,
+            }).collect();
+            codec_training_data::prepare(&prepare_root, &prepare_manifest, codec_training_data::PrepareRequest { items })
+        }).await;
+        match prepared {
+            Ok(Ok(_)) => {},
+            Ok(Err(error)) => return api_error(StatusCode::UNPROCESSABLE_ENTITY, "TRAINING_DATA_PREPARATION_FAILED", format!("Could not prepare EnCodec training examples: {error:#}")),
+            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRAINING_DATA_PREPARATION_TASK_FAILED", format!("{error:#}")),
+        }
+    }
+    if !examples.is_file() {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRAINING_EXAMPLES_NOT_CREATED", "EnCodec preparation completed without creating the training examples file.");
     }
     let job_dir = root.join("training-jobs").join(&job_id);
     if job_dir.exists() && !request.resume {
