@@ -167,7 +167,7 @@
           <input id="musicFiles" class="form-control file-input" type="file" accept=".mp3,.mp4,.m4a,.mp4a,.mp4v,audio/*,video/mp4" multiple>
           <div class="button-row"><button id="preprocess" class="btn-outline-custom">Preprocess locally</button><button id="train" class="btn-primary-custom" disabled>Preprocess files first</button></div>
           <div id="preprocessStatus" class="inline-status">No files selected.</div>
-          <div id="trainStatus" class="inline-status">Connect backend and preprocess audio to train.</div>
+          <div id="trainStatus" class="inline-status">Choose training files and preprocess them to continue.</div>
           <div class="progress custom-progress" role="progressbar" aria-label="Preprocessing progress"><div id="progress" class="progress-bar" style="width:0%"></div></div>
         </div>
         <div class="panel neural-panel">
@@ -243,7 +243,7 @@
         <div class="model-io">
           <div><span class="field-label">Legacy artifact export / import</span><p class="panel-description">Portable JSON model files for the Spectral Analysis baseline.</p></div>
           <div class="input-action"><button id="saveModel" class="btn-quiet">Export active model</button><input id="modelFile" class="form-control file-input" type="file" accept=".json,application/json"><button id="loadModel" class="btn-quiet">Upload</button></div>
-          <div id="modelStatus" class="inline-status">Connect the backend to save or load models.</div>
+          <div id="modelStatus" class="inline-status">Import or export JSON artifacts for the Spectral Analysis baseline.</div>
         </div>
       </div>
     </section>
