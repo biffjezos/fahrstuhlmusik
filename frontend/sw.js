@@ -68,10 +68,19 @@ async function runDatasetUpload() {
     const total = queue.manifest.items.length;
     for (; queue.nextIndex < total; ) {
       const item = queue.manifest.items[queue.nextIndex];
+      const itemPath = `/datasets/${encodeURIComponent(queue.manifest.dataset_id)}/items/${encodeURIComponent(item.item_id)}`;
+      const availability = await request(queue, `${itemPath}/availability`);
+      if (availability.available) {
+        queue.nextIndex++;
+        queue.uploadId = null;
+        queue.offset = 0;
+        await saveQueue(state, queue);
+        await report(`Already on server · reused ${queue.nextIndex}/${total} · ${item.item_id}; skipped transfer.`);
+        continue;
+      }
       const source = (state.items || []).find(entry => entry.item_id === item.item_id);
       const blob = source?.payload;
       if (!(blob instanceof Blob)) throw new Error(`Prepared PCM data is missing for ${item.item_id}.`);
-      const itemPath = `/datasets/${encodeURIComponent(queue.manifest.dataset_id)}/items/${encodeURIComponent(item.item_id)}`;
       if (!queue.uploadId) {
         const session = await request(queue, `${itemPath}/uploads`, {method:"POST"});
         queue.uploadId = session.upload_id;
