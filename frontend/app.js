@@ -747,7 +747,7 @@ async function refreshModelLibrary() {
   $("refreshModels").disabled = true;
   libraryMessage("Loading model library...");
   try {
-    const response = await libraryRequest("/models");
+    const response = await libraryRequest("/models/full-song");
     const models = await response.json();
     if ($("dashboardModelCount")) $("dashboardModelCount").textContent = `${models.length} models`;
     const activeDashboardModel = models.find(model => model.active);
@@ -764,7 +764,7 @@ async function refreshModelLibrary() {
     trainingSelect.appendChild(defaultTrainingOption);
     trainedSelect.replaceChildren();
     for (const model of models) {
-      if (model.type !== "spectral_analysis") continue;
+      if (model.type !== "full_song") continue;
       const trainingOption = document.createElement("option");
       trainingOption.value = model.model_id;
       trainingOption.textContent = `${model.name} · ${model.model_id}${model.active ? " · Active" : ""}`;
@@ -804,9 +804,16 @@ async function refreshModelLibrary() {
       const createdValue = model.created_at;
       const createdDate = createdValue ? new Date(Number.isFinite(Number(createdValue)) ? Number(createdValue) * 1000 : createdValue).toLocaleString() : "creation date unavailable";
       const training = model.training || {};
-      const config = [training.sample_rate ? `${training.sample_rate} Hz` : "", training.fft_size ? `FFT ${training.fft_size}` : "", training.hop_size ? `hop ${training.hop_size}` : ""].filter(Boolean).join(" · ");
-      const dataset = training.dataset_description ? ` · ${training.dataset_description}` : "";
-      meta.textContent = `${model.type} · ID: ${model.model_id} · ${createdDate}${config ? ` · ${config}` : ""}${dataset}${model.active ? " · Active" : ""}`;
+      const config = [
+        training.sample_rate ? training.sample_rate + " Hz" : "",
+        training.codec_id || "",
+        training.architecture_id || "",
+        training.layers ? training.layers + " layers" : "",
+        training.hidden_size ? "width " + training.hidden_size : "",
+        model.parameter_count ? Number(model.parameter_count).toLocaleString() + " parameters" : ""
+      ].filter(Boolean).join(" · ");
+      meta.textContent = "TRANSFORMER · ID: " + model.model_id + " · " +
+        (model.trained ? "Trained" : "Initialized") + (config ? " · " + config : "");
       info.append(title, meta);
       const actions = document.createElement("div");
       actions.className = "d-flex gap-2 flex-wrap";
@@ -820,29 +827,18 @@ async function refreshModelLibrary() {
         };
         return button;
       };
-      if (!model.active) actions.appendChild(makeButton("Use model", "btn-outline-success", async () => {
-        await libraryRequest(`/models/${encodeURIComponent(model.model_id)}/activate`, { method: "POST" });
-        libraryMessage(`Active model: ${model.name}`);
-        await refreshModelLibrary();
-      }));
-      actions.appendChild(makeButton("Export", "btn-outline-primary", async () => {
-        const response = await libraryRequest(`/models/${encodeURIComponent(model.model_id)}`);
+      actions.appendChild(makeButton("Export Safetensors", "btn-outline-primary", async () => {
+        const response = await libraryRequest("/models/full-song/" + encodeURIComponent(model.model_id) + "/download");
         const blob = await response.blob();
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a"); link.href = url;
-        link.download = `${model.model_id}.json`; link.click();
+        link.download = model.model_id + ".safetensors"; link.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        libraryMessage(`Exported ${model.name}.`);
-      }));
-      if (!model.active) actions.appendChild(makeButton("Delete", "btn-outline-danger", async () => {
-        if (!confirm(`Delete model "${model.name}"? This cannot be undone.`)) return;
-        await libraryRequest(`/models/${encodeURIComponent(model.model_id)}`, { method: "DELETE" });
-        libraryMessage(`Deleted ${model.name}.`);
-        await refreshModelLibrary();
+        libraryMessage("Exported " + model.name + " as Safetensors.");
       }));
       item.append(info, actions); host.appendChild(item);
     }
-    libraryMessage(`${models.length} model(s) in library. Training selection is limited to model types supported by this backend.`);
+    libraryMessage(models.length + " Transformer model(s) in the server library.");
   } catch (error) { libraryMessage(error.message, true); }
   finally { $("refreshModels").disabled = false; }
 }
