@@ -64,7 +64,48 @@ impl Default for GeneratorConfig {
     }
 }
 
+/// Model sizes offered to the user, smallest first.
+pub const PRESETS: [&str; 3] = ["tiny", "small", "base"];
+
 impl GeneratorConfig {
+    pub fn preset(id: &str) -> Result<Self> {
+        let sized = |layers, hidden_size, attention_heads, context_frames, memory_tokens| Self {
+            layers, hidden_size, attention_heads, context_frames, memory_tokens,
+            feed_forward_size: hidden_size * 4,
+            ..Self::default()
+        };
+        match id {
+            "tiny" => Ok(sized(4, 256, 4, 900, 32)),
+            "small" => Ok(sized(8, 512, 8, 2_250, 128)),
+            "base" => Ok(Self::default()),
+            _ => Err(anyhow!("Unknown model size '{id}'. Choose one of {PRESETS:?}.")),
+        }
+    }
+
+    fn sequence_length(&self) -> u64 {
+        u64::from(self.context_frames) + u64::from(self.memory_tokens)
+    }
+
+    /// Attention workspace for the worst case of a full score matrix.
+    fn attention_bytes(&self) -> u64 {
+        self.sequence_length().pow(2) * u64::from(self.attention_heads) * 4
+    }
+
+    /// Estimated GPU memory for one training step with activation recomputation:
+    /// weights, gradient and two optimizer moments, activations, attention and
+    /// a fixed allowance for the CUDA runtime.
+    pub fn training_memory_bytes(&self) -> Result<u64> {
+        let weights = self.weight_bytes()?;
+        let (tokens, d, f) = (self.sequence_length(), u64::from(self.hidden_size), u64::from(self.feed_forward_size));
+        let activations = tokens * (6 * d + 3 * f) * 4 * 2 + u64::from(self.layers) * tokens * d * 4;
+        Ok(weights * 4 + activations + self.attention_bytes() * 2 + 1_200_000_000)
+    }
+
+    /// Estimated GPU memory for generation, including the EnCodec decoder.
+    pub fn generation_memory_bytes(&self) -> Result<u64> {
+        Ok(self.weight_bytes()? + self.kv_cache_bytes(1)? + self.attention_bytes() + 800_000_000)
+    }
+
     pub fn validate(&self) -> Result<()> {
         if self.architecture_id != ARCHITECTURE_ID
             || self.codec_id != "facebook/encodec_48khz"

@@ -1,0 +1,482 @@
+//! Full-Song model jobs: initialization and training. The GPU work
+//! runs in the Python workers; one job owns the GPU at a time.
+use crate::{
+    api_error, authorized,
+    capabilities::{self, Work},
+    codec_runtime, codec_training_data, dataset_ingest,
+    dataset_manifest::DatasetManifest,
+    generator_architecture::GeneratorConfig,
+    neural_artifact, AppState,
+};
+use anyhow::{anyhow, Context, Result};
+use axum::{
+    body::Body,
+    extract::{rejection::JsonRejection, Path, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    fs,
+    path::{Path as FsPath, PathBuf},
+    process::Command,
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+};
+
+static GPU_BUSY: AtomicBool = AtomicBool::new(false);
+static JOB_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+struct GpuLease;
+impl GpuLease {
+    fn acquire() -> Option<Self> {
+        GPU_BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).ok().map(|_| Self)
+    }
+}
+impl Drop for GpuLease {
+    fn drop(&mut self) { GPU_BUSY.store(false, Ordering::Release); }
+}
+
+pub fn gpu_busy() -> bool { GPU_BUSY.load(Ordering::Acquire) }
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/capabilities", get(capabilities_report))
+        .route("/models/full-song/initialize", post(initialize))
+        .route("/models/full-song/train", post(start_training))
+        .route("/models/full-song/training-jobs/:job_id", get(training_status).post(cancel_training))
+        .route("/models/full-song/training-jobs/:job_id/settings", post(update_training_settings))
+        .route("/models/full-song/training-jobs/:job_id/checkpoint", get(download_checkpoint))
+}
+
+macro_rules! require_token {
+    ($state:expr, $headers:expr) => {
+        if !authorized(&$headers, &$state.token) {
+            return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+        }
+    };
+}
+
+macro_rules! json_body {
+    ($payload:expr) => {
+        match $payload {
+            Ok(Json(value)) => value,
+            Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}")),
+        }
+    };
+}
+
+fn safe_id(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 96
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn invalid_id() -> Response {
+    api_error(StatusCode::BAD_REQUEST, "INVALID_ID", "IDs use letters, digits, '-' and '_' only.")
+}
+
+fn gpu_busy_response() -> Response {
+    api_error(StatusCode::CONFLICT, "GPU_BUSY", "The GPU is busy with another training job. Cancel it or wait.")
+}
+
+fn new_id(prefix: &str) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    format!("{prefix}-{now}-{}", JOB_COUNTER.fetch_add(1, Ordering::Relaxed))
+}
+
+fn write_json(path: &FsPath, value: &impl Serialize) -> Result<()> {
+    let temporary = path.with_extension(format!("tmp{}", JOB_COUNTER.fetch_add(1, Ordering::Relaxed)));
+    fs::write(&temporary, serde_json::to_vec(value)?)?;
+    fs::rename(&temporary, path)?;
+    Ok(())
+}
+
+fn read_json(path: &FsPath) -> Option<Value> {
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
+}
+
+/// A status file that still says a job is active although nothing owns the GPU
+/// was left behind by a server restart.
+fn job_status(directory: &FsPath) -> Option<Value> {
+    let mut status = read_json(&directory.join("status.json"))?;
+    let active = matches!(status["state"].as_str(), Some("queued" | "preparing" | "running" | "validating" | "checkpointing"));
+    if active && !gpu_busy() {
+        status["state"] = json!("interrupted");
+    }
+    Some(status)
+}
+
+async fn file_response(path: PathBuf, content_type: &'static str) -> Response {
+    match tokio::fs::read(&path).await {
+        Ok(bytes) => {
+            let mut response = Response::new(Body::from(bytes));
+            let headers = response.headers_mut();
+            headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response
+        }
+        Err(_) => api_error(StatusCode::NOT_FOUND, "FILE_NOT_FOUND", "That file does not exist (yet)."),
+    }
+}
+
+fn worker(script: &str) -> Command {
+    let python = std::env::var("CODEC_PYTHON").unwrap_or_else(|_| "python3".to_owned());
+    let mut command = Command::new(python);
+    command.arg(FsPath::new(env!("CARGO_MANIFEST_DIR")).join("python").join(script));
+    command
+}
+
+fn device() -> String {
+    std::env::var("CODEC_DEVICE").unwrap_or_else(|_| "auto".to_owned())
+}
+
+async fn capabilities_report(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    require_token!(s, headers);
+    match tokio::task::spawn_blocking(capabilities::report).await {
+        Ok(Ok(report)) => Json(report).into_response(),
+        Ok(Err(error)) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "CAPABILITIES_FAILED", format!("{error:#}")),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "CAPABILITIES_FAILED", format!("{error:#}")),
+    }
+}
+
+#[derive(Deserialize)]
+struct InitializeRequest {
+    model_id: String,
+    seed: u64,
+    #[serde(default)]
+    preset: Option<String>,
+    #[serde(default)]
+    config: Option<GeneratorConfig>,
+}
+
+async fn initialize(
+    State(s): State<AppState>, headers: HeaderMap,
+    payload: std::result::Result<Json<InitializeRequest>, JsonRejection>,
+) -> Response {
+    require_token!(s, headers);
+    let request = json_body!(payload);
+    let config = match (request.config, request.preset.as_deref()) {
+        (Some(config), None) => Ok(config),
+        (None, preset) => GeneratorConfig::preset(preset.unwrap_or("base")),
+        (Some(_), Some(_)) => Err(anyhow!("Send either a preset or a config, not both.")),
+    };
+    let root = s.dataset_dir.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let config = config?;
+        config.validate()?;
+        capabilities::check_fits(capabilities::detect_gpu().as_ref(), &config, Work::Train)?;
+        neural_artifact::initialize(&root, &request.model_id, config, request.seed)
+    }).await;
+    match result {
+        Ok(Ok(receipt)) => (StatusCode::CREATED, Json(receipt)).into_response(),
+        Ok(Err(error)) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "FULL_SONG_INITIALIZATION_FAILED", format!("{error:#}")),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "FULL_SONG_INITIALIZATION_TASK_FAILED", format!("{error:#}")),
+    }
+}
+
+/// Training settings that may also change while a job runs.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+struct TrainingSettings {
+    epochs: u32,
+    learning_rate: f64,
+    checkpoint_every: u32,
+}
+
+impl Default for TrainingSettings {
+    fn default() -> Self {
+        Self { epochs: 1, learning_rate: 1e-4, checkpoint_every: 200 }
+    }
+}
+
+impl TrainingSettings {
+    fn validate(&self) -> Result<()> {
+        if !(1..=100).contains(&self.epochs) || !(1e-7..=1e-2).contains(&self.learning_rate)
+            || !(1..=100_000).contains(&self.checkpoint_every) {
+            return Err(anyhow!("Allowed: epochs 1-100, learning rate 1e-7 to 1e-2, checkpoint every 1-100000 steps."));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+struct TrainingRequest {
+    model_id: String,
+    dataset_id: String,
+    #[serde(default)]
+    resume: bool,
+    #[serde(default)]
+    job_id: Option<String>,
+    #[serde(flatten)]
+    settings: TrainingSettings,
+}
+
+struct TrainingJob {
+    root: PathBuf,
+    directory: PathBuf,
+    job_id: String,
+    model_id: String,
+    manifest: DatasetManifest,
+    resume: bool,
+    settings: TrainingSettings,
+}
+
+impl TrainingJob {
+    fn model_dir(&self) -> PathBuf {
+        self.root.join("models").join("full-song").join(&self.model_id)
+    }
+
+    fn status(&self, state: &str, extra: Value) {
+        let mut status = json!({
+            "state": state, "job_id": self.job_id, "model_id": self.model_id,
+            "dataset_id": self.manifest.dataset_id, "settings": self.settings,
+        });
+        if let (Some(target), Value::Object(extra)) = (status.as_object_mut(), extra) {
+            target.extend(extra);
+        }
+        let _ = write_json(&self.directory.join("status.json"), &status);
+    }
+
+    fn cancelled(&self) -> bool {
+        self.directory.join("cancel").exists()
+    }
+
+    /// Tokenize new items and pack the examples for the current manifest.
+    fn prepare(&self) -> Result<()> {
+        let total = self.manifest.items.len();
+        let items = codec_runtime::tokenize_dataset(&self.root, &self.manifest, |done| {
+            self.status("preparing", json!({"items_done": done, "items_total": total}));
+            !self.cancelled()
+        })?;
+        codec_training_data::prepare(&self.root, &self.manifest, codec_training_data::PrepareRequest { items })?;
+        Ok(())
+    }
+
+    fn train(&self) -> Result<()> {
+        let examples = self.root.join("training-examples").join(&self.manifest.dataset_id)
+            .join("encodec-frame-examples-v1.jsonl");
+        let mut command = worker("neural_training_worker.py");
+        command
+            .arg("--artifact").arg(self.model_dir().join("weights.safetensors"))
+            .arg("--examples").arg(examples)
+            .arg("--job-dir").arg(&self.directory)
+            .arg("--epochs").arg(self.settings.epochs.to_string())
+            .arg("--learning-rate").arg(self.settings.learning_rate.to_string())
+            .arg("--checkpoint-every").arg(self.settings.checkpoint_every.to_string())
+            .arg("--device").arg(device());
+        if self.resume { command.arg("--resume"); }
+        let output = command.output().context("Could not start the training worker.")?;
+        if !output.status.success() {
+            return Err(anyhow!("{}", tail(&output.stderr)));
+        }
+        Ok(())
+    }
+
+    /// Publish the finished weights as a revision and as the model's latest.
+    fn publish(&self) -> Result<()> {
+        let status_path = self.directory.join("status.json");
+        let mut status = read_json(&status_path).context("The worker left no status.")?;
+        if status["state"] != "completed" { return Ok(()); }
+        let revision = self.model_dir().join("revisions").join(&self.job_id);
+        fs::create_dir_all(&revision)?;
+        let destination = revision.join("weights.safetensors");
+        let latest = self.model_dir().join("weights.safetensors");
+        let pending = latest.with_extension("safetensors.pending");
+        fs::copy(self.directory.join("final.safetensors"), &destination)?;
+        neural_artifact::validate(&destination, Some(&self.model_id))?;
+        fs::copy(&destination, &pending)?;
+        fs::rename(&pending, &latest)?;
+        status["source_audio_cleanup"] = match dataset_ingest::cleanup_trained_dataset_sources(&self.root, &self.manifest.dataset_id) {
+            Ok(removed) => json!({"completed": true, "removed_objects": removed}),
+            Err(error) => json!({"completed": false, "error": format!("{error:#}")}),
+        };
+        write_json(&status_path, &status)
+    }
+
+    fn run(&self) {
+        let result = self.prepare().and_then(|()| {
+            if self.cancelled() { return Ok(()); }
+            self.train().and_then(|()| self.publish())
+        });
+        if self.cancelled() && self.read_state().as_deref() != Some("cancelled") {
+            self.status("cancelled", json!({}));
+        } else if let Err(error) = result {
+            self.status("failed", json!({"error": format!("{error:#}")}));
+        }
+    }
+
+    fn read_state(&self) -> Option<String> {
+        read_json(&self.directory.join("status.json"))?["state"].as_str().map(str::to_owned)
+    }
+}
+
+fn tail(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let skip = text.chars().count().saturating_sub(4000);
+    text.chars().skip(skip).collect()
+}
+
+async fn start_training(
+    State(s): State<AppState>, headers: HeaderMap,
+    payload: std::result::Result<Json<TrainingRequest>, JsonRejection>,
+) -> Response {
+    require_token!(s, headers);
+    let request = json_body!(payload);
+    let guard = s.dataset_lock.clone().read_owned().await;
+    if let Err(error) = request.settings.validate() {
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_TRAINING_CONFIG", error.to_string());
+    }
+    let job_id = request.job_id.filter(|id| !id.is_empty()).unwrap_or_else(|| new_id("job"));
+    if !safe_id(&job_id) || !safe_id(&request.model_id) { return invalid_id(); }
+    let manifest = match dataset_ingest::load_manifest(&s.dataset_dir, &request.dataset_id).await {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_MANIFEST_NOT_FOUND", format!("{error:#}")),
+    };
+    if let Err(error) = manifest.validate_for_training() {
+        return api_error(StatusCode::UNPROCESSABLE_ENTITY, "DATASET_NOT_READY_FOR_TRAINING", error.to_string());
+    }
+    let Some(lease) = GpuLease::acquire() else { return gpu_busy_response() };
+    let job = TrainingJob {
+        root: s.dataset_dir.clone(),
+        directory: s.dataset_dir.join("training-jobs").join(&job_id),
+        job_id: job_id.clone(),
+        model_id: request.model_id,
+        manifest,
+        resume: request.resume,
+        settings: request.settings,
+    };
+    let artifact = job.model_dir().join("weights.safetensors");
+    let checked = tokio::task::spawn_blocking(move || {
+        let manifest = neural_artifact::validate(&artifact, None)?;
+        capabilities::check_fits(capabilities::detect_gpu().as_ref(), &manifest.config, Work::Train)
+    }).await;
+    match checked {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => return api_error(StatusCode::UNPROCESSABLE_ENTITY, "FULL_SONG_MODEL_NOT_TRAINABLE", format!("{error:#}")),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRAINING_CHECK_FAILED", format!("{error:#}")),
+    }
+    if job.directory.exists() && !job.resume {
+        return api_error(StatusCode::CONFLICT, "TRAINING_JOB_EXISTS", "Tick resume to continue this job, or leave the job ID empty.");
+    }
+    if job.resume && !(job.directory.join("checkpoint.safetensors").exists() && job.directory.join("optimizer-state.npz").exists()) {
+        return api_error(StatusCode::CONFLICT, "TRAINING_CHECKPOINT_NOT_FOUND", "No checkpoint exists for this job ID.");
+    }
+    let _ = fs::remove_file(job.directory.join("cancel"));
+    if let Err(error) = fs::create_dir_all(&job.directory)
+        .map_err(anyhow::Error::from)
+        .and_then(|()| write_json(&job.directory.join("settings.json"), &job.settings)) {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRAINING_JOB_CREATE_FAILED", format!("{error:#}"));
+    }
+    job.status("queued", json!({}));
+    tokio::task::spawn_blocking(move || {
+        let _lease = lease;
+        // Preparation reads the dataset; the GPU lease covers it from then on.
+        let _guard = guard;
+        job.run();
+    });
+    (StatusCode::ACCEPTED, Json(json!({"job_id": job_id, "state": "queued"}))).into_response()
+}
+
+fn training_dir(state: &AppState, job_id: &str) -> Option<PathBuf> {
+    safe_id(job_id).then(|| state.dataset_dir.join("training-jobs").join(job_id))
+}
+
+async fn training_status(State(s): State<AppState>, headers: HeaderMap, Path(job_id): Path<String>) -> Response {
+    require_token!(s, headers);
+    let Some(directory) = training_dir(&s, &job_id) else { return invalid_id() };
+    match job_status(&directory) {
+        Some(status) => Json(status).into_response(),
+        None => api_error(StatusCode::NOT_FOUND, "TRAINING_JOB_NOT_FOUND", "Training job does not exist."),
+    }
+}
+
+fn request_cancel(directory: &FsPath) -> Response {
+    let Some(status) = job_status(directory) else {
+        return api_error(StatusCode::NOT_FOUND, "JOB_NOT_FOUND", "Job does not exist.");
+    };
+    if matches!(status["state"].as_str(), Some("completed" | "failed" | "cancelled" | "interrupted")) {
+        return api_error(StatusCode::CONFLICT, "JOB_NOT_ACTIVE", "The job has already ended.");
+    }
+    match fs::write(directory.join("cancel"), b"cancel") {
+        Ok(()) => Json(json!({"cancel_requested": true})).into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "CANCEL_FAILED", error.to_string()),
+    }
+}
+
+async fn cancel_training(State(s): State<AppState>, headers: HeaderMap, Path(job_id): Path<String>) -> Response {
+    require_token!(s, headers);
+    let Some(directory) = training_dir(&s, &job_id) else { return invalid_id() };
+    request_cancel(&directory)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SettingsUpdate {
+    epochs: Option<u32>,
+    learning_rate: Option<f64>,
+    checkpoint_every: Option<u32>,
+}
+
+impl SettingsUpdate {
+    fn apply(&self, settings: &mut TrainingSettings) {
+        if let Some(value) = self.epochs { settings.epochs = value; }
+        if let Some(value) = self.learning_rate { settings.learning_rate = value; }
+        if let Some(value) = self.checkpoint_every { settings.checkpoint_every = value; }
+    }
+}
+
+async fn update_training_settings(
+    State(s): State<AppState>, headers: HeaderMap, Path(job_id): Path<String>,
+    payload: std::result::Result<Json<SettingsUpdate>, JsonRejection>,
+) -> Response {
+    require_token!(s, headers);
+    let update = json_body!(payload);
+    let Some(directory) = training_dir(&s, &job_id) else { return invalid_id() };
+    let path = directory.join("settings.json");
+    let Some(mut settings) = read_json(&path).and_then(|v| serde_json::from_value::<TrainingSettings>(v).ok()) else {
+        return api_error(StatusCode::NOT_FOUND, "TRAINING_JOB_NOT_FOUND", "Training job does not exist.");
+    };
+    update.apply(&mut settings);
+    if let Err(error) = settings.validate() {
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_TRAINING_CONFIG", error.to_string());
+    }
+    match write_json(&path, &settings) {
+        Ok(()) => Json(settings).into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "SETTINGS_STORE_FAILED", format!("{error:#}")),
+    }
+}
+
+async fn download_checkpoint(State(s): State<AppState>, headers: HeaderMap, Path(job_id): Path<String>) -> Response {
+    require_token!(s, headers);
+    let Some(directory) = training_dir(&s, &job_id) else { return invalid_id() };
+    file_response(directory.join("checkpoint.safetensors"), "application/octet-stream").await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_change_only_what_is_sent_and_stay_in_range() {
+        let mut settings = TrainingSettings::default();
+        let update: SettingsUpdate = serde_json::from_value(json!({"checkpoint_every": 25})).unwrap();
+        update.apply(&mut settings);
+        assert_eq!(settings, TrainingSettings { checkpoint_every: 25, ..TrainingSettings::default() });
+        assert!(settings.validate().is_ok());
+        settings.checkpoint_every = 0;
+        assert!(settings.validate().is_err());
+        assert!(serde_json::from_value::<SettingsUpdate>(json!({"hidden_size": 2})).is_err());
+        let request: TrainingRequest = serde_json::from_value(json!({"model_id": "m", "dataset_id": "d", "checkpoint_every": 5})).unwrap();
+        assert_eq!((request.settings.checkpoint_every, request.settings.epochs), (5, 1));
+    }
+
+    #[test]
+    fn only_one_job_owns_the_gpu() {
+        let lease = GpuLease::acquire().unwrap();
+        assert!(GpuLease::acquire().is_none() && gpu_busy());
+        drop(lease);
+        assert!(!gpu_busy());
+    }
+}

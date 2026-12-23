@@ -37,23 +37,31 @@ Do not use your Vast.ai account API key as `API_TOKEN`.
 
 The Full-Song dataset validator requires all three splits and at least three independent artist/audio groups. Keep each artist in only one split. If your browser cannot decode a file's codec/container, the app will report a local conversion error; try a browser with support for that media format.
 
-## 4. Prepare EnCodec training examples
+## 4. Initialize a model
 
-1. Click **Run EnCodec tokenization**. The backend's Python worker encodes the uploaded WAV audio using the configured 48 kHz stereo EnCodec format on CUDA.
-2. Wait for tokenization to finish.
-3. Click **Pack training examples**. This creates the frame sequences consumed by the Full-Song trainer.
+1. On **Training**, pick a **model size**. The server reads its GPU and disables sizes that do not fit. The memory figures are estimates.
+2. Choose a model ID and seed and click **Initialize Transformer**.
 
-Large datasets can take time and require substantial GPU memory and persistent disk space.
+`tiny` (about 30 MB) is the quickest to train. `base` (about 500 MB) is the full model.
 
-## 5. Initialize and train a model
+## 5. Train
 
-1. In **Full-Song Transformer**, choose a model ID and initialization seed.
-2. Click **Initialize model**.
-3. Choose the number of epochs and learning rate. For a first smoke run, start with one epoch and a conservative learning rate.
-4. Click **Start training**.
-5. Watch the job state, step and loss metrics. Use **Refresh job** if needed.
-6. A running job writes checkpoints to the persistent data directory. To continue a supported interrupted job, enter its job ID and select **Resume from checkpoint** before starting again.
-7. The worker saves a durable checkpoint every 10 optimizer steps (and at the final step); these checkpoints support resume. When the job reaches **completed**, click **Download trained model** to retrieve the final `.safetensors` revision.
+1. Set epochs, learning rate, **save a checkpoint every N steps**.
+2. Click **Start training**. New files are tokenized and the examples packed first; files tokenized earlier are reused.
+3. These settings can be changed while the job runs with **Apply settings to running job**. The model size cannot.
+4. **Download every Nth checkpoint** saves checkpoints to your computer while the page stays open. **Download latest checkpoint** does it once.
+5. To continue a cancelled or interrupted job, enter its job ID, tick **Resume from checkpoint** and start.
+6. When the job is **completed**, click **Download trained model**.
+
+To add tracks later, load them into the same dataset, upload, and start training again.
+
+## 6. Publish a model
+
+```sh
+python3 models/add_model.py ~/Downloads/model.safetensors "Display name"
+```
+
+Commit and push the `models` folder to `main`. The app lists it under **Models → Published models**. Published files in a public repository can be downloaded by anyone.
 
 ## What this workflow does—and does not do
 

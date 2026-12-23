@@ -286,11 +286,7 @@ Install a PyTorch/torchaudio build that matches the host machine (CPU or its ins
 python -m pip install -r backend/python/requirements-codec.txt
 \`\`\`
 
-The authenticated endpoint
-
-\`POST /datasets/<dataset-id>/codec-tokens/prepare\`
-
-decodes each verified source while preserving mono/stereo channel layout, invokes the EnCodec worker (which resamples to 48 kHz and duplicates mono only), and stores versioned \`FSCODEC1\` token containers under
+A training job (`POST /models/full-song/train`) tokenizes every item that has no stored tokens. It decodes each verified source while preserving mono/stereo channel layout, invokes the EnCodec worker (which resamples to 48 kHz and duplicates mono only), and stores versioned \`FSCODEC1\` token containers under
 \`DATA_DIR/datasets/codec-tokens/<dataset-id>/encodec-48khz-6kbps-v1/<digest-prefix>/<digest>.fsc\`.
 Each container has a validated JSON header and little-endian 16-bit codebook indices; per-segment normalization scales and segment frame counts are retained for decoding. The response includes codec identity, source/decoded-codec-input/token digests, code-frame counts, segment counts, object keys, and per-item runtime telemetry. Encode and decode workers report model-load and operation wall time, total worker time, audio duration, real-time factor (operation seconds divided by audio seconds), audio-seconds per wall-second, token frames per second, peak process RSS, and selected device identity. CUDA runs additionally report peak allocated/reserved device memory and GPU utilization when the installed PyTorch backend exposes it; unavailable hardware metrics are null. The dataset response aggregates audio duration, codec operation time, and end-to-end tokenization wall time. These are measurements from actual jobs on the selected deployment, not pre-run benchmark results or codec-selection gates.
 
@@ -342,11 +338,11 @@ planning measurements only, not a training-ready dataset.
 
 ## EnCodec Full-Song training examples v1
 
-After `POST /datasets/<dataset-id>/codec-tokens/prepare` has produced FSCODEC1 artifacts, prepare model-ready frame examples with the authenticated endpoint:
-
-`POST /datasets/<dataset-id>/codec-training-examples/prepare`
-
-The JSON request supplies tokenization receipt references for the dataset: `items` is an array of objects containing `item_id`, `source_sha256`, `token_sha256`, and `token_object_key`. The backend matches each item to the validated manifest, verifies the source digest and streams the token artifact through SHA-256 before parsing. FSCODEC1 header identity, package/version, 48 kHz stereo layout, 6 kbps bandwidth, four 1,024-entry codebooks, 150 Hz frame rate, segment scales/counts, payload bounds and trailing bytes are validated. A malformed or incompatible token object fails preparation; arbitrary object paths are rejected.
+The training job packs model-ready frame examples from the tokens of every item
+in the manifest. Token receipts are stored per item, so tracks added later are
+tokenized on their own and earlier items are reused even after their source
+audio was removed. Submitting a manifest for an existing dataset adds its items
+to the stored ones; an item ID cannot be reused for different audio.
 
 Schema `encodec-frame-examples-v1` writes JSONL under `DATA_DIR/datasets/training-examples/<dataset-id>/`. Each example contains up to 300 contiguous frames (2 seconds), with four codebook indices per frame, a BOS input frame, an EOS sentinel target frame, next-frame labels, loss/attention masks, split, source/token digests, normalized conditioning metadata, codec segment boundaries, global segment starts, frame counts/scales (including segments overlapping a chunk boundary), and chunk offsets. Special IDs are BOS=1024, EOS=1025, PAD=1026; the learned codec vocabulary remains 0–1023. BOS/PAD are structural sentinels and map to fixed zero input embeddings (they do not expand the learned codebook embedding tables). The terminal EOS sentinel is masked from the 1,024-way codebook cross-entropy, because EOS is not a learned EnCodec codebook value; generation termination is controlled by the requested duration/section plan. Examples are written in train, validation, test order, and no sequence crosses a manifest split boundary.
 

@@ -21,12 +21,14 @@ import torch
 import torch.nn.functional as F
 from safetensors import safe_open
 from safetensors.torch import load_file, save_file
+from torch.utils.checkpoint import checkpoint
 
 TENSOR_NAME = "flat_parameters_v1"
 MANIFEST_KEY = "fahrstuhl_manifest"
 CODEBOOKS = 4
 VOCAB = 1024
 BOS, EOS = 1024, 1025
+DEFAULT_DECODE_SCALE = 0.1
 
 
 def read_artifact(path: Path):
@@ -145,28 +147,44 @@ class FrameTransformer:
         gated = F.silu(F.linear(normalized, params["gate"])) * F.linear(normalized, params["up"])
         return x + F.linear(gated, params["down"])
 
-    def forward(self, input_ids, memory, memory_update_start=0):
+    def embed(self, input_ids):
         ids = torch.as_tensor(input_ids, dtype=torch.long, device=self.device).unsqueeze(0)
-        embedded_books = []
+        books = []
         for book in range(CODEBOOKS):
             book_ids = ids[:, :, book]
             embedded = F.embedding(book_ids.clamp(max=VOCAB - 1), self.embeddings[book])
             # BOS/PAD are structural sentinels, not EnCodec codebook entries.
-            embedded_books.append(torch.where((book_ids < VOCAB).unsqueeze(-1), embedded, torch.zeros_like(embedded)))
-        x = sum(embedded_books)
-        memory = memory if memory is not None else self.memory_bank.unsqueeze(0)
+            books.append(torch.where((book_ids < VOCAB).unsqueeze(-1), embedded, torch.zeros_like(embedded)))
+        return sum(books)
+
+    def memory(self, state):
+        """The memory tokens for the next chunk. It is computed from the previous
+        chunk's state inside the next forward pass, so the update block learns."""
+        if state is None:
+            return self.memory_bank.unsqueeze(0)
+        return self.block(state, self.memory_block)
+
+    @staticmethod
+    def next_state(memory_tokens, audio_tokens):
+        state = memory_tokens + audio_tokens.mean(dim=1, keepdim=True)
+        return (state * torch.rsqrt(state.square().mean(dim=-1, keepdim=True) + 1e-6)).detach()
+
+    def forward(self, input_ids, state, memory_update_start=0):
+        x = self.embed(input_ids)
+        memory = self.memory(state)
         combined = torch.cat((memory, x), dim=1)
         for block in self.blocks:
-            combined = self.block(combined, block)
+            if torch.is_grad_enabled():
+                # Recompute activations in the backward pass to fit 8 GB cards.
+                combined = checkpoint(self.block, combined, block, use_reentrant=False)
+            else:
+                combined = self.block(combined, block)
         memory_tokens, audio_tokens = combined[:, :memory.shape[1]], combined[:, memory.shape[1]:]
-        # Audio-conditioned recurrent update at each 2-second chunk boundary.
         current_audio = audio_tokens[:, memory_update_start:]
         if current_audio.shape[1] == 0:
             raise ValueError("A training chunk must contain at least one audio frame.")
-        summary = current_audio.mean(dim=1, keepdim=True)
-        updated_memory = self.block(memory_tokens + summary, self.memory_block)
         logits = [F.linear(audio_tokens, head) for head in self.heads]
-        return logits, updated_memory
+        return logits, self.next_state(memory_tokens, current_audio)
 
 
 def load_examples(path: Path, split: str):
@@ -209,6 +227,34 @@ def restore_optimizer(path: Path, optimizer, device):
     return step
 
 
+SETTING_LIMITS = {
+    "epochs": (1, 100),
+    "learning_rate": (1e-7, 1e-2),
+    "checkpoint_every": (1, 100_000),
+}
+
+
+def read_settings(path: Path, current: dict) -> dict:
+    """Settings the server may change while the job runs."""
+    try:
+        requested = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return current
+    updated = dict(current)
+    for name, (low, high) in SETTING_LIMITS.items():
+        value = requested.get(name)
+        if isinstance(value, (int, float)) and low <= value <= high:
+            updated[name] = value if name == "learning_rate" else int(value)
+    return updated
+
+
+def decode_scale(examples: list) -> float:
+    """Typical EnCodec segment scale of the training audio, needed to decode
+    generated tokens at a sensible level."""
+    scales = sorted(scale for example in examples for scale in example.get("segment_scales", []))
+    return float(scales[len(scales) // 2]) if scales else DEFAULT_DECODE_SCALE
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--artifact", required=True, type=Path)
@@ -218,12 +264,14 @@ def main():
     parser.add_argument("--learning-rate", type=float, default=1e-4)
     parser.add_argument("--device", default="auto")
     parser.add_argument("--resume", action="store_true")
-    parser.add_argument("--checkpoint-every", type=int, default=10)
+    parser.add_argument("--checkpoint-every", type=int, default=200)
     args = parser.parse_args()
     if not 1 <= args.epochs <= 100 or not 1e-7 <= args.learning_rate <= 1e-2:
         raise ValueError("Epochs or learning rate are outside supported limits.")
-    if not 1 <= args.checkpoint_every <= 1000:
-        raise ValueError("checkpoint-every must be between 1 and 1000 optimizer steps.")
+    for name in ("checkpoint_every",):
+        low, high = SETTING_LIMITS[name]
+        if not low <= getattr(args, name) <= high:
+            raise ValueError(f"{name} must be between {low} and {high}.")
     args.job_dir.mkdir(parents=True, exist_ok=True)
     header, initial, _ = read_artifact(args.artifact)
     if args.resume and (args.job_dir / "checkpoint.safetensors").exists():
@@ -254,28 +302,47 @@ def main():
     step = restore_optimizer(optimizer_path, optimizer, device) if args.resume else 0
     best_validation = None
     started = time.perf_counter()
-    write_json(args.job_dir / "status.json", {"state": "running", "step": step, "completed_steps": 0, "total_steps": args.epochs * len(train_examples), "device": str(device), "loss": None, "validation_loss": None})
+    settings_path = args.job_dir / "settings.json"
+    settings = {name: getattr(args, name) for name in SETTING_LIMITS}
+    header = dict(header)
+    header["decode_scale"] = decode_scale(train_examples)
+    progress = {"checkpoint_step": None}
+
+    def report(state, **fields):
+        write_json(args.job_dir / "status.json", {"state": state, "step": step, "device": str(device), "settings": settings, **progress, **fields})
+
+    def save_checkpoint():
+        write_artifact(args.job_dir / "checkpoint.safetensors", header, model.flat)
+        save_optimizer(optimizer_path, optimizer, step)
+        progress["checkpoint_step"] = step
+
+    max_history = max(0, config["context_frames"] - config["chunk_frames"] - 1)
+    total_examples = len(train_examples)
+    report("running", completed_steps=0, total_steps=None, loss=None, validation_loss=None)
     try:
-        for epoch in range(args.epochs):
-            memory_by_item = {}
+        epoch = 0
+        while True:
+            settings = read_settings(settings_path, settings)
+            if epoch >= settings["epochs"]:
+                break
+            state_by_item = {}
             context_by_item = {}
-            max_history = max(0, config["context_frames"] - config["chunk_frames"] - 1)
             total_loss = 0.0
             for index, example in enumerate(train_examples):
                 if (args.job_dir / "cancel").exists():
                     if step > 0:
-                        write_artifact(args.job_dir / "checkpoint.safetensors", header, model.flat)
-                        save_optimizer(optimizer_path, optimizer, step)
-                    write_json(args.job_dir / "status.json", {"state": "cancelled", "step": step, "completed_steps": epoch * len(train_examples) + index, "device": str(device)})
+                        save_checkpoint()
+                    report("cancelled", completed_steps=epoch * total_examples + index)
                     return
+                settings = read_settings(settings_path, settings)
+                for group in optimizer.param_groups:
+                    group["lr"] = settings["learning_rate"]
                 item_id = example["item_id"]
-                memory = memory_by_item.get(item_id)
                 history = context_by_item.get(item_id, [])
                 current_inputs = example["input_ids"]
                 context_length = len(history)
-                combined_inputs = history + current_inputs
                 optimizer.zero_grad(set_to_none=True)
-                logits, next_memory = model.forward(combined_inputs, memory, context_length + 1)
+                logits, next_state = model.forward(history + current_inputs, state_by_item.get(item_id), context_length + 1)
                 logits = [book_logits[:, context_length:, :] for book_logits in logits]
                 context_by_item[item_id] = (history + current_inputs[1:])[-max_history:] if max_history else []
                 mask = torch.as_tensor(example["loss_mask"], dtype=torch.float32, device=device)
@@ -288,30 +355,27 @@ def main():
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_([model.flat], 1.0)
                 optimizer.step()
-                memory_by_item[item_id] = next_memory.detach()
+                state_by_item[item_id] = next_state
                 step += 1
                 total_loss += float(loss.detach().cpu())
-                # Atomic periodic checkpoints; progress is still recorded each step.
-                is_last_step = epoch == args.epochs - 1 and index == len(train_examples) - 1
-                if step % args.checkpoint_every == 0 or is_last_step:
-                    write_artifact(args.job_dir / "checkpoint.safetensors", header, model.flat)
-                    save_optimizer(optimizer_path, optimizer, step)
-                write_json(args.job_dir / "status.json", {"state": "running", "epoch": epoch + 1, "step": step, "completed_steps": epoch * len(train_examples) + index + 1, "total_steps": args.epochs * len(train_examples), "device": str(device), "loss": total_loss / (index + 1), "elapsed_seconds": time.perf_counter() - started})
+                if step % settings["checkpoint_every"] == 0:
+                    save_checkpoint()
+                report("running", epoch=epoch + 1, completed_steps=epoch * total_examples + index + 1,
+                       total_steps=settings["epochs"] * total_examples, loss=total_loss / (index + 1),
+                       elapsed_seconds=time.perf_counter() - started)
+            save_checkpoint()
             # Sequential validation; memory resets at each recording.
-            write_json(args.job_dir / "status.json", {"state": "validating", "epoch": epoch + 1, "step": step, "device": str(device)})
+            report("validating", epoch=epoch + 1)
             val_total = 0.0
-            val_count = 0
-            memory_by_item = {}
+            state_by_item = {}
             context_by_item = {}
-            max_history = max(0, config["context_frames"] - config["chunk_frames"] - 1)
             with torch.no_grad():
                 for example in validation_examples:
                     item_id = example["item_id"]
-                    memory = memory_by_item.get(item_id)
                     history = context_by_item.get(item_id, [])
                     current_inputs = example["input_ids"]
                     context_length = len(history)
-                    logits, next_memory = model.forward(history + current_inputs, memory, context_length + 1)
+                    logits, next_state = model.forward(history + current_inputs, state_by_item.get(item_id), context_length + 1)
                     logits = [book_logits[:, context_length:, :] for book_logits in logits]
                     context_by_item[item_id] = (history + current_inputs[1:])[-max_history:] if max_history else []
                     mask = torch.as_tensor(example["loss_mask"], dtype=torch.float32, device=device)
@@ -319,15 +383,16 @@ def main():
                     labels = torch.where(mask.bool().unsqueeze(-1), labels, torch.zeros_like(labels))
                     values = [F.cross_entropy(logits[b].reshape(-1, VOCAB), labels[:, b], reduction="none") for b in range(CODEBOOKS)]
                     val_total += float((sum((v * mask).sum() / mask.sum().clamp_min(1.0) for v in values) / CODEBOOKS).cpu())
-                    val_count += 1
-                    memory_by_item[item_id] = next_memory.detach()
-            best_validation = val_total / max(val_count, 1)
-            write_json(args.job_dir / "status.json", {"state": "checkpointing", "epoch": epoch + 1, "step": step, "checkpoint_step": step, "device": str(device), "loss": total_loss / len(train_examples), "validation_loss": best_validation})
+                    state_by_item[item_id] = next_state
+            best_validation = val_total / max(len(validation_examples), 1)
+            report("checkpointing", epoch=epoch + 1, loss=total_loss / total_examples, validation_loss=best_validation)
+            epoch += 1
         final_path = args.job_dir / "final.safetensors"
         final_header = write_artifact(final_path, header, model.flat)
-        write_json(args.job_dir / "status.json", {"state": "completed", "step": step, "device": str(device), "validation_loss": best_validation, "artifact": str(final_path), "artifact_sha256": final_header["payload_sha256"], "elapsed_seconds": time.perf_counter() - started})
+        report("completed", validation_loss=best_validation, artifact=str(final_path),
+               artifact_sha256=final_header["payload_sha256"], elapsed_seconds=time.perf_counter() - started)
     except Exception as error:
-        write_json(args.job_dir / "status.json", {"state": "failed", "step": step, "device": str(device), "error": str(error)})
+        report("failed", error=str(error))
         raise
 
 

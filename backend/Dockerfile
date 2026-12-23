@@ -17,7 +17,11 @@ RUN cargo generate-lockfile \
 # --- Runtime stage ---
 FROM --platform=linux/amd64 nvidia/cuda:12.9.2-devel-ubuntu22.04
 
-ARG PYTORCH_INDEX_URL=https://download.pytorch.org/whl/cu128
+# CUDA 12.6 wheels are the newest that still run on Pascal GPUs (GTX 10-series,
+# Titan Xp); the 12.8 and 12.9 builds dropped them. torchaudio must match, and
+# 2.8 is also the last release whose load/save need no extra decoder package.
+ARG PYTORCH_INDEX_URL=https://download.pytorch.org/whl/cu126
+ARG PYTORCH_VERSION=2.8.0
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -29,10 +33,11 @@ COPY --from=builder /src/python /src/python
 # Install the pinned worker environment inside the GPU runtime image.
 RUN python3 -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
-    && /opt/venv/bin/pip install --no-cache-dir torch torchaudio --index-url "${PYTORCH_INDEX_URL}" \
+    && /opt/venv/bin/pip install --no-cache-dir "torch==${PYTORCH_VERSION}" "torchaudio==${PYTORCH_VERSION}" --index-url "${PYTORCH_INDEX_URL}" \
     && /opt/venv/bin/pip install --no-cache-dir -r /src/python/requirements-codec.txt \
     && /opt/venv/bin/python -c "import numpy, safetensors, torch, torchaudio, encodec" \
-    && /opt/venv/bin/python -m py_compile /src/python/encodec_worker.py /src/python/neural_training_worker.py
+    && /opt/venv/bin/python -m py_compile /src/python/encodec_worker.py /src/python/neural_training_worker.py \
+    && /opt/venv/bin/python -c "import torch; assert torch.version.cuda == '12.6', torch.version.cuda"
 
 ENV PATH="/opt/venv/bin:${PATH}" \
     PORT=8080 \

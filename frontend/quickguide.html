@@ -29,7 +29,7 @@
   </div>
   <div class="panel mt-3">
     <h2>2. Connect the app</h2>
-    <ol><li>Open the deployed frontend.</li><li>Enter the Cloudflare backend URL and the same API token in Connection settings.</li><li>Save and check the connection. If it fails, check the URL, token, CORS origin and instance logs.</li></ol>
+    <ol><li>Open the deployed frontend.</li><li>Enter the backend URL (Cloudflare or SSH forward) and the same API token in Connection settings.</li><li>Save and check the connection. If it fails, check the URL, token, CORS origin and instance logs.</li></ol>
   </div>
   <div class="panel mt-3">
     <h2>3. Load multiple recordings</h2>
@@ -44,17 +44,13 @@
     <p class="small-muted">The dataset needs train, validation and test splits and at least three independent artist/audio groups. Keep an artist's recordings in one split. Unsupported browser codecs produce a local conversion error.</p>
   </div>
   <div class="panel mt-3">
-    <h2>4. Prepare the training data</h2>
-    <ol><li>Click <strong>Run EnCodec tokenization</strong> and wait for the GPU worker to finish.</li><li>Click <strong>Pack training examples</strong>.</li></ol>
-  </div>
-  <div class="panel mt-3">
-    <h2>5. Initialize and train</h2>
+    <h2>4. Initialize and train</h2>
     <ol>
-      <li>Choose a model ID and initialization seed, then click <strong>Initialize model</strong>.</li>
-      <li>Choose epochs and learning rate. Start with one epoch for an initial smoke run.</li>
-      <li>Click <strong>Start training</strong> and monitor job state, step and loss.</li>
-      <li>Check that the job completes and writes a checkpoint to persistent storage. For a supported interrupted job, enter its ID and select resume.</li>
-      <li>The worker saves a durable checkpoint every 10 optimizer steps (and at the final step) for resume. When the job reaches <strong>completed</strong>, click <strong>Download trained model</strong> to retrieve the final <code>.safetensors</code> revision.</li>
+      <li>Pick a model size the server says fits, choose an ID and seed, then click <strong>Initialize Transformer</strong>.</li>
+      <li>Set epochs, learning rate, and the checkpoint interval.</li>
+      <li>Click <strong>Start training</strong>. Files are tokenized and packed as part of the job.</li>
+      <li>Intervals, epochs and learning rate can be changed while the job runs.</li>
+      <li>When the job is <strong>completed</strong>, click <strong>Download trained model</strong>.</li>
     </ol>
   </div>
   <div class="panel mt-3">

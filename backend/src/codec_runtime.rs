@@ -2,7 +2,7 @@
 //!
 //! The worker is deliberately external to the Rust binary so each deployment
 //! can install the PyTorch wheel matching its own CPU/CUDA environment.
-use crate::{audio_decode::decode_to_float_wav, audio_preprocess, dataset_manifest::DatasetManifest};
+use crate::{audio_decode::decode_to_float_wav, audio_preprocess, codec_training_data::TokenizedItemRef, dataset_manifest::DatasetManifest};
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -125,19 +125,6 @@ pub struct TokenizedAudioReceipt {
     pub bytes: u64,
     pub tokens_per_second: f64,
     pub runtime: RuntimeMetrics,
-}
-
-#[derive(Debug, Serialize)]
-pub struct CodecTokenizationReport {
-    pub dataset_id: String,
-    pub codec: CodecSpec,
-    pub item_count: usize,
-    pub total_token_frames: u64,
-    pub total_audio_duration_seconds: f64,
-    pub total_encode_seconds: f64,
-    pub total_tokenization_wall_seconds: f64,
-    pub items: Vec<TokenizedAudioReceipt>,
-    pub note: &'static str,
 }
 
 fn worker_python() -> String {
@@ -285,23 +272,33 @@ fn tokenize_item(
     })
 }
 
-/// Canonicalize each manifest item, then persist its EnCodec discrete-code
-/// stream in the versioned FSCODEC1 container.
-pub fn tokenize_dataset(root: &Path, manifest: &DatasetManifest) -> Result<CodecTokenizationReport> {
+/// Ensure every manifest item has stored EnCodec tokens and return references
+/// to them. Items tokenized earlier are reused, so tracks can be added to a
+/// dataset after training has removed the older source audio.
+/// `progress` gets the number of finished items and returns false to stop.
+pub fn tokenize_dataset(
+    root: &Path,
+    manifest: &DatasetManifest,
+    mut progress: impl FnMut(usize) -> bool,
+) -> Result<Vec<TokenizedItemRef>> {
     manifest.validate().map_err(|error| anyhow!("Invalid dataset manifest: {error}"))?;
     let spec = CodecSpec::default();
     spec.validate()?;
+    let receipts = root.join("codec-tokens").join(&manifest.dataset_id).join("receipts");
+    fs::create_dir_all(&receipts)?;
     let mut items = Vec::with_capacity(manifest.items.len());
-    let mut total_token_frames = 0u64;
-    let mut total_audio_duration_seconds = 0.0f64;
-    let mut total_encode_seconds = 0.0f64;
-    let tokenization_started = std::time::Instant::now();
 
     for item in &manifest.items {
-        let source_key = format!("objects/{}/{}", &item.audio_sha256[..2], item.audio_sha256.to_ascii_lowercase());
-        let source_path = root.join(source_key);
-        if audio_preprocess::sha256_file(&source_path)? != item.audio_sha256.to_ascii_lowercase() {
-            return Err(anyhow!("Source object for item '{}' is missing or fails SHA-256 verification.", item.item_id));
+        if !progress(items.len()) { return Err(anyhow!("Cancelled.")); }
+        let digest = item.audio_sha256.to_ascii_lowercase();
+        let receipt_path = receipts.join(format!("{}.json", item.item_id));
+        if let Some(stored) = stored_tokens(root, &receipt_path, &digest) {
+            items.push(TokenizedItemRef { item_id: item.item_id.clone(), source_sha256: item.audio_sha256.clone(), ..stored });
+            continue;
+        }
+        let source_path = root.join(format!("objects/{}/{}", &digest[..2], digest));
+        if audio_preprocess::sha256_file(&source_path).ok().as_deref() != Some(digest.as_str()) {
+            return Err(anyhow!("Audio for item '{}' is not on the server and it has no stored tokens. Upload the file again.", item.item_id));
         }
         let staging = root.join("codec-input-staging");
         fs::create_dir_all(&staging)?;
@@ -314,7 +311,7 @@ pub fn tokenize_dataset(root: &Path, manifest: &DatasetManifest) -> Result<Codec
                 return Err(anyhow!("EnCodec v1 accepts mono or stereo source audio; item '{}' has {} channels. Convert multichannel audio to stereo explicitly before tokenization.", item.item_id, decoded.channels));
             }
             let codec_input_digest = audio_preprocess::sha256_file(&codec_input_path)?;
-            let receipt = tokenize_item(
+            tokenize_item(
                 root,
                 &manifest.dataset_id,
                 &item.item_id,
@@ -322,28 +319,28 @@ pub fn tokenize_dataset(root: &Path, manifest: &DatasetManifest) -> Result<Codec
                 &codec_input_digest,
                 &codec_input_path,
                 &spec,
-            ).with_context(|| format!("EnCodec tokenization failed for item '{}'.", item.item_id))?;
-            Ok::<_, anyhow::Error>(receipt)
+            ).with_context(|| format!("EnCodec tokenization failed for item '{}'.", item.item_id))
         })();
         let _ = fs::remove_file(&codec_input_path);
         let receipt = result?;
-        total_token_frames = total_token_frames.saturating_add(receipt.token_frame_count);
-        total_audio_duration_seconds += receipt.runtime.audio_duration_seconds;
-        total_encode_seconds += receipt.runtime.operation_seconds;
-        items.push(receipt);
+        fs::write(&receipt_path, serde_json::to_vec(&receipt)?)?;
+        items.push(TokenizedItemRef {
+            item_id: receipt.item_id,
+            source_sha256: receipt.source_sha256,
+            token_sha256: receipt.token_sha256,
+            token_object_key: receipt.token_object_key,
+        });
     }
+    progress(items.len());
+    Ok(items)
+}
 
-    Ok(CodecTokenizationReport {
-        dataset_id: manifest.dataset_id.clone(),
-        codec: spec,
-        item_count: items.len(),
-        total_token_frames,
-        total_audio_duration_seconds,
-        total_encode_seconds,
-        total_tokenization_wall_seconds: tokenization_started.elapsed().as_secs_f64(),
-        items,
-        note: "EnCodec input is decoded directly from the verified source object so mono is duplicated and stereo is preserved; multichannel inputs above stereo are rejected for explicit conversion. Runtime measurements are collected on the actual selected host/device and are informational, not codec-selection gates.",
-    })
+/// Tokens stored earlier for this exact source audio, if they are intact.
+fn stored_tokens(root: &Path, receipt: &Path, source_digest: &str) -> Option<TokenizedItemRef> {
+    let stored: TokenizedItemRef = serde_json::from_slice(&fs::read(receipt).ok()?).ok()?;
+    let intact = stored.source_sha256.eq_ignore_ascii_case(source_digest)
+        && audio_preprocess::sha256_file(&root.join(&stored.token_object_key)).ok()? == stored.token_sha256;
+    intact.then_some(stored)
 }
 
 #[cfg(test)]

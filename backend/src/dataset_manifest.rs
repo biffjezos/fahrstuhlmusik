@@ -42,6 +42,19 @@ pub struct DatasetManifest {
 }
 
 impl DatasetManifest {
+    /// Keep the items already stored for this dataset. An item ID cannot be
+    /// reused for different audio.
+    pub fn add_stored_items(&mut self, stored: DatasetManifest) -> Result<(), String> {
+        for old in stored.items {
+            match self.items.iter().find(|item| item.item_id == old.item_id) {
+                None => self.items.push(old),
+                Some(new) if new.audio_sha256.eq_ignore_ascii_case(&old.audio_sha256) => {}
+                Some(_) => return Err(format!("Item ID '{}' already belongs to different audio in this dataset. Rename the new item.", old.item_id)),
+            }
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.manifest_version != DATASET_MANIFEST_VERSION {
             return Err(format!(
@@ -461,5 +474,21 @@ mod tests {
         let mut value = manifest();
         value.manifest_version += 1;
         assert!(value.validate().unwrap_err().contains("Unsupported dataset manifest"));
+    }
+
+    #[test]
+    fn added_tracks_keep_stored_items_and_reject_reused_ids() {
+        let item = |id: &str, digit: &str| serde_json::json!({
+            "item_id": id, "audio_sha256": digit.repeat(64), "duration_ms": 1000, "sample_rate": 48000,
+            "channels": 2, "split": "train", "provenance": "test", "rights_basis": "test"
+        });
+        let manifest = |items: Vec<serde_json::Value>| -> DatasetManifest {
+            serde_json::from_value(serde_json::json!({"manifest_version": 1, "dataset_id": "d", "description": "d", "items": items})).unwrap()
+        };
+        let mut added = manifest(vec![item("two", "b")]);
+        added.add_stored_items(manifest(vec![item("one", "a")])).unwrap();
+        assert_eq!(added.items.len(), 2);
+        let mut clash = manifest(vec![item("one", "c")]);
+        assert!(clash.add_stored_items(manifest(vec![item("one", "a")])).is_err());
     }
 }

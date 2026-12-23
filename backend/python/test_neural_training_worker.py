@@ -128,5 +128,50 @@ class NeuralTrainingWorkerTests(unittest.TestCase):
         self.assertEqual(status["step"], 0)
 
 
+SMALL_CONFIG = {"hidden_size": 128, "attention_heads": 8, "feed_forward_size": 256, "layers": 2,
+          "context_frames": 600, "chunk_frames": 300, "memory_tokens": 8, "code_frame_rate": 150}
+
+
+def small_model():
+    d, f = 128, 256
+    block = 4 * d * d + 3 * d * f + 2 * d
+    count = 2 * 4 * 1024 * d + 2 * block + 8 * d + block
+    torch.manual_seed(3)
+    model = worker.FrameTransformer(torch.randn(count) * 0.015, SMALL_CONFIG, torch.device("cpu"))
+    model.flat.requires_grad_(False)
+    return model
+
+
+class MemoryTests(unittest.TestCase):
+    def setUp(self):
+        torch.set_num_threads(1)
+
+    def test_memory_update_block_receives_gradient(self):
+        model = small_model()
+        model.flat.requires_grad_(True)
+        model = worker.FrameTransformer(model.flat.detach().clone(), SMALL_CONFIG, torch.device("cpu"))
+        ids = torch.randint(0, 1024, (10, 4)).tolist()
+        _, state = model.forward(ids, None)
+        logits, _ = model.forward(ids, state)
+        sum(book.square().mean() for book in logits).backward()
+        block = 4 * 128 * 128 + 3 * 128 * 256 + 2 * 128
+        self.assertGreater(model.flat.grad[-block:].abs().sum().item(), 0.0)
+
+
+class GoldenFixtureTests(unittest.TestCase):
+    """The committed reference for other implementations matches the trainer."""
+
+    def test_fixture_matches_the_trainer(self):
+        import make_golden_fixture as golden
+        folder = Path(__file__).with_name("fixtures")
+        stored = json.loads((folder / "golden-tiny.json").read_text(encoding="utf-8"))
+        _, flat, _ = worker.read_artifact(folder / "golden-tiny.safetensors")
+        self.assertTrue(torch.equal(flat, golden.weights()))
+        for expected, actual in zip(stored["chunks"], golden.outputs()["chunks"]):
+            self.assertEqual(expected["input_ids"], actual["input_ids"])
+            for key in ("last_position_logits", "next_state_first_token"):
+                self.assertTrue(torch.allclose(torch.tensor(expected[key]), torch.tensor(actual[key]), atol=stored["tolerance"]))
+
+
 if __name__ == "__main__":
     unittest.main()
