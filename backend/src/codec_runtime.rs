@@ -341,7 +341,6 @@ pub fn tokenize_dataset(
     Ok(items)
 }
 
-/// Tokens stored earlier for this exact source audio, if they are intact.
 /// Tokens kept from an earlier run, if they were made from this source with the
 /// current preprocessing and are still intact.
 fn stored_tokens(root: &Path, receipt: &Path, source_digest: &str) -> Option<TokenizedItemRef> {

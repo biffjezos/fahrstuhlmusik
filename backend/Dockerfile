@@ -13,7 +13,7 @@ COPY src ./src
 COPY python ./python
 
 RUN cargo generate-lockfile \
-    && cargo build --release --locked --features cuda \
+    && cargo build --release --locked \
     && file target/release/trip-hop-backend
 
 # --- Runtime stage ---
