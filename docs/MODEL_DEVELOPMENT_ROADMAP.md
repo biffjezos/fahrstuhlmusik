@@ -29,7 +29,7 @@ Convincing, coherent long-form music is the quality target. “Studio quality”
 
 ### Step 1 — Select the neural representation, architecture, and data contract
 
-**Status: complete at the initial implementation level.** Meta EnCodec 48 kHz stereo 6 kbps is selected; FSCODEC1 tokens, validated model-ready examples, and the Full-Song architecture contract are implemented. The Python codec worker is transitional and must be replaced for the Rust-native deployment target. The dataset manifest, multi-format packet-streaming audio decoder (WAV/FLAC/MP3/Ogg-Vorbis), canonical WAV pipeline, codec-neutral sequence examples, scalar quantizer baselines, and a bounded 4,096-token packing prototype are implemented. The baseline packer measures token/sequence counts but does not persist training tokens. No production neural codec/tokenizer, decoder, generator architecture, or target-hardware benchmark has been selected.
+**Status: complete at the initial implementation level.** Meta EnCodec 48 kHz stereo 6 kbps is selected; FSCODEC1 tokens, validated model-ready examples, and the Full-Song architecture contract are implemented. The Python codec worker is transitional and must be replaced for the Rust-native deployment target. The dataset manifest, multi-format packet-streaming audio decoder (WAV/FLAC/MP3/Ogg-Vorbis), canonical WAV pipeline, scalar quantizer baselines, and a bounded 4,096-token packing prototype are implemented. The baseline packer measures token/sequence counts but does not persist training tokens. No production neural codec/tokenizer, decoder, generator architecture, or target-hardware benchmark has been selected.
 
 Remaining work:
 
@@ -149,7 +149,7 @@ The following items are implemented and covered by the repository's tests/docume
 Known limits of this foundation:
 
 - The decoder currently supports WAV, FLAC, MP3, and Ogg/Vorbis; it is not an exhaustive implementation of all audio containers/codecs. Canonical preprocessing v2 is versioned separately from v1 because decoded source handling changed.
-- No neural codec/tokenizer has been selected or implemented. Versioned codec-neutral sequence examples reference verified canonical audio using fixed sample-frame windows and normalized conditioning metadata. The PCM8/μ-law8 baseline evaluator now also streams candidate token IDs through a bounded 4,096-token packer and reports sequence counts; it does not persist tokens or define BOS/EOS, padding, attention masks, cross-window packing, embeddings, or model-ready tensors. These remain reference baselines, not production codecs.
+- No neural codec/tokenizer has been selected or implemented. The PCM8/μ-law8 baseline evaluator now also streams candidate token IDs through a bounded 4,096-token packer and reports sequence counts; it does not persist tokens or define BOS/EOS, padding, attention masks, cross-window packing, embeddings, or model-ready tensors. These remain reference baselines, not production codecs.
 - Resumable upload sessions do not yet have expiry/garbage collection for abandoned sessions.
 - Manifest rights/provenance fields are declarations; this pipeline does not independently verify legal permission or license claims.
 - Artist-level split isolation only works when submitters provide stable, correct `metadata.artist_id` values; it does not identify artists, generate splits, or prevent leakage through aliases/collaborations.
@@ -184,7 +184,6 @@ Completed foundation:
 - [x] Resumable source upload protocol v1 and deterministic canonical WAV preprocessing v1.
 - [x] Leakage checks and deterministic group-aware split assignment.
 - [x] Filename-derived descriptive artist/track/album metadata parsing.
-- [x] Versioned codec-neutral sequence-example JSONL preparation with canonical audio references and normalized conditioning.
 - [x] Optional authenticated PCM8/μ-law8 reference evaluation with 4,096-token streaming packing statistics; these baselines do not gate codec selection.
 - [x] Initial EnCodec 48 kHz stereo 6 kbps integration: pinned Python worker, versioned FSCODEC1 code container, retained per-segment scales, Rust tokenization adapter/API, and CPU/CUDA device selection.
 - [x] Preserve source stereo for codec tokenization by decoding the verified source directly; mono is duplicated, and sources above two channels require explicit conversion.
@@ -202,7 +201,7 @@ These are deferred project gates, not completed tasks or evidence that the corpu
 
 ## Next engineering milestone
 
-Milestone 1, Task 1 now has an initial codec implementation: Meta EnCodec 48 kHz stereo at 6 kbps, four 1,024-entry residual codebooks at 150 code frames per second, one-second segments with 1% overlap, and per-segment scale metadata. The Python worker is pinned to encodec 0.1.1; the Rust API invokes it and stores content-addressed FSCODEC1 token artifacts. CPU/CUDA selection is deployment-configurable. Ordinary encode/decode jobs now emit runtime telemetry (model-load and operation time, end-to-end worker time, audio duration, real-time factor, audio-seconds per wall-second, token throughput, peak process RSS, device identity, CUDA peak memory, and GPU utilization when available); dataset tokenization aggregates elapsed time. No comparative pre-run hardware benchmarking is required or claimed. The separate canonical sequence-example pipeline remains mono 22.05 kHz, but the EnCodec path no longer uses that derivative and preserves source stereo. Next, specify the generator architecture (Milestone 1, Task 2), Task 3 will build codec-specific training windows and masks on top of the preserved codec input. Rights clearance, stable artist identity, and human corpus review remain explicitly on hold.
+Milestone 1, Task 1 now has an initial codec implementation: Meta EnCodec 48 kHz stereo at 6 kbps, four 1,024-entry residual codebooks at 150 code frames per second, one-second segments with 1% overlap, and per-segment scale metadata. The Python worker is pinned to encodec 0.1.1; the Rust API invokes it and stores content-addressed FSCODEC1 token artifacts. CPU/CUDA selection is deployment-configurable. Ordinary encode/decode jobs now emit runtime telemetry (model-load and operation time, end-to-end worker time, audio duration, real-time factor, audio-seconds per wall-second, token throughput, peak process RSS, device identity, CUDA peak memory, and GPU utilization when available); dataset tokenization aggregates elapsed time. No comparative pre-run hardware benchmarking is required or claimed. The canonical preprocessing pipeline remains mono 22.05 kHz, but the EnCodec path does not use that derivative and preserves source stereo. Next, specify the generator architecture (Milestone 1, Task 2), Task 3 will build codec-specific training windows and masks on top of the preserved codec input. Rights clearance, stable artist identity, and human corpus review remain explicitly on hold.
 
 ## Compute and quality policy
 

@@ -17,7 +17,7 @@ Fahrstuhlmusik is an experimental, GPU-only music-model training workspace.
 6. Start the instance. With `CLOUDFLARE_TUNNEL=quick`, copy the temporary HTTPS URL printed in the instance log.
 7. Open the frontend, enter that URL and the configured `API_TOKEN`, save the connection and check it.
 
-The template's `ALLOWED_ORIGIN` must exactly match the frontend origin, without a path or trailing slash. `API_TOKEN` is an application secret, not the Vast.ai account API key. Keep `/app/data` on persistent storage.
+The template's `ALLOWED_ORIGIN` must exactly match the frontend origin, without a path or trailing slash. `API_TOKEN` is an application secret of at least 32 characters (the server does not start without it), not the Vast.ai account API key. Keep `/app/data` on persistent storage.
 
 ## Dataset and training workflow
 

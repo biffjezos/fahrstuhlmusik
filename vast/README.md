@@ -6,7 +6,7 @@
 4. Expose TCP port `8080`.
 5. Mount persistent storage at `/app/data`.
 6. Copy every setting from `template.env` into the Vast.ai template. Replace:
-   - `API_TOKEN` with a long random application secret.
+   - `API_TOKEN` with a random application secret of at least 32 characters. The server does not start without it.
    - `ALLOWED_ORIGIN` with the exact GitHub Pages origin (scheme + host only, no path or trailing slash).
 7. Keep `CODEC_DEVICE=cuda`. CPU fallback is not supported.
 8. With `CLOUDFLARE_TUNNEL=quick`, the entrypoint starts a temporary Cloudflare tunnel and prints the public HTTPS URL in the instance log. If you use your own HTTPS reverse proxy, set `CLOUDFLARE_TUNNEL` to an empty value and configure the proxy to reach port 8080.

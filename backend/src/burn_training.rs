@@ -476,8 +476,8 @@ impl BurnFrameTransformer {
         let [batch, sequence] = input_ids[0].dims();
         assert!(sequence > 0 && memory_update_start < sequence);
         let mut embedded = self.embeddings[0].forward(input_ids[0].clone());
-        for book in 1..4 {
-            embedded = embedded + self.embeddings[book].forward(input_ids[book].clone());
+        for (embedding, ids) in self.embeddings.iter().zip(&input_ids).skip(1) {
+            embedded = embedded + embedding.forward(ids.clone());
         }
         let memory = match memory {
             Some(memory) => {

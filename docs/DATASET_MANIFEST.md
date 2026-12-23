@@ -82,9 +82,9 @@ when API authentication is configured.
 
 Submit a valid manifest to `POST /datasets/validate` first. The backend
 persists that validated manifest under `DATA_DIR/datasets/manifests`. Upload
-an item only when it is declared in that manifest. The request's
-`X-Content-SHA256` must match the item's declared digest, and the server
-independently recomputes the digest while streaming the body.
+an item only when it is declared in that manifest, using the resumable upload
+protocol below. The server recomputes the digest when the upload is finalized
+and compares it with the item's declared digest.
 
 The ingestion pipeline supports WAV (PCM/IEEE float), FLAC, MP3, and Ogg/Vorbis
 through the packet-streaming Symphonia decoder. It verifies the decoded sample
@@ -173,13 +173,9 @@ corresponding object exists.
 
 ## Canonical audio preprocessing v2
 
-After a source item has been ingested, create its canonical training-audio
-derivative with the authenticated endpoint:
-
-`POST /datasets/<dataset-id>/items/<item-id>/preprocess`
-
-The endpoint reads only the manifest-declared content-addressed source object
-and independently verifies its SHA-256 before processing. It returns a
+The canonical training-audio derivative is created internally (codec
+evaluation uses it). Preprocessing reads only the manifest-declared content-addressed source object
+and independently verifies its SHA-256 before processing. It produces a
 `CanonicalAudioReceipt` containing the source digest, derivative digest,
 preprocessing version, frame count, duration, byte count and immutable object
 key. The derivative is stored separately under
@@ -273,38 +269,6 @@ The endpoint validates and persists the updated manifest. Filename-derived
 `artist_name` is descriptive metadata only and is deliberately not copied to
 `artist_id`, which remains an independently supplied grouping identifier.
 
-
-## Versioned sequence-example preparation v1
-
-After the manifest has been validated, each declared source recording must be
-uploaded and verified. Prepare a codec-neutral sequence-example index with the
-authenticated endpoint:
-
-`POST /datasets/<dataset-id>/examples/prepare`
-
-The endpoint canonicalizes each verified source using
-`mono-22050-sinc32-v2` (or reuses its deterministic content-addressed
- derivative), then writes a versioned JSONL index at
-`DATA_DIR/datasets/examples/<dataset-id>/sequence-examples-v1.jsonl`. The
-response includes the prepared examples and item/window counts. Preparation is
-all-or-error: an absent, corrupt, or unsupported source prevents a successful
-response; source recordings remain immutable.
-
-Each example records the dataset/item IDs, split, source and canonical SHA-256
-digests, preprocessing version, canonical object key, mono 22,050 Hz format,
-total frame count, normalized conditioning metadata, and contiguous windows of
-at most 10 seconds expressed as sample-frame offsets. Supported conditioning
-keys are `genre`, `mood`, `key`, `instrumentation`, and `tempo_bpm`;
-text values are trimmed/lowercased, while tempo must be numeric and between 20
-and 300 BPM. Missing values remain absent rather than being fabricated.
-
-**Important boundary:** these are reproducible audio-window descriptors, not
-neural codec tokens, learned embeddings, or model-ready training tensors. They
-provide a stable data/conditioning contract while codec/tokenizer selection is
-pending. Do not feed these descriptors directly to a neural model. The JSONL
-index is regenerated atomically when preparation is repeated.
-
-
 ## EnCodec 48 kHz discrete tokenization v1
 
 The initial learned audio representation is **Meta EnCodec 48 kHz stereo at 6 kbps** (\`facebook/encodec_48khz\`). The versioned token layout uses four residual codebooks, 1,024 entries per codebook, a 150 Hz code-frame rate, one-second codec segments, 1% segment overlap, and a per-segment normalization scale. This is a fixed representation contract; choosing CPU or CUDA is a deployment setting, not a reason to change token layout.
@@ -331,7 +295,7 @@ These token containers are codec-specific discrete audio tokens, but they are no
 
 ## Codec candidate baseline evaluation v1
 
-After sequence examples have been prepared and all source items are ingested, run
+After all source items are ingested, run
 the authenticated reference evaluation:
 
 `POST /datasets/<dataset-id>/codec-evaluation/run`

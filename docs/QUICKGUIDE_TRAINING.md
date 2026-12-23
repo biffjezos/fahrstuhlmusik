@@ -11,7 +11,7 @@ This guide covers **training a model only**. Music generation is not part of thi
 5. Copy the variables from `vast/template.env` into the Vast template:
    - `PORT=8080`
    - `DATA_DIR=/app/data`
-   - `API_TOKEN`: replace the placeholder with a long random secret.
+   - `API_TOKEN`: a random secret of at least 32 characters (for example from `openssl rand -hex 32`). The server does not start without it.
    - `ALLOWED_ORIGIN`: the exact GitHub Pages origin, without a path or trailing slash.
    - `CLOUDFLARE_TUNNEL=quick` when using the temporary Cloudflare URL.
    - `CODEC_DEVICE=cuda`
