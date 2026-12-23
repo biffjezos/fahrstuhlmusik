@@ -118,8 +118,8 @@ impl DatasetManifest {
             if !(8000..=192000).contains(&item.sample_rate) {
                 return Err(format!("Item '{}' sample rate is outside 8000..192000 Hz.", item.item_id));
             }
-            if !(1..=8).contains(&item.channels) {
-                return Err(format!("Item '{}' channel count must be in 1..8.", item.item_id));
+            if !(1..=2).contains(&item.channels) {
+                return Err(format!("Item '{}' channel count must be 1 or 2.", item.item_id));
             }
             if item.provenance.trim().is_empty() {
                 return Err(format!("Item '{}' is missing source provenance.", item.item_id));
