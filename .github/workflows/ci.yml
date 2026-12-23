@@ -18,8 +18,8 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Validate Python codec worker syntax
-        run: python -m py_compile backend/python/encodec_worker.py backend/python/neural_training_worker.py
+      - name: Validate Python training worker syntax
+        run: python -m py_compile backend/python/neural_training_worker.py
       - name: Lint backend with Clippy
         run: cargo clippy --manifest-path backend/Cargo.toml --all-targets -- -D warnings
       - name: Test backend

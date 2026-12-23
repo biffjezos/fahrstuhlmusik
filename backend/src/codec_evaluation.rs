@@ -56,7 +56,6 @@ fn codec_selection_gate() -> CodecSelectionGate {
         ],
         required_evidence: vec![
             "Add a stereo-preserving codec preprocessing path and retain original channel information.",
-            "Confirm deployment-specific PyTorch and torchaudio builds; select CPU or CUDA at runtime.",
             "Review applicable model-weight usage terms before redistribution or restricted deployment.",
         ],
     }

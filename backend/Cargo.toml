@@ -3,10 +3,6 @@ name = "trip-hop-backend"
 version = "0.1.0"
 edition = "2021"
 
-[features]
-default = ["cuda"]
-cuda = ["dep:cudarc", "dep:hmmly-ml-audio-cuda"]
-
 [dependencies]
 axum = { version = "0.7", features = ["macros"] }
 tokio = { version = "1", features = ["full"] }
@@ -19,12 +15,12 @@ subtle = "2.6"
 safetensors = "0.8"
 anyhow = "1"
 hound = "3.5"
-hmmly-ml-audio-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "840e6d3049fdb83346c1cabd4245690e16553a91", optional = true }
+hmmly-ml-audio = { git = "https://github.com/biffjezos/hmmly-ml", rev = "d5b8691fe234e5f5d06fb89d74f465d49c4da44b" }
+hmmly-ml-audio-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "d5b8691fe234e5f5d06fb89d74f465d49c4da44b" }
 hmmly-audio = { git = "https://github.com/biffjezos/hmmly-media", rev = "c18a185a6dcd94e11779cdc300cecc2a1511fc2b", features = ["decode"] }
 
 cudarc = {
     version = "0.19.10",
-    optional = true,
     default-features = false,
     features = [
         "std",

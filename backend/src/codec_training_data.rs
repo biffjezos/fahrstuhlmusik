@@ -88,7 +88,7 @@ fn parse_container(path: &Path) -> Result<(ContainerHeader, Vec<Vec<[u16; CODEBO
     let mut bytes = vec![0; header_len]; reader.read_exact(&mut bytes)?;
     let header: ContainerHeader = serde_json::from_slice(&bytes)?;
     if header.format_version != 1 || header.codec_id != "facebook/encodec_48khz"
-        || header.codec_package != "encodec==0.1.1" || header.sample_rate != 48_000
+        || header.codec_package != crate::codec_runtime::CODEC_PACKAGE || header.sample_rate != 48_000
         || header.channels != 2 || header.bandwidth_kbps != 6.0
         || header.codebook_size != u32::from(CODEBOOK_SIZE) || header.codebook_count as usize != CODEBOOKS
         || header.frame_rate != 150 || header.segment_seconds != 1.0
@@ -122,6 +122,12 @@ fn parse_container(path: &Path) -> Result<(ContainerHeader, Vec<Vec<[u16; CODEBO
     let mut trailing = [0u8; 1];
     if reader.read(&mut trailing)? != 0 { return Err(anyhow!("Unexpected trailing bytes in FSCODEC1 artifact.")); }
     Ok((header, segments))
+}
+
+/// The codebook ids of a token container, segment by segment.
+#[cfg(test)]
+pub(crate) fn read_tokens(path: &Path) -> Result<Vec<Vec<[u16; CODEBOOKS]>>> {
+    Ok(parse_container(path)?.1)
 }
 
 fn conditioning(item: &crate::dataset_manifest::DatasetItem) -> Result<BTreeMap<String, Value>> {
@@ -258,7 +264,7 @@ mod tests {
     fn parses_fscodec_codebook_major_payload_into_frame_major_tokens() {
         let path = std::env::temp_dir().join(format!("fscodec-order-{}.fsc", std::process::id()));
         let header = serde_json::json!({
-            "format_version":1,"codec_id":"facebook/encodec_48khz","codec_package":"encodec==0.1.1",
+            "format_version":1,"codec_id":"facebook/encodec_48khz","codec_package":"hmmly-ml",
             "sample_rate":48000,"channels":2,"bandwidth_kbps":6.0,"codebook_size":1024,
             "codebook_count":4,"frame_rate":150,"segment_seconds":1.0,"overlap_fraction":0.01,
             "normalization":"per-segment-rms-scale","original_sample_count":640,

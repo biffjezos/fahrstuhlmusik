@@ -44,16 +44,15 @@ The Full-Song model, its training and generation, and EnCodec run on `hmmly-ml`'
 - **Milestone 2:** not started; inference and generation remain blocked on the native training/runtime foundation.
 - **Milestone 3:** not started.
 - **Active engineering tasks:** 9 original tasks, plus the Rust-native migration work tracked below.
-- **Current task:** make the existing GPU deployment workflow runnable, then adopt `hmmly-ml` as its pieces arrive. The Docker image now packages the transitional Python workers and their PyTorch/torchaudio/EnCodec dependencies at the paths expected by the backend; the new image build has been queued for CI validation. The app still requires a CUDA-capable host for its Spectral Analysis runtime. Model, training, generation and EnCodec in Rust come from `hmmly-ml`.
+- **Current task:** make the existing GPU deployment workflow runnable, then adopt `hmmly-ml` as its pieces arrive. The Docker image now packages the transitional Python training worker and its PyTorch dependencies at the paths expected by the backend; the new image build has been queued for CI validation. The app still requires a CUDA-capable host for its Spectral Analysis runtime. Model, training, generation and EnCodec in Rust come from `hmmly-ml`.
 
 ### Milestone 1, Task 1 progress — complete: learned codec selected and integrated
 
 - [x] Select Meta EnCodec 48 kHz stereo as the initial learned codec, using the 6 kbps operating point: four residual codebooks, 1,024 entries per codebook, and a 150 Hz code-frame rate.
 - [x] Define the versioned token container (FSCODEC1), including codec identity, segment frame counts, and per-segment normalization scales.
-- [x] Add a Python encode/decode worker pinned to `encodec==0.1.1`; PyTorch/torchaudio wheels remain deployment-specific.
+- [x] Encode with the Rust EnCodec encoder of `hmmly-ml`.
 - [x] Add the Rust runtime adapter and authenticated `POST /datasets/:dataset_id/codec-tokens/prepare` endpoint.
 - [x] Make device selection deployment-configurable through `CODEC_DEVICE=auto|cpu|cuda` and Python selection configurable through `CODEC_PYTHON`.
-- [x] Instrument actual encode/decode jobs with model-load and operation time, end-to-end worker time, audio duration, real-time factor, audio-seconds per wall-second, token throughput, peak process RSS, device identity, CUDA peak allocated/reserved memory, and GPU utilization when available; aggregate per-dataset wall time and encode time.
 - [x] Keep PCM8/μ-law8 as optional scalar reference baselines only; they do not gate codec selection.
 - [x] Preserve source stereo for EnCodec tokenization by decoding the verified source object directly; stereo left/right channels remain distinct, mono is duplicated, and multichannel inputs above stereo are rejected for explicit conversion.
 

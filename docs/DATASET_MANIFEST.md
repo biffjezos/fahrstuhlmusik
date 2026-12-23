@@ -283,19 +283,13 @@ written by earlier versions.
 
 The initial learned audio representation is **Meta EnCodec 48 kHz stereo at 6 kbps** (\`facebook/encodec_48khz\`). The versioned token layout uses four residual codebooks, 1,024 entries per codebook, a 150 Hz code-frame rate, one-second codec segments, 1% segment overlap, and a per-segment normalization scale. This is a fixed representation contract; choosing CPU or CUDA is a deployment setting, not a reason to change token layout.
 
-Install a PyTorch/torchaudio build that matches the host machine (CPU or its installed CUDA runtime), then install the pinned worker package:
-
-\`\`\`sh
-python -m pip install -r backend/python/requirements-codec.txt
-\`\`\`
-
-A training job (`POST /models/full-song/train`) tokenizes every item that has no stored tokens. It decodes each verified source while preserving mono/stereo channel layout, invokes the EnCodec worker (which receives 48 kHz stereo, resampled by the server), and stores versioned \`FSCODEC1\` token containers under
+A training job (`POST /models/full-song/train`) tokenizes every item that has no stored tokens. It decodes each verified source while preserving mono/stereo channel layout, resamples it to 48 kHz stereo (`hmmly-audio`, which also cuts the segments), encodes each segment with `hmmly-ml`'s EnCodec encoder on the CPU, and stores versioned \`FSCODEC1\` token containers under
 \`DATA_DIR/datasets/codec-tokens/<dataset-id>/encodec-48khz-6kbps-v1/<digest-prefix>/<digest>.fsc\`.
-Each container has a validated JSON header and little-endian 16-bit codebook indices; per-segment normalization scales and segment frame counts are retained for decoding. The response includes codec identity, source/decoded-codec-input/token digests, code-frame counts, segment counts, object keys, and per-item runtime telemetry. Encode and decode workers report model-load and operation wall time, total worker time, audio duration, real-time factor (operation seconds divided by audio seconds), audio-seconds per wall-second, token frames per second, peak process RSS, and selected device identity. CUDA runs additionally report peak allocated/reserved device memory and GPU utilization when the installed PyTorch backend exposes it; unavailable hardware metrics are null. The dataset response aggregates audio duration, codec operation time, and end-to-end tokenization wall time. These are measurements from actual jobs on the selected deployment, not pre-run benchmark results or codec-selection gates.
+Each container has a validated JSON header and little-endian 16-bit codebook indices; per-segment normalization scales and segment frame counts are retained for decoding.
 
-The worker uses \`encodec==0.1.1\` and automatically chooses CUDA when available, otherwise CPU. Set \`CODEC_DEVICE=cpu\`, \`CODEC_DEVICE=cuda\`, or \`CODEC_DEVICE=auto\` to override device selection; \`CODEC_PYTHON\` can select the Python executable. No comparative hardware benchmark is required to select the codec. Runtime telemetry is collected during ordinary encode/decode jobs and is informational.
+The image carries the model weights; `ENCODEC_WEIGHTS` names another copy of the same file.
 
-**Codec channel policy:** codec tokenization decodes the verified source object directly rather than using the mono canonical derivative. Mono is duplicated to stereo by EnCodec's audio conversion; stereo inputs retain their distinct left/right channels. Inputs with more than two channels are rejected and must be explicitly converted to stereo before tokenization. The separate canonical dataset-example pipeline remains mono 22.05 kHz.
+**Codec channel policy:** codec tokenization decodes the verified source object directly rather than using the mono canonical derivative. Mono is copied to both channels; stereo inputs retain their distinct left/right channels. Inputs with more than two channels are rejected and must be explicitly converted to stereo before tokenization. The separate canonical dataset-example pipeline remains mono 22.05 kHz.
 
 These token containers are codec-specific discrete audio tokens, but they are not yet complete generator training examples: codec-aware window boundaries, BOS/EOS policy, padding/masks, conditioning alignment, split-isolated packing, and model-ready batches remain Milestone 1, Task 3. Use only source audio that you are authorized to process. Confirm the pretrained model checkpoint's applicable usage terms for your deployment before redistribution.
 

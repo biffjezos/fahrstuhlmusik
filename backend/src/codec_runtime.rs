@@ -1,14 +1,18 @@
-//! EnCodec 48 kHz stereo discrete-token runtime adapter.
-//!
-//! The worker is deliberately external to the Rust binary so each deployment
-//! can install the PyTorch wheel matching its own CPU/CUDA environment.
+//! EnCodec 48 kHz stereo tokenization: `hmmly-audio` cuts the audio into
+//! segments, `hmmly-ml`'s encoder turns each into codebook ids, and they are
+//! stored in the app's FSCODEC1 token container.
 use crate::{audio_decode::decode_to_float_wav, audio_preprocess, codec_training_data::TokenizedItemRef, dataset_manifest::DatasetManifest};
 use anyhow::{anyhow, Context, Result};
-use serde::{Deserialize, Serialize};
+use hmmly_audio::{
+    encodec::{Frame as Segment, Framer},
+    Planar,
+};
+use hmmly_ml_audio::{codec::EncodecEncoder, model::Frame};
+use serde::Serialize;
 use std::{
     fs,
+    io::{BufReader, Write},
     path::{Path, PathBuf},
-    process::Command,
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -22,6 +26,7 @@ pub const CODEC_CHANNELS: u16 = 2;
 pub const CODEBOOK_SIZE: u32 = 1_024;
 pub const CODEBOOK_COUNT: u16 = 4;
 pub const CODE_FRAME_RATE: u32 = 150;
+pub const CODEC_PACKAGE: &str = "hmmly-ml";
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct CodecSpec {
@@ -44,7 +49,7 @@ impl Default for CodecSpec {
         Self {
             codec_id: CODEC_ID,
             format_version: CODEC_FORMAT_VERSION,
-            package: "encodec==0.1.1",
+            package: CODEC_PACKAGE,
             sample_rate: CODEC_SAMPLE_RATE,
             channels: CODEC_CHANNELS,
             target_bandwidth_kbps: TARGET_BANDWIDTH_KBPS,
@@ -62,7 +67,7 @@ impl CodecSpec {
     pub fn validate(&self) -> Result<()> {
         if self.codec_id != CODEC_ID
             || self.format_version != CODEC_FORMAT_VERSION
-            || self.package != "encodec==0.1.1"
+            || self.package != CODEC_PACKAGE
             || self.sample_rate != CODEC_SAMPLE_RATE
             || self.channels != CODEC_CHANNELS
             || self.target_bandwidth_kbps != TARGET_BANDWIDTH_KBPS
@@ -79,38 +84,6 @@ impl CodecSpec {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct RuntimeMetrics {
-    pub device_type: String,
-    pub device_name: String,
-    pub model_load_seconds: f64,
-    pub operation_seconds: f64,
-    pub worker_total_seconds: f64,
-    pub audio_duration_seconds: f64,
-    pub realtime_factor: f64,
-    pub audio_seconds_per_wall_second: f64,
-    pub peak_process_rss_bytes: u64,
-    pub peak_cuda_allocated_bytes: Option<u64>,
-    pub peak_cuda_reserved_bytes: Option<u64>,
-    pub gpu_utilization_percent: Option<u32>,
-}
-
-#[derive(Debug, Deserialize)]
-struct WorkerSummary {
-    codec_id: String,
-    bandwidth_kbps: f32,
-    sample_rate: u32,
-    channels: u16,
-    codebook_count: u16,
-    codebook_size: u32,
-    frame_rate: u32,
-    segment_count: usize,
-    token_frame_count: u64,
-    original_sample_count: u64,
-    runtime: RuntimeMetrics,
-    tokens_per_second: f64,
-}
-
 #[derive(Debug, Clone, Serialize)]
 pub struct TokenizedAudioReceipt {
     pub item_id: String,
@@ -124,63 +97,88 @@ pub struct TokenizedAudioReceipt {
     pub token_sha256: String,
     pub token_object_key: String,
     pub bytes: u64,
-    pub tokens_per_second: f64,
-    pub runtime: RuntimeMetrics,
 }
 
-fn worker_python() -> String {
-    std::env::var("CODEC_PYTHON").unwrap_or_else(|_| "python3".to_owned())
+struct Encoded {
+    segment_count: usize,
+    token_frame_count: u64,
+    audio_sample_count: u64,
 }
 
-fn worker_device() -> String {
-    std::env::var("CODEC_DEVICE").unwrap_or_else(|_| "auto".to_owned())
-}
-
-fn worker_script() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("python/encodec_worker.py")
-}
-
-fn parse_worker_summary(stdout: &[u8]) -> Result<WorkerSummary> {
-    let output = std::str::from_utf8(stdout).context("EnCodec worker output was not UTF-8")?;
-    for line in output.lines().rev() {
-        if let Ok(summary) = serde_json::from_str::<WorkerSummary>(line) {
-            return Ok(summary);
+/// Write the token container for a 48 kHz stereo float WAV. The audio is read
+/// a second at a time.
+fn write_container(
+    input: &Path,
+    output: &Path,
+    spec: &CodecSpec,
+    encode: &impl Fn(&Planar) -> Result<Vec<Frame>>,
+) -> Result<Encoded> {
+    let mut reader = hound::WavReader::new(BufReader::new(fs::File::open(input)?))?;
+    let wav = reader.spec();
+    if wav.sample_rate != CODEC_SAMPLE_RATE || wav.channels != CODEC_CHANNELS || wav.sample_format != hound::SampleFormat::Float {
+        return Err(anyhow!("Codec input must be 48 kHz stereo float."));
+    }
+    let mut segments = Vec::new();
+    let mut payload = Vec::new();
+    let mut samples = 0u64;
+    let mut frames = 0u64;
+    let mut add = |segment: Segment| -> Result<()> {
+        let codes = encode(&segment.samples)?;
+        // FSCODEC1 stores each segment as a [codebook, frame] array.
+        for book in 0..usize::from(CODEBOOK_COUNT) {
+            payload.extend(codes.iter().flat_map(|frame| frame[book].to_le_bytes()));
+        }
+        frames += codes.len() as u64;
+        segments.push(serde_json::json!({"frame_count": codes.len(), "scale": segment.scale}));
+        Ok(())
+    };
+    let mut framer = Framer::new();
+    let mut source = reader.samples::<f32>();
+    loop {
+        let mut channels = [Vec::new(), Vec::new()];
+        while channels[0].len() < CODEC_SAMPLE_RATE as usize {
+            let Some(left) = source.next() else { break };
+            let right = source.next().ok_or_else(|| anyhow!("Codec input ends inside a frame."))?;
+            channels[0].push(left?);
+            channels[1].push(right?);
+        }
+        if channels[0].is_empty() {
+            break;
+        }
+        samples += channels[0].len() as u64;
+        for segment in framer.push(&Planar::from_channels(channels.into())?)? {
+            add(segment)?;
         }
     }
-    Err(anyhow!("EnCodec worker did not return a valid JSON summary. Output: {}", output.trim()))
+    for segment in framer.finish() {
+        add(segment)?;
+    }
+    if segments.is_empty() {
+        return Err(anyhow!("Codec input is empty."));
+    }
+    let segment_count = segments.len();
+    let header = serde_json::to_vec(&serde_json::json!({
+        "format_version": spec.format_version, "codec_id": spec.codec_id, "codec_package": spec.package,
+        "sample_rate": spec.sample_rate, "channels": spec.channels, "bandwidth_kbps": spec.target_bandwidth_kbps,
+        "codebook_size": spec.codebook_size, "codebook_count": spec.codebook_count, "frame_rate": spec.frame_rate,
+        "segment_seconds": spec.segment_seconds, "overlap_fraction": spec.overlap_fraction,
+        "normalization": spec.normalization, "original_sample_count": samples,
+        "segments": segments, "token_frame_count": frames,
+    }))?;
+    let mut file = fs::File::create_new(output)?;
+    file.write_all(b"FSCODEC1")?;
+    file.write_all(&u32::try_from(header.len())?.to_le_bytes())?;
+    file.write_all(&header)?;
+    file.write_all(&payload)?;
+    file.sync_all()?;
+    Ok(Encoded { segment_count, token_frame_count: frames, audio_sample_count: samples })
 }
 
-fn validate_worker_summary(summary: &WorkerSummary, spec: &CodecSpec) -> Result<()> {
-    if summary.codec_id != spec.codec_id
-        || summary.bandwidth_kbps != spec.target_bandwidth_kbps
-        || summary.sample_rate != spec.sample_rate
-        || summary.channels != spec.channels
-        || summary.codebook_count != spec.codebook_count
-        || summary.codebook_size != spec.codebook_size
-        || summary.frame_rate != spec.frame_rate
-        || summary.segment_count == 0
-        || summary.token_frame_count == 0
-        || summary.original_sample_count == 0
-        || !summary.tokens_per_second.is_finite()
-        || summary.tokens_per_second <= 0.0
-        || !summary.runtime.operation_seconds.is_finite()
-        || summary.runtime.operation_seconds <= 0.0
-        || !summary.runtime.audio_duration_seconds.is_finite()
-        || summary.runtime.audio_duration_seconds <= 0.0
-        || summary.runtime.peak_process_rss_bytes == 0
-        || !summary.runtime.worker_total_seconds.is_finite()
-        || summary.runtime.worker_total_seconds <= 0.0
-        || !summary.runtime.realtime_factor.is_finite()
-        || summary.runtime.realtime_factor <= 0.0
-        || !summary.runtime.audio_seconds_per_wall_second.is_finite()
-        || summary.runtime.audio_seconds_per_wall_second <= 0.0
-        || !summary.runtime.model_load_seconds.is_finite()
-        || summary.runtime.model_load_seconds < 0.0
-        || summary.runtime.gpu_utilization_percent.is_some_and(|value| value > 100)
-    {
-        return Err(anyhow!("EnCodec worker returned metadata incompatible with the selected codec specification."));
-    }
-    Ok(())
+fn load_encoder() -> Result<EncodecEncoder> {
+    let path = std::env::var("ENCODEC_WEIGHTS")
+        .map_or_else(|_| PathBuf::from("/app/encodec_48khz.safetensors"), PathBuf::from);
+    let file = fs::File::open(&path).with_context(|| format!("Cannot open the EnCodec weights {}", path.display()))?;
+    Ok(EncodecEncoder::load(BufReader::new(file))?)
 }
 
 fn tokenize_item(
@@ -190,46 +188,23 @@ fn tokenize_item(
     source_digest: &str,
     codec_input_digest: &str,
     codec_input_path: &Path,
-    spec: &CodecSpec,
+    encoder: &EncodecEncoder,
 ) -> Result<TokenizedAudioReceipt> {
+    let spec = CodecSpec::default();
+    spec.validate()?;
     let staging = root.join("codec-staging");
     fs::create_dir_all(&staging)?;
     let nonce = WORKER_COUNTER.fetch_add(1, Ordering::Relaxed);
     let temporary = staging.join(format!("encodec-{}-{nonce}.fsc", std::process::id()));
 
-    let output = Command::new(worker_python())
-        .arg(worker_script())
-        .arg("encode")
-        .arg("--input")
-        .arg(codec_input_path)
-        .arg("--output")
-        .arg(&temporary)
-        .arg("--bandwidth-kbps")
-        .arg(spec.target_bandwidth_kbps.to_string())
-        .arg("--device")
-        .arg(worker_device())
-        .output()
-        .context("Could not start EnCodec worker; install backend/python/requirements-codec.txt and configure PyTorch/torchaudio for this machine.")?;
-
-    if !output.status.success() {
-        let _ = fs::remove_file(&temporary);
-        return Err(anyhow!(
-            "EnCodec worker failed ({}): {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    let summary = match parse_worker_summary(&output.stdout) {
+    let encoded = write_container(codec_input_path, &temporary, &spec, &|audio| Ok(encoder.encode_segment(audio)?));
+    let encoded = match encoded {
         Ok(value) => value,
         Err(error) => {
             let _ = fs::remove_file(&temporary);
             return Err(error);
         }
     };
-    if let Err(error) = validate_worker_summary(&summary, spec) {
-        let _ = fs::remove_file(&temporary);
-        return Err(error);
-    }
 
     let token_digest = match audio_preprocess::sha256_file(&temporary) {
         Ok(value) => value,
@@ -262,15 +237,13 @@ fn tokenize_item(
         source_sha256: source_digest.to_owned(),
         codec_input_sha256: codec_input_digest.to_owned(),
         preprocessing_version: audio_preprocess::CODEC_INPUT_VERSION.to_owned(),
-        codec: spec.clone(),
-        segment_count: summary.segment_count,
-        token_frame_count: summary.token_frame_count,
-        audio_sample_count: summary.original_sample_count,
+        codec: spec,
+        segment_count: encoded.segment_count,
+        token_frame_count: encoded.token_frame_count,
+        audio_sample_count: encoded.audio_sample_count,
         token_sha256: token_digest,
         token_object_key: object_key,
         bytes,
-        tokens_per_second: summary.tokens_per_second,
-        runtime: summary.runtime,
     })
 }
 
@@ -284,11 +257,11 @@ pub fn tokenize_dataset(
     mut progress: impl FnMut(usize) -> bool,
 ) -> Result<Vec<TokenizedItemRef>> {
     manifest.validate().map_err(|error| anyhow!("Invalid dataset manifest: {error}"))?;
-    let spec = CodecSpec::default();
-    spec.validate()?;
     let receipts = root.join("codec-tokens").join(&manifest.dataset_id).join("receipts");
     fs::create_dir_all(&receipts)?;
     let mut items = Vec::with_capacity(manifest.items.len());
+    // Loaded for the first item that has no stored tokens.
+    let mut encoder = None;
 
     for item in &manifest.items {
         if !progress(items.len()) { return Err(anyhow!("Cancelled.")); }
@@ -302,6 +275,10 @@ pub fn tokenize_dataset(
         if audio_preprocess::sha256_file(&source_path).ok().as_deref() != Some(digest.as_str()) {
             return Err(anyhow!("Audio for item '{}' is not on the server and it has no stored tokens. Upload the file again.", item.item_id));
         }
+        if encoder.is_none() {
+            encoder = Some(load_encoder()?);
+        }
+        let encoder = encoder.as_ref().ok_or_else(|| anyhow!("No encoder."))?;
         let staging = root.join("codec-input-staging");
         fs::create_dir_all(&staging)?;
         let nonce = WORKER_COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -323,7 +300,7 @@ pub fn tokenize_dataset(
                 &item.audio_sha256,
                 &codec_input_digest,
                 &codec_input_path,
-                &spec,
+                encoder,
             ).with_context(|| format!("EnCodec tokenization failed for item '{}'.", item.item_id))
         })();
         let _ = fs::remove_file(&decoded_path);
@@ -341,7 +318,6 @@ pub fn tokenize_dataset(
     Ok(items)
 }
 
-/// Tokens stored earlier for this exact source audio, if they are intact.
 /// Tokens kept from an earlier run, if they were made from this source with the
 /// current preprocessing and are still intact.
 fn stored_tokens(root: &Path, receipt: &Path, source_digest: &str) -> Option<TokenizedItemRef> {
@@ -364,6 +340,32 @@ fn stored_tokens(root: &Path, receipt: &Path, source_digest: &str) -> Option<Tok
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_token_container_reads_back() {
+        let root = std::env::temp_dir().join(format!("token-container-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let input = root.join("input.wav");
+        let wav = hound::WavSpec { channels: 2, sample_rate: 48_000, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
+        let mut writer = hound::WavWriter::create(&input, wav).unwrap();
+        for _ in 0..2 * 50_000 {
+            writer.write_sample(0.25f32).unwrap();
+        }
+        writer.finalize().unwrap();
+        let output = root.join("tokens.fsc");
+        let encoded = write_container(&input, &output, &CodecSpec::default(), &|audio| {
+            Ok((0..audio.frames().div_ceil(320)).map(|i| [i as u16, 1, 2, 3]).collect())
+        })
+        .unwrap();
+        // A full segment, and the rest from one stride on.
+        assert_eq!((encoded.segment_count, encoded.audio_sample_count), (2, 50_000));
+        assert_eq!(encoded.token_frame_count, 150 + 8);
+        let segments = crate::codec_training_data::read_tokens(&output).unwrap();
+        assert_eq!(segments.iter().map(Vec::len).collect::<Vec<_>>(), [150, 8]);
+        assert_eq!(segments[1][7], [7, 1, 2, 3]);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn tokens_of_another_preprocessing_version_are_not_reused() {
@@ -405,41 +407,5 @@ mod tests {
             ..CodecSpec::default()
         };
         assert!(spec.validate().is_err());
-    }
-
-    #[test]
-    fn worker_summary_must_match_selected_codec() {
-        let spec = CodecSpec::default();
-        let summary = WorkerSummary {
-            codec_id: CODEC_ID.to_owned(),
-            bandwidth_kbps: 6.0,
-            sample_rate: 48_000,
-            channels: 2,
-            codebook_count: 4,
-            codebook_size: 1_024,
-            frame_rate: 150,
-            segment_count: 1,
-            token_frame_count: 150,
-            original_sample_count: 48_000,
-            runtime: RuntimeMetrics {
-                device_type: "cpu".to_owned(),
-                device_name: "CPU".to_owned(),
-                model_load_seconds: 0.1,
-                operation_seconds: 1.0,
-                worker_total_seconds: 1.2,
-                audio_duration_seconds: 1.0,
-                realtime_factor: 1.0,
-                audio_seconds_per_wall_second: 0.8,
-                peak_process_rss_bytes: 1024,
-                peak_cuda_allocated_bytes: None,
-                peak_cuda_reserved_bytes: None,
-                gpu_utilization_percent: None,
-            },
-            tokens_per_second: 150.0,
-        };
-        assert!(validate_worker_summary(&summary, &spec).is_ok());
-        let mut invalid = summary;
-        invalid.codebook_count = 8;
-        assert!(validate_worker_summary(&invalid, &spec).is_err());
     }
 }
