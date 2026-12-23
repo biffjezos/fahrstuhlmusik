@@ -15,6 +15,8 @@ mod capabilities;
 mod full_song;
 #[cfg(feature = "cuda")]
 mod gpu_check;
+#[cfg(feature = "cuda")]
+mod generation;
 
 use subtle::ConstantTimeEq;
 use dataset_manifest::DatasetManifest;
@@ -1614,7 +1616,7 @@ async fn main() -> Result<()> {
         .route("/model-types", get(model_types))
         .merge(full_song::routes());
     #[cfg(feature = "cuda")]
-    let app = app.merge(gpu_check::routes());
+    let app = app.merge(gpu_check::routes()).merge(generation::routes());
     let app = app
         .route("/models/:id/download", get(download_full_song_model))
         .route("/models/full-song/architecture", get(full_song_architecture))

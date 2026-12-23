@@ -56,6 +56,10 @@ WORKDIR /app
 COPY --from=builder /src/target/release/trip-hop-backend /app/trip-hop-backend
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
+# The EnCodec decoder weights that hmmly-ml accepts, pinned by digest.
+ADD --checksum=sha256:47a15ffbaf7bb76176d0833e10590de0a8988a7848748608cefc36a1c88adfdc --chmod=644 \
+    https://huggingface.co/facebook/encodec_48khz/resolve/main/model.safetensors /app/encodec_48khz.safetensors
+
 RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
     && chmod 755 /usr/local/bin/docker-entrypoint.sh
 

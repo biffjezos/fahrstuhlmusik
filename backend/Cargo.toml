@@ -5,7 +5,7 @@ edition = "2021"
 
 [features]
 default = ["cuda"]
-cuda = ["dep:cudarc", "dep:hmmly-ml-audio-cuda"]
+cuda = ["dep:cudarc", "dep:hmmly-compute-cuda", "dep:hmmly-ml-audio", "dep:hmmly-ml-audio-cuda"]
 
 [dependencies]
 axum = { version = "0.7", features = ["macros"] }
@@ -19,6 +19,8 @@ subtle = "2.6"
 safetensors = "0.8"
 anyhow = "1"
 hound = "3.5"
+hmmly-compute-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "840e6d3049fdb83346c1cabd4245690e16553a91", optional = true }
+hmmly-ml-audio = { git = "https://github.com/biffjezos/hmmly-ml", rev = "840e6d3049fdb83346c1cabd4245690e16553a91", optional = true }
 hmmly-ml-audio-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "840e6d3049fdb83346c1cabd4245690e16553a91", optional = true }
 hmmly-audio = { git = "https://github.com/biffjezos/hmmly-media", rev = "c18a185a6dcd94e11779cdc300cecc2a1511fc2b", features = ["decode"] }
 
