@@ -1,7 +1,10 @@
 
+import { initNeural, modelPreset, onTrainingJob, trainingDetail, trainingSettings } from "./neural.js?v=20261223-shared";
+
+import { blobRequest, connection as studioConnection, request as studioRequest, save } from "./http.js?v=20261223-shared";
+
 const studio$ = (id) => document.getElementById(id);
 let studioManifest = null;
-let tokenizationReport = null;
 let activeFullSongJob = null;
 let convertedDatasetItems = [];
 let datasetSplitSeed = "";
@@ -26,32 +29,6 @@ if ("serviceWorker" in navigator) {
   });
 }
 
-function studioConnection() {
-  const base = (sessionStorage.getItem("backendUrl") || "").replace(/\/+$/, "");
-  const token = sessionStorage.getItem("backendToken") || "";
-  if (!base) throw new Error("Add your backend URL in Settings first.");
-  return { base, token };
-}
-async function studioRequest(path, options = {}) {
-  const { base, token } = studioConnection();
-  const headers = new Headers(options.headers || {});
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-  if (options.json !== undefined) {
-    headers.set("Content-Type", "application/json");
-    options.body = JSON.stringify(options.json);
-    delete options.json;
-  }
-  const response = await fetch(`${base}${path}`, { ...options, headers });
-  if (!response.ok) {
-    const raw = await response.text();
-    let message = raw;
-    try { const parsed = JSON.parse(raw); message = parsed?.error?.message || parsed?.message || raw; } catch {}
-    throw new Error(`${response.status} ${response.statusText}: ${message || "Request failed"}`);
-  }
-  if (response.status === 204) return null;
-  const type = response.headers.get("content-type") || "";
-  return type.includes("application/json") ? response.json() : response;
-}
 function studioStatus(id, message, bad = false) {
   const el = studio$(id); if (!el) return;
   el.textContent = message;
@@ -171,7 +148,7 @@ function renderConvertedFiles() {
     remove.addEventListener("click", () => {
       convertedDatasetItems = convertedDatasetItems.filter(entry => entry.item_id !== item.item_id);
       datasetUploadComplete = false;
-      studioManifest = null; tokenizationReport = null;
+      studioManifest = null;
       try { const manifest = JSON.parse(studio$("datasetManifestEditor").value || "{}"); manifest.items = (manifest.items || []).filter(entry => entry.item_id !== item.item_id); studio$("datasetManifestEditor").value = JSON.stringify(manifest, null, 2); } catch {}
       renderConvertedFiles();
       persistDatasetWorkspace();
@@ -316,16 +293,14 @@ async function validateAutoUploadPrerequisites() {
   const trainer = studio$("datasetTrainerSelect")?.value;
   const modelId = studio$("datasetModelId")?.value.trim();
   if (!trainer || !modelId) return false;
-  const {base, token} = studioConnection();
-  const headers = new Headers(); if (token) headers.set("Authorization", `Bearer ${token}`);
-  if (trainer === "spectral_analysis") {
-    const response = await fetch(`${base}/models`, {headers});
-    if (!response.ok) return false;
-    const models = await response.json();
-    return models.some(model => model.model_id === modelId && model.type === "spectral_analysis");
-  }
-  const response = await fetch(`${base}/models/full-song/${encodeURIComponent(modelId)}/artifact`, {headers});
-  return response.ok;
+  try {
+    if (trainer === "spectral_analysis") {
+      const models = await studioRequest("/models");
+      return models.some(model => model.model_id === modelId && model.type === "spectral_analysis");
+    }
+    await studioRequest(`/models/full-song/${encodeURIComponent(modelId)}/artifact`);
+    return true;
+  } catch { return false; }
 }
 async function maybeEnableAutoUpload() {
   updateDatasetControls();
@@ -543,7 +518,7 @@ async function uploadPreparedDataset() {
   updateDatasetControls();
   studioStatus("datasetUploadStatus", `Dataset ingest complete · ${uploaded} audio file(s) uploaded or reused · SHA-256 verified.`);
   studioStatus("datasetStatus", "Dataset is ready for training.");
-  studioStatus("pipelineStatus", "Dataset is ingested. Run EnCodec tokenization, pack training examples, then start training.");
+  studioStatus("pipelineStatus", "Dataset is ingested. Start training on the Training page.");
 }
 studio$("prepareDataset")?.addEventListener("click", async () => {
   const button = studio$("prepareDataset"); button.disabled = true;
@@ -573,27 +548,19 @@ studio$("refreshDataset")?.addEventListener("click", async () => {
   } catch (error) { studioStatus("datasetStatus", error.message, true); }
 });
 
-studio$("tokenizeDataset")?.addEventListener("click", async () => {
+studio$("deleteDataset")?.addEventListener("click", async () => {
+  const current = studio$("fullSongDatasetId")?.value.trim() || studioManifest?.dataset_id || "";
+  const id = prompt("Delete which dataset from the server? Its recordings, tokens and training examples are removed and cannot be restored. Trained models and files in this browser are kept. Dataset ID:", current)?.trim();
+  if (!id) return;
   try {
-    const id = safeDatasetId();
-    studioStatus("pipelineStatus", "Running EnCodec tokenization. This can take some time on large datasets…");
-    tokenizationReport = await studioRequest(`/datasets/${encodeURIComponent(id)}/codec-tokens/prepare`, {method:"POST"});
-    const count = tokenizationReport.items?.length || 0;
-    studioStatus("pipelineStatus", `Tokenization complete · ${count} item(s) · ${tokenizationReport.total_token_frames?.toLocaleString() || "—"} token frames · ${tokenizationReport.total_tokenization_wall_seconds?.toFixed?.(1) || "—"} sec. Now pack the training examples.`);
-  } catch (error) { studioStatus("pipelineStatus", error.message, true); }
-});
-
-studio$("prepareCodecExamples")?.addEventListener("click", async () => {
-  try {
-    const id = safeDatasetId();
-    if (!tokenizationReport?.items?.length) throw new Error("Run EnCodec tokenization first.");
-    const items = tokenizationReport.items.map(item => ({
-      item_id:item.item_id, source_sha256:item.source_sha256,
-      token_sha256:item.token_sha256, token_object_key:item.token_object_key
-    }));
-    const result = await studioRequest(`/datasets/${encodeURIComponent(id)}/codec-training-examples/prepare`, {method:"POST",json:{items}});
-    studioStatus("pipelineStatus", `Training examples packed · ${result.example_count} examples · ${result.frame_count?.toLocaleString?.() || "—"} frames. Dataset is ready for Full-Song training.`);
-  } catch (error) { studioStatus("pipelineStatus", error.message, true); }
+    await studioRequest(`/datasets/${encodeURIComponent(id)}`, {method:"DELETE"});
+    datasetUploadQueue = null;
+    datasetUploadComplete = false;
+    if (studio$("datasetAutoUpload")) studio$("datasetAutoUpload").checked = false;
+    await persistDatasetWorkspace();
+    updateDatasetControls();
+    studioStatus("datasetStatus", `Dataset "${id}" was deleted from the server.`);
+  } catch (error) { studioStatus("datasetStatus", error.message, true); }
 });
 
 studio$("evaluateDatasetCodec")?.addEventListener("click", async () => {
@@ -613,7 +580,7 @@ studio$("initializeFullSong")?.addEventListener("click", async () => {
     const seed = Number(studio$("fullSongSeed").value);
     if (!modelId || !/^[a-zA-Z0-9_-]{1,96}$/.test(modelId)) throw new Error("Model ID must use 1–96 letters, digits, hyphens, or underscores.");
     if (!Number.isSafeInteger(seed) || seed < 0) throw new Error("Seed must be a non-negative integer.");
-    const result = await studioRequest("/models/full-song/initialize", {method:"POST",json:{model_id:modelId,seed}});
+    const result = await studioRequest("/models/full-song/initialize", {method:"POST",json:{model_id:modelId,seed,preset:modelPreset()}});
     studioStatus("fullSongStatus", `Initialized ${modelId} · ${Number(result?.manifest?.parameter_count || result?.parameter_count || 0).toLocaleString()} parameters · artifact ready.`);
   } catch (error) { studioStatus("fullSongStatus", error.message, true); }
   finally { button.disabled = false; }
@@ -635,12 +602,7 @@ studio$("importFullSongArtifact")?.addEventListener("click", async () => {
     const file=studio$("fullSongArtifactFile").files?.[0];
     if(!modelId || !/^[a-zA-Z0-9_-]{1,96}$/.test(modelId)) throw new Error("Enter a valid Full-Song model ID first.");
     if(!file) throw new Error("Choose a .safetensors artifact to import.");
-    const {base,token}=studioConnection();
-    const headers=new Headers({"Content-Type":"application/octet-stream"});
-    if(token) headers.set("Authorization",`Bearer ${token}`);
-    const response=await fetch(`${base}/models/full-song/import/${encodeURIComponent(modelId)}`,{method:"POST",headers,body:file});
-    if(!response.ok) { const message=await response.text(); throw new Error(`Artifact import failed: ${response.status} ${message}`); }
-    const result=await response.json();
+    const result=await studioRequest(`/models/full-song/import/${encodeURIComponent(modelId)}`,{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:file});
     studioStatus("fullSongStatus",`Imported and validated ${modelId} · ${Number(result?.manifest?.parameter_count || result?.parameter_count || 0).toLocaleString()} parameters.`);
   } catch(error) { studioStatus("fullSongStatus",error.message,true); }
   finally { button.disabled=false; }
@@ -658,10 +620,11 @@ function renderFullSongJob(job) {
     const node=document.createElement("div"), small=document.createElement("small"), strong=document.createElement("strong");
     small.textContent=label; strong.textContent=String(value); node.append(small,strong); return node;
   }));
-  studio$("cancelFullSongTraining").disabled = ["completed","failed","cancelled"].includes(job.state);
+  studio$("cancelFullSongTraining").disabled = ["completed","failed","cancelled","interrupted"].includes(job.state);
   const downloadButton = studio$("downloadFullSongRevision");
   if (downloadButton) downloadButton.disabled = job.state !== "completed";
-  studioStatus("fullSongStatus", `Job ${job.job_id || activeFullSongJob || ""} · ${job.state || "status unavailable"}${job.message ? " · "+job.message : ""}`);
+  studioStatus("fullSongStatus", `Job ${job.job_id || activeFullSongJob || ""} · ${job.state || "status unavailable"}${trainingDetail(job)}`);
+  onTrainingJob(job).catch(error => studioStatus("fullSongStatus", `Checkpoint download failed: ${error.message}`, true));
 }
 let fullSongPollTimer = null;
 async function refreshFullSongJob() {
@@ -673,7 +636,7 @@ async function refreshFullSongJob() {
 async function pollFullSongJob() {
   try {
     const job = await refreshFullSongJob();
-    if (["completed","failed","cancelled"].includes(job.state)) {
+    if (["completed","failed","cancelled","interrupted"].includes(job.state)) {
       if (fullSongPollTimer) clearTimeout(fullSongPollTimer);
       fullSongPollTimer = null;
       return;
@@ -698,7 +661,7 @@ studio$("startFullSongTraining")?.addEventListener("click", async () => {
     const jobId=studio$("fullSongJobId").value.trim() || undefined;
     const resume=studio$("resumeFullSong").checked;
     studioStatus("fullSongStatus","Checking dataset readiness. If needed, EnCodec tokenization and training-example packing will run automatically before the requested epochs begin…");
-    const started=await studioRequest("/models/full-song/train",{method:"POST",json:{model_id:modelId,dataset_id:datasetId,epochs,learning_rate:learningRate,resume,job_id:jobId}});
+    const started=await studioRequest("/models/full-song/train",{method:"POST",json:{...trainingSettings(),model_id:modelId,dataset_id:datasetId,resume,job_id:jobId}});
     activeFullSongJob=started.job_id || jobId;
     if(activeFullSongJob) studio$("fullSongJobId").value=activeFullSongJob;
     studioStatus("fullSongStatus",`Training job accepted · ${activeFullSongJob || "job ID pending"}.`);
@@ -714,14 +677,8 @@ studio$("downloadFullSongRevision")?.addEventListener("click", async () => {
     const modelId=studio$("fullSongModelId").value.trim();
     const jobId=studio$("fullSongJobId").value.trim() || activeFullSongJob;
     if(!modelId || !jobId) throw new Error("Enter the model ID and completed training job ID.");
-    const {base,token}=studioConnection();
-    const headers=new Headers(); if(token) headers.set("Authorization",`Bearer ${token}`);
-    const response=await fetch(`${base}/models/full-song/${encodeURIComponent(modelId)}/revisions/${encodeURIComponent(jobId)}/artifact`,{headers});
-    if(!response.ok) throw new Error(`Model download failed: ${response.status} ${await response.text()}`);
-    const blob=await response.blob();
-    const url=URL.createObjectURL(blob), link=document.createElement("a");
-    link.href=url; link.download=`${modelId}-${jobId}.safetensors`;
-    document.body.append(link); link.click(); link.remove(); setTimeout(()=>URL.revokeObjectURL(url),30000);
+    const blob=await blobRequest(`/models/full-song/${encodeURIComponent(modelId)}/revisions/${encodeURIComponent(jobId)}/artifact`);
+    save(blob,`${modelId}-${jobId}.safetensors`);
     studioStatus("fullSongStatus",`Downloaded trained model revision ${jobId} (${(blob.size/1048576).toFixed(1)} MiB).`);
   } catch(error) { studioStatus("fullSongStatus",error.message,true); }
   finally { button.disabled=false; }
@@ -754,3 +711,5 @@ const settings = (()=>{try{return JSON.parse(sessionStorage.getItem("appSettings
 if(studio$("durationSummary")) studio$("durationSummary").textContent=`${settings.generationSeconds || 12} sec`;
 if(studio$("temperatureSummary")) studio$("temperatureSummary").textContent=String(settings.temperature || 0.8);
 
+const shared = {request: studioRequest, status: studioStatus};
+initNeural(shared);

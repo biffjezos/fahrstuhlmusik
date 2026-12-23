@@ -74,7 +74,7 @@ pub struct TokenizedItemRef {
     pub item_id: String, pub source_sha256: String,
     pub token_sha256: String, pub token_object_key: String,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug)]
 pub struct PrepareRequest { pub items: Vec<TokenizedItemRef> }
 
 fn parse_container(path: &Path) -> Result<(ContainerHeader, Vec<Vec<[u16; CODEBOOKS]>>)> {

@@ -103,3 +103,13 @@ $("resetSettings").addEventListener("click", () => {
 });
 
 populate(readSessionSettings());
+
+// The model library address outlives the browser session.
+$("modelLibraryUrl").value = localStorage.getItem("modelLibraryUrl") || "";
+$("modelLibraryUrl").placeholder = "https://raw.githubusercontent.com/biffjezos/fahrstuhlmusik/main/models/index.json";
+$("modelLibraryUrl").addEventListener("change", () => {
+  const url = $("modelLibraryUrl").value.trim();
+  if (url) localStorage.setItem("modelLibraryUrl", url);
+  else localStorage.removeItem("modelLibraryUrl");
+  showStatus("Model library address saved in this browser.");
+});

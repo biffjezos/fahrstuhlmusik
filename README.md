@@ -25,8 +25,8 @@ The template's `ALLOWED_ORIGIN` must exactly match the frontend origin, without 
 2. The browser decodes the media locally and the Rust/WASM preprocessor converts decoded audio to WAV. For video files, only the audio track is used. Original video files are not uploaded.
 3. The app creates an editable manifest automatically. Review provenance, rights declarations, metadata and splits.
 4. Validate the manifest and upload the converted audio. The backend verifies SHA-256 digests.
-5. Run EnCodec tokenization and pack training examples.
-6. Initialize a Full-Song model and start a training job. Monitor status and checkpoints in the app.
+5. Initialize a model in a size the GPU can hold and start training. Tokenizing and packing run as part of the job.
+6. Watch progress, change checkpoint and sample settings while it runs, and download the model. See `docs/QUICKGUIDE_TRAINING.md`.
 
 You do not need to create a manifest file manually. The app generates it from the loaded files; you can edit the manifest JSON in the workspace before validation. Filenames in the form `Artist - Track.ext` are parsed automatically; edit `metadata.artist_id` for files whose artist is not clear from the filename.
 
@@ -36,4 +36,4 @@ You do not need to create a manifest file manually. The app generates it from th
 - The EnCodec and Full-Song Python worker scripts are packaged in the backend image and use the dedicated `/opt/venv` environment.
 - Full-Song training is an experimental transitional Python worker. A successful code or image build does not prove a Vast.ai GPU training run; validate with a short smoke run before a long experiment.
 - Browser support for MP3/M4A/MP4/M4V decoding depends on the browser's media decoder and the codecs inside the container. Unsupported media will fail during local conversion.
-- Music generation is outside the scope of the training quickguide.
+- Published models live in `models/` and are listed by the app; change the library address in Settings.

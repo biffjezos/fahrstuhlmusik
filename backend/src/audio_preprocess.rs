@@ -2,9 +2,8 @@
 use crate::audio_decode::decode_to_float_wav;
 use anyhow::{anyhow, Result};
 use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
-use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::{collections::VecDeque, fs::File, io::{BufReader, Read}, path::Path, sync::atomic::{AtomicU64, Ordering}, time::{SystemTime, UNIX_EPOCH}};
+use std::{collections::VecDeque, fs::File, io::{BufReader, Read}, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
 
 static PREPROCESS_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -13,19 +12,6 @@ pub const CANONICAL_CHANNELS: u16 = 1;
 pub const PREPROCESSING_VERSION: &str = "mono-22050-sinc32-v2";
 const LEFT_TAPS: i64 = 15;
 const RIGHT_TAPS: i64 = 16;
-
-#[derive(Debug, Serialize)]
-pub struct CanonicalAudioReceipt {
-    pub preprocessing_version: &'static str,
-    pub source_sha256: String,
-    pub audio_sha256: String,
-    pub sample_rate: u32,
-    pub channels: u16,
-    pub frames: u64,
-    pub duration_ms: u64,
-    pub bytes: u64,
-    pub object_key: String,
-}
 
 fn sinc(x: f64) -> f64 {
     if x.abs() < 1e-12 { 1.0 } else { (std::f64::consts::PI * x).sin() / (std::f64::consts::PI * x) }
@@ -73,7 +59,7 @@ pub fn canonicalize_wav(source: &Path, destination: &Path) -> Result<(u64, u64)>
                 Box::new(reader.samples::<f32>().map(|v| v.map(|x| x as f64))),
             _ => return Err(anyhow!("Unsupported WAV encoding for canonical preprocessing.")),
         };
-    let output_spec = WavSpec { channels: 1, sample_rate: CANONICAL_SAMPLE_RATE, bits_per_sample: 16, sample_format: SampleFormat::Int };
+    let output_spec = WavSpec { channels: CANONICAL_CHANNELS, sample_rate: CANONICAL_SAMPLE_RATE, bits_per_sample: 16, sample_format: SampleFormat::Int };
     let mut writer = WavWriter::create(destination, output_spec)?;
     let ratio = spec.sample_rate as f64 / CANONICAL_SAMPLE_RATE as f64;
     let cutoff = 0.95 * (CANONICAL_SAMPLE_RATE as f64 / spec.sample_rate as f64).min(1.0);
@@ -159,41 +145,33 @@ pub fn canonicalize_audio(source: &Path, destination: &Path) -> Result<(u64, u64
 }
 
 /// Build or reuse the immutable canonical derivative for a verified source object.
-pub fn preprocess_object(root: &Path, dataset_id: &str, item_id: &str, source_digest: &str) -> Result<CanonicalAudioReceipt> {
+struct RemoveOnDrop(PathBuf);
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) { let _ = std::fs::remove_file(&self.0); }
+}
+
+/// Run `use_audio` on a temporary canonical copy of a verified source object.
+/// The copy is removed before this returns: no derivative audio is kept.
+pub fn with_canonical_audio<T>(
+    root: &Path,
+    source_digest: &str,
+    use_audio: impl FnOnce(&Path, &str) -> Result<T>,
+) -> Result<T> {
     if source_digest.len() != 64 || !source_digest.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(anyhow!("Invalid source SHA-256."));
     }
-    let source_key = format!("objects/{}/{}", &source_digest[..2], source_digest.to_ascii_lowercase());
-    let source = root.join(source_key);
-    if sha256_file(&source)? != source_digest.to_ascii_lowercase() {
+    let source_digest = source_digest.to_ascii_lowercase();
+    let source = root.join(format!("objects/{}/{}", &source_digest[..2], source_digest));
+    if sha256_file(&source)? != source_digest {
         return Err(anyhow!("Source object is missing or fails SHA-256 verification."));
     }
     let staging = root.join("preprocessing-staging");
     std::fs::create_dir_all(&staging)?;
-    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
     let counter = PREPROCESS_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let temp = staging.join(format!("{}-{}-{}-{nonce}-{counter}.wav", dataset_id, item_id, std::process::id()));
-    let (frames, bytes) = canonicalize_audio(&source, &temp)?;
-    let digest = sha256_file(&temp)?;
-    let object_key = format!("canonical/{}/objects/{}/{}.wav", PREPROCESSING_VERSION, &digest[..2], digest);
-    let destination = root.join(&object_key);
-    if let Some(parent) = destination.parent() { std::fs::create_dir_all(parent)?; }
-    if destination.exists() { std::fs::remove_file(&temp)?; }
-    else if let Err(error) = std::fs::rename(&temp, &destination) {
-        let _ = std::fs::remove_file(&temp);
-        return Err(error.into());
-    }
-    Ok(CanonicalAudioReceipt {
-        preprocessing_version: PREPROCESSING_VERSION,
-        source_sha256: source_digest.to_ascii_lowercase(),
-        audio_sha256: digest,
-        sample_rate: CANONICAL_SAMPLE_RATE,
-        channels: CANONICAL_CHANNELS,
-        frames,
-        duration_ms: frames.saturating_mul(1000) / CANONICAL_SAMPLE_RATE as u64,
-        bytes,
-        object_key,
-    })
+    let temporary = RemoveOnDrop(staging.join(format!("canonical-{}-{counter}.wav", std::process::id())));
+    canonicalize_audio(&source, &temporary.0)?;
+    let canonical_digest = sha256_file(&temporary.0)?;
+    use_audio(&temporary.0, &canonical_digest)
 }
 
 #[cfg(test)]
