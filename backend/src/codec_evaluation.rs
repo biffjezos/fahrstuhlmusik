@@ -201,16 +201,17 @@ pub fn evaluate_dataset(root: &Path, manifest: &DatasetManifest) -> Result<Codec
     manifest.validate().map_err(|error| anyhow!("Invalid dataset manifest: {error}"))?;
     let mut items = Vec::with_capacity(manifest.items.len());
     for item in &manifest.items {
-        let receipt = audio_preprocess::preprocess_object(root, &manifest.dataset_id, &item.item_id, &item.audio_sha256)
-            .with_context(|| format!("Canonical preprocessing failed for item '{}'.", item.item_id))?;
-        let path = root.join(&receipt.object_key);
-        items.push(evaluate_wav(
-            &path,
-            &item.item_id,
-            format!("{:?}", item.split).to_lowercase(),
-            receipt.source_sha256,
-            receipt.audio_sha256,
-        )?);
+        let evaluation = audio_preprocess::with_canonical_audio(root, &item.audio_sha256, |path, canonical_digest| {
+            evaluate_wav(
+                path,
+                &item.item_id,
+                format!("{:?}", item.split).to_lowercase(),
+                item.audio_sha256.to_ascii_lowercase(),
+                canonical_digest.to_owned(),
+            )
+        })
+        .with_context(|| format!("Codec evaluation failed for item '{}'.", item.item_id))?;
+        items.push(evaluation);
     }
     Ok(CodecEvaluationReport {
         evaluation_version: EVALUATION_VERSION,

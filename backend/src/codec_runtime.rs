@@ -197,6 +197,7 @@ fn validate_worker_summary(summary: &WorkerSummary, spec: &CodecSpec) -> Result<
 
 fn tokenize_item(
     root: &Path,
+    dataset_id: &str,
     item_id: &str,
     source_digest: &str,
     codec_input_digest: &str,
@@ -250,7 +251,8 @@ fn tokenize_item(
         }
     };
     let object_key = format!(
-        "codecs/encodec-48khz-6kbps-v{}/objects/{}/{}.fsc",
+        "codec-tokens/{}/encodec-48khz-6kbps-v{}/{}/{}.fsc",
+        dataset_id,
         CODEC_FORMAT_VERSION,
         &token_digest[..2],
         token_digest
@@ -314,6 +316,7 @@ pub fn tokenize_dataset(root: &Path, manifest: &DatasetManifest) -> Result<Codec
             let codec_input_digest = audio_preprocess::sha256_file(&codec_input_path)?;
             let receipt = tokenize_item(
                 root,
+                &manifest.dataset_id,
                 &item.item_id,
                 &item.audio_sha256,
                 &codec_input_digest,

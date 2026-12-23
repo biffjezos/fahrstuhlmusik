@@ -573,6 +573,21 @@ studio$("refreshDataset")?.addEventListener("click", async () => {
   } catch (error) { studioStatus("datasetStatus", error.message, true); }
 });
 
+studio$("deleteDataset")?.addEventListener("click", async () => {
+  const current = studio$("fullSongDatasetId")?.value.trim() || studioManifest?.dataset_id || "";
+  const id = prompt("Delete which dataset from the server? Its recordings, tokens and training examples are removed and cannot be restored. Trained models and files in this browser are kept. Dataset ID:", current)?.trim();
+  if (!id) return;
+  try {
+    await studioRequest(`/datasets/${encodeURIComponent(id)}`, {method:"DELETE"});
+    datasetUploadQueue = null;
+    datasetUploadComplete = false;
+    if (studio$("datasetAutoUpload")) studio$("datasetAutoUpload").checked = false;
+    await persistDatasetWorkspace();
+    updateDatasetControls();
+    studioStatus("datasetStatus", `Dataset "${id}" was deleted from the server.`);
+  } catch (error) { studioStatus("datasetStatus", error.message, true); }
+});
+
 studio$("tokenizeDataset")?.addEventListener("click", async () => {
   try {
     const id = safeDatasetId();

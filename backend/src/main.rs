@@ -530,6 +530,8 @@ struct AppState {
     library: ModelLibrary,
     active_model_id: Arc<RwLock<String>>,
     training_sessions: Arc<RwLock<HashMap<String, TrainingSession>>>,
+    /// Read-held by work that writes dataset files; write-held by deletion.
+    dataset_lock: Arc<RwLock<()>>,
 }
 
 const MIN_API_TOKEN_CHARS: usize = 32;
@@ -566,6 +568,7 @@ async fn validate_dataset_manifest(
     if !authorized(&headers, &s.token) {
         return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
     }
+    let _guard = s.dataset_lock.clone().read_owned().await;
     let Json(manifest) = match payload {
         Ok(value) => value,
         Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}")),
@@ -616,6 +619,7 @@ async fn parse_dataset_filenames(
     if !authorized(&headers, &s.token) {
         return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
     }
+    let _guard = s.dataset_lock.clone().read_owned().await;
     let Json(request) = match payload {
         Ok(value) => value,
         Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}")),
@@ -669,6 +673,7 @@ async fn assign_dataset_splits(
     if !authorized(&headers, &s.token) {
         return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
     }
+    let guard = Arc::new(s.dataset_lock.clone().read_owned().await);
     let Json(request) = match payload {
         Ok(value) => value,
         Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}")),
@@ -686,6 +691,7 @@ async fn assign_dataset_splits(
     let validation_ratio = request.validation_ratio;
     let test_ratio = request.test_ratio;
     let assignment = tokio::task::spawn_blocking(move || {
+        let _guard = guard;
         dataset_manifest::assign_splits(
             &mut manifest.items,
             &seed,
@@ -757,12 +763,14 @@ async fn evaluate_dataset_codecs(
     if !authorized(&headers, &s.token) {
         return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
     }
+    let guard = Arc::new(s.dataset_lock.clone().read_owned().await);
     let manifest = match dataset_ingest::load_manifest(&s.dataset_dir, &dataset_id).await {
         Ok(value) => value,
         Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_MANIFEST_NOT_FOUND", format!("{error:#}")),
     };
     let root = s.dataset_dir.clone();
     match tokio::task::spawn_blocking(move || {
+        let _guard = guard;
         codec_evaluation::evaluate_dataset(&root, &manifest)
     }).await {
         Ok(Ok(report)) => Json(report).into_response(),
@@ -779,12 +787,14 @@ async fn tokenize_dataset_with_codec(
     if !authorized(&headers, &s.token) {
         return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
     }
+    let guard = Arc::new(s.dataset_lock.clone().read_owned().await);
     let manifest = match dataset_ingest::load_manifest(&s.dataset_dir, &dataset_id).await {
         Ok(value) => value,
         Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_MANIFEST_NOT_FOUND", format!("{error:#}")),
     };
     let root = s.dataset_dir.clone();
     match tokio::task::spawn_blocking(move || {
+        let _guard = guard;
         codec_runtime::tokenize_dataset(&root, &manifest)
     }).await {
         Ok(Ok(report)) => Json(report).into_response(),
@@ -801,6 +811,7 @@ async fn prepare_codec_training_examples(
     if !authorized(&headers, &s.token) {
         return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
     }
+    let guard = Arc::new(s.dataset_lock.clone().read_owned().await);
     let Json(request) = match payload {
         Ok(value) => value,
         Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}")),
@@ -810,10 +821,39 @@ async fn prepare_codec_training_examples(
         Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_MANIFEST_NOT_FOUND", format!("{error:#}")),
     };
     let root = s.dataset_dir.clone();
-    match tokio::task::spawn_blocking(move || codec_training_data::prepare(&root, &manifest, request)).await {
+    match tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        codec_training_data::prepare(&root, &manifest, request)
+    }).await {
         Ok(Ok(report)) => Json(report).into_response(),
         Ok(Err(error)) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "CODEC_TRAINING_DATA_FAILED", format!("{error:#}")),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "CODEC_TRAINING_DATA_TASK_FAILED", format!("{error:#}")),
+    }
+}
+
+async fn delete_dataset(
+    State(s): State<AppState>, headers: HeaderMap, Path(dataset_id): Path<String>,
+) -> Response {
+    if !authorized(&headers, &s.token) {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+    }
+    let Ok(guard) = s.dataset_lock.clone().try_write_owned() else {
+        return api_error(StatusCode::CONFLICT, "DATASET_BUSY", "Dataset work is in progress. Try again when it has finished.");
+    };
+    if FULL_SONG_GPU_BUSY.load(std::sync::atomic::Ordering::Acquire) {
+        return api_error(StatusCode::CONFLICT, "DATASET_BUSY", "Training is running. Cancel it or wait before deleting a dataset.");
+    }
+    if let Err(error) = dataset_ingest::load_manifest(&s.dataset_dir, &dataset_id).await {
+        return api_error(StatusCode::NOT_FOUND, "DATASET_MANIFEST_NOT_FOUND", format!("{error:#}"));
+    }
+    let root = s.dataset_dir.clone();
+    match tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        dataset_ingest::delete_dataset(&root, &dataset_id)
+    }).await {
+        Ok(Ok(deleted)) => Json(deleted).into_response(),
+        Ok(Err(error)) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "DATASET_DELETE_FAILED", format!("{error:#}")),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "DATASET_DELETE_TASK_FAILED", format!("{error:#}")),
     }
 }
 
@@ -823,6 +863,7 @@ async fn dataset_item_availability(
     if !authorized(&headers, &s.token) {
         return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
     }
+    let _guard = s.dataset_lock.clone().read_owned().await;
     let item = match dataset_ingest::load_manifest_item(&s.dataset_dir, &dataset_id, &item_id).await {
         Ok(item) => item,
         Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_ITEM_NOT_REGISTERED", format!("{error:#}")),
@@ -840,6 +881,7 @@ async fn create_dataset_upload(
     if !authorized(&headers, &s.token) {
         return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
     }
+    let _guard = s.dataset_lock.clone().read_owned().await;
     let item = match dataset_ingest::load_manifest_item(&s.dataset_dir, &dataset_id, &item_id).await {
         Ok(item) => item,
         Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_ITEM_NOT_REGISTERED", format!("{error:#}")),
@@ -870,6 +912,7 @@ async fn append_dataset_upload_chunk(
     if !authorized(&headers, &s.token) {
         return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
     }
+    let _guard = s.dataset_lock.clone().read_owned().await;
     let offset = match headers.get("upload-offset").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok()) {
         Some(value) => value,
         None => return api_error(StatusCode::BAD_REQUEST, "INVALID_UPLOAD_OFFSET", "Provide a numeric Upload-Offset header."),
@@ -898,6 +941,7 @@ async fn finalize_dataset_upload(
     if !authorized(&headers, &s.token) {
         return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
     }
+    let _guard = s.dataset_lock.clone().read_owned().await;
     let item = match dataset_ingest::load_manifest_item(&s.dataset_dir, &dataset_id, &item_id).await {
         Ok(item) => item,
         Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_ITEM_NOT_REGISTERED", format!("{error:#}")),
@@ -923,6 +967,7 @@ async fn start_full_song_training(
     if !authorized(&headers, &s.token) {
         return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
     }
+    let guard = Arc::new(s.dataset_lock.clone().read_owned().await);
     let Json(request) = match payload {
         Ok(value) => value,
         Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}")),
@@ -958,7 +1003,9 @@ async fn start_full_song_training(
         // pack split-isolated examples automatically when this dataset has not been prepared yet.
         let prepare_root = root.clone();
         let prepare_manifest = manifest.clone();
+        let prepare_guard = guard.clone();
         let prepared = tokio::task::spawn_blocking(move || -> anyhow::Result<codec_training_data::PreparedCodecTrainingData> {
+            let _guard = prepare_guard;
             let token_report = codec_runtime::tokenize_dataset(&prepare_root, &prepare_manifest)?;
             let items = token_report.items.into_iter().map(|item| codec_training_data::TokenizedItemRef {
                 item_id: item.item_id,
@@ -1807,6 +1854,9 @@ async fn main() -> Result<()> {
         Err(error) => return Err(anyhow!("Could not read model file {}: {}", path.display(), error)),
     };
 
+    dataset_ingest::purge_unowned_data(&PathBuf::from(&data_dir).join("datasets"))
+        .map_err(|e| anyhow!("Could not remove unowned dataset files: {e:#}"))?;
+
     let state = AppState {
         model: Arc::new(RwLock::new(model)),
         gpu,
@@ -1818,6 +1868,7 @@ async fn main() -> Result<()> {
         library: ModelLibrary::new(&data_dir),
         active_model_id: Arc::new(RwLock::new(active_model_id)),
         training_sessions: Arc::new(RwLock::new(HashMap::new())),
+        dataset_lock: Arc::new(RwLock::new(())),
     };
 
     if state.model.read().await.frames_learned > 0 {
@@ -1865,6 +1916,7 @@ async fn main() -> Result<()> {
         .route("/datasets/validate", post(validate_dataset_manifest))
         .route("/datasets/:dataset_id/splits/assign", post(assign_dataset_splits))
         .route("/datasets/:dataset_id/metadata/parse-filenames", post(parse_dataset_filenames))
+        .route("/datasets/:dataset_id", axum::routing::delete(delete_dataset))
         .route("/datasets/:dataset_id/status", get(dataset_status))
         .route("/datasets/:dataset_id/codec-training-examples/prepare", post(prepare_codec_training_examples))
         .route("/datasets/:dataset_id/codec-tokens/prepare", post(tokenize_dataset_with_codec))

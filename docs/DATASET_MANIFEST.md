@@ -173,14 +173,10 @@ corresponding object exists.
 
 ## Canonical audio preprocessing v2
 
-The canonical training-audio derivative is created internally (codec
-evaluation uses it). Preprocessing reads only the manifest-declared content-addressed source object
-and independently verifies its SHA-256 before processing. It produces a
-`CanonicalAudioReceipt` containing the source digest, derivative digest,
-preprocessing version, frame count, duration, byte count and immutable object
-key. The derivative is stored separately under
-`DATA_DIR/datasets/canonical/mono-22050-sinc32-v2/objects`; the original
-source object and its receipt are never rewritten.
+Codec evaluation creates a canonical copy of each source recording, uses it and
+removes it again. No derivative audio is kept. Preprocessing reads only the
+manifest-declared content-addressed source object and verifies its SHA-256
+before processing.
 
 Version `mono-22050-sinc32-v2` applies these fixed rules:
 
@@ -198,7 +194,7 @@ Version `mono-22050-sinc32-v2` applies these fixed rules:
 The decoder processes bounded packets and caps temporary decoded staging at
 2 GiB. The resampler keeps a bounded input window rather than loading the full
 recording into memory. Repeated preprocessing of the same source with the same
-version produces the same derivative digest. A future change to coefficients,
+version produces the same digest. A future change to coefficients,
 channel policy, quantization or output format must use a new version identifier.
 
 This is deterministic technical preprocessing, not a codec/tokenizer or a
@@ -269,6 +265,17 @@ The endpoint validates and persists the updated manifest. Filename-derived
 `artist_name` is descriptive metadata only and is deliberately not copied to
 `artist_id`, which remains an independently supplied grouping identifier.
 
+## Deleting a dataset
+
+`DELETE /datasets/<dataset-id>` (authenticated) removes the manifest, upload
+records and sessions, tokens, training examples and every source recording that
+no other dataset declares. Trained models and training-job checkpoints are kept.
+It returns 409 while training or other dataset work is running.
+
+At start-up the server also removes files that belong to no dataset: interrupted
+temporary files, and the shared audio copies, window indexes and token objects
+written by earlier versions.
+
 ## EnCodec 48 kHz discrete tokenization v1
 
 The initial learned audio representation is **Meta EnCodec 48 kHz stereo at 6 kbps** (\`facebook/encodec_48khz\`). The versioned token layout uses four residual codebooks, 1,024 entries per codebook, a 150 Hz code-frame rate, one-second codec segments, 1% segment overlap, and a per-segment normalization scale. This is a fixed representation contract; choosing CPU or CUDA is a deployment setting, not a reason to change token layout.
@@ -284,7 +291,7 @@ The authenticated endpoint
 \`POST /datasets/<dataset-id>/codec-tokens/prepare\`
 
 decodes each verified source while preserving mono/stereo channel layout, invokes the EnCodec worker (which resamples to 48 kHz and duplicates mono only), and stores versioned \`FSCODEC1\` token containers under
-\`DATA_DIR/datasets/codecs/encodec-48khz-6kbps-v1/objects/<digest-prefix>/<digest>.fsc\`.
+\`DATA_DIR/datasets/codec-tokens/<dataset-id>/encodec-48khz-6kbps-v1/<digest-prefix>/<digest>.fsc\`.
 Each container has a validated JSON header and little-endian 16-bit codebook indices; per-segment normalization scales and segment frame counts are retained for decoding. The response includes codec identity, source/decoded-codec-input/token digests, code-frame counts, segment counts, object keys, and per-item runtime telemetry. Encode and decode workers report model-load and operation wall time, total worker time, audio duration, real-time factor (operation seconds divided by audio seconds), audio-seconds per wall-second, token frames per second, peak process RSS, and selected device identity. CUDA runs additionally report peak allocated/reserved device memory and GPU utilization when the installed PyTorch backend exposes it; unavailable hardware metrics are null. The dataset response aggregates audio duration, codec operation time, and end-to-end tokenization wall time. These are measurements from actual jobs on the selected deployment, not pre-run benchmark results or codec-selection gates.
 
 The worker uses \`encodec==0.1.1\` and automatically chooses CUDA when available, otherwise CPU. Set \`CODEC_DEVICE=cpu\`, \`CODEC_DEVICE=cuda\`, or \`CODEC_DEVICE=auto\` to override device selection; \`CODEC_PYTHON\` can select the Python executable. No comparative hardware benchmark is required to select the codec. Runtime telemetry is collected during ordinary encode/decode jobs and is informational.

@@ -297,37 +297,85 @@ pub async fn reuse_existing_object(root: &Path, dataset_id: &str, item: &Dataset
     Ok(Some(receipt))
 }
 
-/// Remove raw source objects only after a successful completed training run.
 /// Objects shared with another dataset are retained; token objects and packed examples are untouched.
 pub fn cleanup_trained_dataset_sources(root: &Path, dataset_id: &str) -> Result<usize> {
+    remove_unshared_sources(root, &read_manifest_file(root, dataset_id)?)
+}
+
+fn read_manifest_file(root: &Path, dataset_id: &str) -> Result<DatasetManifest> {
     if !valid_id(dataset_id) { return Err(anyhow!("Invalid dataset identifier.")); }
-    let manifest_path = root.join("manifests").join(format!("{dataset_id}.json"));
-    let manifest: DatasetManifest = serde_json::from_slice(&std::fs::read(&manifest_path)?)?;
+    let path = root.join("manifests").join(format!("{dataset_id}.json"));
+    let manifest: DatasetManifest = serde_json::from_slice(&std::fs::read(path)?)?;
     manifest.validate().map_err(|e| anyhow!(e))?;
+    if manifest.dataset_id != dataset_id {
+        return Err(anyhow!("Stored manifest dataset ID does not match request."));
+    }
+    Ok(manifest)
+}
+
+/// Remove the source audio of `manifest` that no other dataset declares.
+fn remove_unshared_sources(root: &Path, manifest: &DatasetManifest) -> Result<usize> {
+    let own_file = format!("{}.json", manifest.dataset_id);
     let mut shared = std::collections::HashSet::new();
-    let manifests_dir = root.join("manifests");
-    if manifests_dir.exists() {
-        for entry in std::fs::read_dir(manifests_dir)? {
-            let entry = entry?;
-            if !entry.file_type()?.is_file() || entry.file_name().to_string_lossy() == format!("{dataset_id}.json") { continue; }
-            let other: DatasetManifest = match std::fs::read(entry.path()).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
-                Some(value) => value, None => continue
-            };
-            for item in other.items { shared.insert(item.audio_sha256.to_ascii_lowercase()); }
-        }
+    for entry in std::fs::read_dir(root.join("manifests"))? {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() || entry.file_name().to_string_lossy() == own_file { continue; }
+        let other: DatasetManifest = match std::fs::read(entry.path()).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+            Some(value) => value, None => continue
+        };
+        for item in other.items { shared.insert(item.audio_sha256.to_ascii_lowercase()); }
     }
     let mut removed = 0usize;
     for item in &manifest.items {
         let digest = item.audio_sha256.to_ascii_lowercase();
         if shared.contains(&digest) { continue; }
-        let object = root.join("objects").join(&digest[..2]).join(&digest);
-        match std::fs::remove_file(object) {
+        match std::fs::remove_file(root.join("objects").join(&digest[..2]).join(&digest)) {
             Ok(()) => removed += 1,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
             Err(error) => return Err(error.into()),
         }
     }
     Ok(removed)
+}
+
+fn remove_dir_if_present(path: &Path) -> Result<()> {
+    match std::fs::remove_dir_all(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Directories holding one subdirectory per dataset.
+const PER_DATASET_DIRS: [&str; 4] = ["records", "uploads", "training-examples", "codec-tokens"];
+
+#[derive(Debug, Serialize)]
+pub struct DeletedDataset {
+    pub dataset_id: String,
+    pub removed_source_objects: usize,
+}
+
+/// Delete a dataset and everything derived from it. Source audio that another
+/// dataset declares is kept. The manifest goes last so a failed delete can be
+/// repeated.
+pub fn delete_dataset(root: &Path, dataset_id: &str) -> Result<DeletedDataset> {
+    let manifest = read_manifest_file(root, dataset_id)?;
+    let removed_source_objects = remove_unshared_sources(root, &manifest)?;
+    for directory in PER_DATASET_DIRS {
+        remove_dir_if_present(&root.join(directory).join(dataset_id))?;
+    }
+    std::fs::remove_file(root.join("manifests").join(format!("{dataset_id}.json")))?;
+    Ok(DeletedDataset { dataset_id: dataset_id.to_owned(), removed_source_objects })
+}
+
+/// Remove data that belongs to no dataset, so that deleting datasets could
+/// never reach it: interrupted temporary files and the shared audio copies,
+/// window indexes and token objects. Call only before serving requests.
+pub fn purge_unowned_data(root: &Path) -> Result<()> {
+    for directory in ["canonical", "examples", "codecs", "staging", "codec-staging",
+        "codec-input-staging", "preprocessing-staging"] {
+        remove_dir_if_present(&root.join(directory))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -679,5 +727,66 @@ mod tests {
         assert_eq!(loaded,item);
         assert!(load_manifest_item(&root,"fixture-set","unknown").await.is_err());
         let _=fs::remove_dir_all(root).await;
+    }
+
+    fn test_manifest(dataset_id: &str, digests: &[&str]) -> serde_json::Value {
+        let items: Vec<_> = digests.iter().enumerate().map(|(index, digest)| serde_json::json!({
+            "item_id": format!("item-{index}"), "audio_path": format!("item-{index}.wav"),
+            "audio_sha256": digest, "split": "train", "sample_rate": 48000, "channels": 2,
+            "duration_ms": 1000, "provenance": "test", "rights_basis": "test"
+        })).collect();
+        serde_json::json!({"manifest_version": 1, "dataset_id": dataset_id, "description": "test", "items": items})
+    }
+
+    fn write_file(root: &Path, relative: &str, bytes: &[u8]) {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn deleting_a_dataset_keeps_only_what_other_datasets_use() {
+        let root = std::env::temp_dir().join(format!("delete-dataset-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (shared, own) = ("a".repeat(64), "b".repeat(64));
+        for (id, digests) in [("first", vec![shared.as_str(), own.as_str()]), ("second", vec![shared.as_str()])] {
+            write_file(&root, &format!("manifests/{id}.json"), test_manifest(id, &digests).to_string().as_bytes());
+            for directory in PER_DATASET_DIRS {
+                write_file(&root, &format!("{directory}/{id}/file"), b"x");
+            }
+        }
+        write_file(&root, &format!("objects/aa/{shared}"), b"x");
+        write_file(&root, &format!("objects/bb/{own}"), b"x");
+
+        let deleted = delete_dataset(&root, "first").unwrap();
+
+        assert_eq!(deleted.removed_source_objects, 1);
+        assert!(root.join(format!("objects/aa/{shared}")).exists());
+        assert!(!root.join(format!("objects/bb/{own}")).exists());
+        assert!(!root.join("manifests/first.json").exists());
+        assert!(root.join("manifests/second.json").exists());
+        for directory in PER_DATASET_DIRS {
+            assert!(!root.join(directory).join("first").exists());
+            assert!(root.join(directory).join("second").exists());
+        }
+        assert!(delete_dataset(&root, "first").is_err());
+        assert!(delete_dataset(&root, "..").is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn purge_removes_unowned_data_only() {
+        let root = std::env::temp_dir().join(format!("purge-unowned-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for file in ["canonical/v/objects/aa/x.wav", "codecs/c/objects/aa/x.fsc", "preprocessing-staging/x.wav",
+            "objects/aa/x", "codec-tokens/first/x.fsc", "training-examples/first/x.jsonl"] {
+            write_file(&root, file, b"x");
+        }
+        purge_unowned_data(&root).unwrap();
+        for gone in ["canonical", "codecs", "preprocessing-staging"] { assert!(!root.join(gone).exists()); }
+        for kept in ["objects/aa/x", "codec-tokens/first/x.fsc", "training-examples/first/x.jsonl"] {
+            assert!(root.join(kept).exists());
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
