@@ -14,7 +14,6 @@ mod model_publish;
 mod capabilities;
 mod full_song;
 mod gpu_check;
-mod generation;
 
 use subtle::ConstantTimeEq;
 use dataset_manifest::DatasetManifest;
@@ -1614,7 +1613,6 @@ async fn main() -> Result<()> {
         .route("/model-types", get(model_types))
         .merge(full_song::routes())
         .merge(gpu_check::routes())
-        .merge(generation::routes())
         .route("/models/:id/download", get(download_full_song_model))
         .route("/models/full-song/architecture", get(full_song_architecture))
         .route("/models/full-song/import/:model_id", post(import_full_song_artifact))

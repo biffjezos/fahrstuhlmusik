@@ -110,22 +110,6 @@
           <div class="visual-footer"><div><small>OUTPUT FORMAT</small><strong>WAV · 22.05 kHz</strong></div><div><small>MODEL FAMILY</small><strong>Spectral Analysis</strong></div></div>
         </div>
       </div>
-      <div class="panel neural-panel">
-        <h3>Full-Song generation</h3>
-          <div class="form-grid">
-            <div><label class="field-label" for="fullSongGenerateModel">Model ID</label><input id="fullSongGenerateModel" class="form-control dark-input" value="full-song-experiment-01"></div>
-            <div><label class="field-label" for="fullSongSeconds">Length in seconds</label><input id="fullSongSeconds" class="form-control dark-input" type="number" min="1" max="3600" value="30"></div>
-            <div><label class="field-label" for="fullSongTemperature">Variation</label><input id="fullSongTemperature" class="form-control dark-input" type="number" min="0.05" max="2" step="0.05" value="1"></div>
-            <div><label class="field-label" for="fullSongGenerationSeed">Seed (optional)</label><input id="fullSongGenerationSeed" class="form-control dark-input" type="number" min="0"></div>
-          </div>
-          <div class="button-row secondary-row">
-            <label class="check-line"><input id="fullSongContinuous" type="checkbox"> Continuous (until stopped, at most 1 hour)</label>
-            <button id="fullSongGenerate" class="btn-primary-custom" type="button">Generate song</button>
-            <button id="fullSongStop" class="btn-danger-quiet" type="button" disabled>Stop</button>
-            <button id="fullSongSave" class="btn-outline-custom" type="button" disabled>Save song</button>
-          </div>
-          <div id="fullSongGenerateStatus" class="inline-status" role="status">Generate with a trained or initialized Full-Song model.</div>
-      </div>
     </section>
 
     <section id="datasets" class="section-block">
@@ -266,6 +250,5 @@
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script type="module" src="./app.js?v=20261216-datasetfix1"></script>
 <script type="module" src="./studio.js?v=20261223-shared"></script>
-<script type="module" src="./fullsong-generate.js?v=20261223-generate"></script>
 </body>
 </html>

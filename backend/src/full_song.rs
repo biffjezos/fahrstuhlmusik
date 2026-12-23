@@ -70,20 +70,20 @@ macro_rules! json_body {
     };
 }
 
-pub(crate) fn invalid_id() -> Response {
+fn invalid_id() -> Response {
     api_error(StatusCode::BAD_REQUEST, "INVALID_ID", "IDs use letters, digits, '-' and '_' only.")
 }
 
-pub(crate) fn gpu_busy_response() -> Response {
+fn gpu_busy_response() -> Response {
     api_error(StatusCode::CONFLICT, "GPU_BUSY", "The GPU is busy with another training job. Cancel it or wait.")
 }
 
-pub(crate) fn new_id(prefix: &str) -> String {
+fn new_id(prefix: &str) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
     format!("{prefix}-{now}-{}", JOB_COUNTER.fetch_add(1, Ordering::Relaxed))
 }
 
-pub(crate) fn write_json(path: &FsPath, value: &impl Serialize) -> Result<()> {
+fn write_json(path: &FsPath, value: &impl Serialize) -> Result<()> {
     let temporary = path.with_extension(format!("tmp{}", JOB_COUNTER.fetch_add(1, Ordering::Relaxed)));
     fs::write(&temporary, serde_json::to_vec(value)?)?;
     fs::rename(&temporary, path)?;
@@ -96,7 +96,7 @@ fn read_json(path: &FsPath) -> Option<Value> {
 
 /// A status file that still says a job is active although nothing owns the GPU
 /// was left behind by a server restart.
-pub(crate) fn job_status(directory: &FsPath) -> Option<Value> {
+fn job_status(directory: &FsPath) -> Option<Value> {
     let mut status = read_json(&directory.join("status.json"))?;
     let active = matches!(status["state"].as_str(), Some("queued" | "preparing" | "running" | "validating" | "checkpointing"));
     if active && !gpu_busy() {
@@ -105,7 +105,7 @@ pub(crate) fn job_status(directory: &FsPath) -> Option<Value> {
     Some(status)
 }
 
-pub(crate) async fn file_response(path: PathBuf, content_type: &'static str) -> Response {
+async fn file_response(path: PathBuf, content_type: &'static str) -> Response {
     match tokio::fs::read(&path).await {
         Ok(bytes) => {
             let mut response = Response::new(Body::from(bytes));
@@ -389,7 +389,7 @@ async fn training_status(State(s): State<AppState>, headers: HeaderMap, Path(job
     }
 }
 
-pub(crate) fn request_cancel(directory: &FsPath) -> Response {
+fn request_cancel(directory: &FsPath) -> Response {
     let Some(status) = job_status(directory) else {
         return api_error(StatusCode::NOT_FOUND, "JOB_NOT_FOUND", "Job does not exist.");
     };

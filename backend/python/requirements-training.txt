@@ -1,0 +1,3 @@
+# Install a PyTorch build matching the machine's CPU or CUDA runtime first.
+numpy>=1.26,<3
+safetensors>=0.6,<1
