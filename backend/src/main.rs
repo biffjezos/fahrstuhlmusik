@@ -4,7 +4,6 @@ mod dataset_manifest;
 mod dataset_ingest;
 mod audio_preprocess;
 mod audio_decode;
-mod dataset_examples;
 mod codec_evaluation;
 mod codec_runtime;
 mod generator_architecture;
@@ -799,89 +798,6 @@ async fn prepare_codec_training_examples(
         Ok(Ok(report)) => Json(report).into_response(),
         Ok(Err(error)) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "CODEC_TRAINING_DATA_FAILED", format!("{error:#}")),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "CODEC_TRAINING_DATA_TASK_FAILED", format!("{error:#}")),
-    }
-}
-
-async fn prepare_dataset_examples(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Path(dataset_id): Path<String>,
-) -> Response {
-    if !authorized(&headers, &s.token) {
-        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
-    }
-    let manifest = match dataset_ingest::load_manifest(&s.dataset_dir, &dataset_id).await {
-        Ok(value) => value,
-        Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_MANIFEST_NOT_FOUND", format!("{error:#}")),
-    };
-    let root = s.dataset_dir.clone();
-    match tokio::task::spawn_blocking(move || {
-        dataset_examples::prepare_examples(&root, &manifest)
-    }).await {
-        Ok(Ok(prepared)) => Json(prepared).into_response(),
-        Ok(Err(error)) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "DATASET_EXAMPLE_PREPARATION_FAILED", format!("{error:#}")),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "DATASET_EXAMPLE_TASK_FAILED", format!("{error:#}")),
-    }
-}
-
-async fn preprocess_dataset_audio(
-    State(s): State<AppState>, headers: HeaderMap,
-    Path((dataset_id, item_id)): Path<(String, String)>,
-) -> Response {
-    if !authorized(&headers, &s.token) {
-        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
-    }
-    let item = match dataset_ingest::load_manifest_item(&s.dataset_dir, &dataset_id, &item_id).await {
-        Ok(value) => value,
-        Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_ITEM_NOT_REGISTERED", format!("{error:#}")),
-    };
-    let root = s.dataset_dir.clone();
-    let source_digest = item.audio_sha256.clone();
-    let dataset = dataset_id.clone();
-    let item_name = item_id.clone();
-    match tokio::task::spawn_blocking(move || {
-        audio_preprocess::preprocess_object(&root, &dataset, &item_name, &source_digest)
-    }).await {
-        Ok(Ok(receipt)) => Json(receipt).into_response(),
-        Ok(Err(error)) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "AUDIO_PREPROCESSING_FAILED", format!("{error:#}")),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "AUDIO_PREPROCESSING_TASK_FAILED", format!("{error:#}")),
-    }
-}
-
-async fn ingest_dataset_audio(
-    State(s): State<AppState>, headers: HeaderMap,
-    Path((dataset_id, item_id)): Path<(String, String)>, body: Body,
-) -> Response {
-    if !authorized(&headers, &s.token) {
-        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
-    }
-    let content_type = headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
-    if !(content_type.starts_with("audio/") || content_type == "application/octet-stream") {
-        return api_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_AUDIO_CONTENT_TYPE", "Use an audio/* or application/octet-stream content type.");
-    }
-    let declared = match dataset_ingest::load_manifest_item(&s.dataset_dir, &dataset_id, &item_id).await {
-        Ok(item) => item,
-        Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_ITEM_NOT_REGISTERED", format!("{error:#}")),
-    };
-    let supplied = match headers.get("x-content-sha256").and_then(|v| v.to_str().ok()) {
-        Some(value) => value,
-        None => return api_error(StatusCode::BAD_REQUEST, "MISSING_CONTENT_SHA256", "Provide X-Content-SHA256."),
-    };
-    if !supplied.eq_ignore_ascii_case(&declared.audio_sha256) {
-        return api_error(StatusCode::UNPROCESSABLE_ENTITY, "MANIFEST_DIGEST_MISMATCH", "X-Content-SHA256 must match the digest declared in the validated dataset manifest.");
-    }
-    match dataset_ingest::ingest(body, &s.dataset_dir, &dataset_id, &declared).await {
-        Ok(mut receipt) => {
-            receipt.dataset_id = dataset_id;
-            (StatusCode::CREATED, Json(receipt)).into_response()
-        },
-        Err(error) => {
-            let message = format!("{error:#}");
-            let status = if message.contains("exceeds the 512 MiB") { StatusCode::PAYLOAD_TOO_LARGE }
-                else if message.contains("SHA-256 mismatch") { StatusCode::UNPROCESSABLE_ENTITY }
-                else { StatusCode::BAD_REQUEST };
-            api_error(status, "AUDIO_INGEST_FAILED", message)
-        }
     }
 }
 
@@ -1932,12 +1848,9 @@ async fn main() -> Result<()> {
         .route("/datasets/:dataset_id/splits/assign", post(assign_dataset_splits))
         .route("/datasets/:dataset_id/metadata/parse-filenames", post(parse_dataset_filenames))
         .route("/datasets/:dataset_id/status", get(dataset_status))
-        .route("/datasets/:dataset_id/examples/prepare", post(prepare_dataset_examples))
         .route("/datasets/:dataset_id/codec-training-examples/prepare", post(prepare_codec_training_examples))
         .route("/datasets/:dataset_id/codec-tokens/prepare", post(tokenize_dataset_with_codec))
         .route("/datasets/:dataset_id/codec-evaluation/run", post(evaluate_dataset_codecs))
-        .route("/datasets/:dataset_id/items/:item_id/preprocess", post(preprocess_dataset_audio))
-        .route("/datasets/:dataset_id/items/:item_id/audio", post(ingest_dataset_audio))
         .route("/datasets/:dataset_id/items/:item_id/availability", get(dataset_item_availability))
         .route("/datasets/:dataset_id/items/:item_id/uploads", post(create_dataset_upload))
         .route("/datasets/:dataset_id/items/:item_id/uploads/:upload_id", get(dataset_upload_progress))

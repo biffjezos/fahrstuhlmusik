@@ -204,7 +204,7 @@ Acceptance gates for the custom ML stack: every trainable parameter receives fin
 
 - Versioned dataset manifests, authenticated validation/persistence, WAV/FLAC/MP3/Ogg-Vorbis streaming ingestion, integrity verification, resumable uploads, and canonical mono 22.05 kHz preprocessing v2.
 - Leakage checks and deterministic group-aware split assignment; filename-derived descriptive artist/track/album metadata.
-- Versioned codec-neutral sequence-example JSONL preparation and a bounded order-preserving token sequence packer.
+- A bounded order-preserving token sequence packer.
 - EnCodec 48 kHz discrete tokenization worker and Rust API adapter, with content-addressed FSCODEC1 token artifacts, source-stereo preservation, CPU/CUDA device selection, and live encode/decode runtime/resource telemetry.
 - Versioned Full-Song causal frame-Transformer architecture contract, configuration validation, parameter/resource estimates, and read-only architecture report API.
 - Safetensors Full-Song float32 artifact format (single flat parameter tensor in this migration slice), deterministic seeded initialization, SHA-256/compatibility validation, and authenticated initialize/import/validate APIs.
