@@ -15,6 +15,9 @@ pub const PREPROCESSING_VERSION: &str = "mono-22050-hmmly-v3";
 const CHUNK_FRAMES: usize = 4096;
 /// The sample rate EnCodec takes; its input is always stereo.
 pub const CODEC_INPUT_SAMPLE_RATE: u32 = 48_000;
+/// Change this whenever `codec_input_wav` would produce different audio:
+/// tokens stored under another version are not reused.
+pub const CODEC_INPUT_VERSION: &str = "stereo-48000-hmmly-v1";
 
 /// Stream-decode, arithmetic-mean downmix, and resample to mono 22.05 kHz.
 /// Works in bounded chunks; output is deterministic for a given source and version.
