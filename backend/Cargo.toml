@@ -5,7 +5,7 @@ edition = "2021"
 
 [features]
 default = ["cuda"]
-cuda = ["dep:cudarc"]
+cuda = ["dep:cudarc", "dep:hmmly-ml-audio-cuda"]
 
 [dependencies]
 axum = { version = "0.7", features = ["macros"] }
@@ -19,9 +19,8 @@ subtle = "2.6"
 safetensors = "0.8"
 anyhow = "1"
 hound = "3.5"
-hmmly-ml-audio-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "64477a7b475ab0ad60665323d61977605a76400d" }
-hmmly-audio = { git = "https://github.com/biffjezos/hmmly-media", rev = "2f68f9303cb895d215eea3b5d67f8d43d44df680" }
-symphonia = { version = "=0.5.5", features = ["flac", "mp3", "ogg", "vorbis", "wav", "pcm"] }
+hmmly-ml-audio-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "840e6d3049fdb83346c1cabd4245690e16553a91", optional = true }
+hmmly-audio = { git = "https://github.com/biffjezos/hmmly-media", rev = "c18a185a6dcd94e11779cdc300cecc2a1511fc2b", features = ["decode"] }
 
 cudarc = {
     version = "0.19.10",

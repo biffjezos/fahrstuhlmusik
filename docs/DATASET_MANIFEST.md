@@ -67,7 +67,7 @@ actual source audio before using the manifest.
 - Identical audio digests may not appear in different splits.
 - When `metadata.artist_id` is supplied, all recordings with that artist ID must remain in one split. IDs are trimmed and compared case-insensitively; missing or blank IDs are ignored.
 - The backend exposes `assign_splits` for deterministic, seed-based split construction. It groups known artist IDs together and falls back to source audio digest for items without an artist ID. It accepts train/validation/test ratios that must be positive, finite, and sum to 1; assignment requires at least three independent groups and guarantees at least one group per split. Larger groups are placed first and remaining groups are assigned to the split furthest below its target item count. This approximates item ratios without splitting groups. The helper does not identify artists, verify rights, or replace subsequent manifest validation.
-- Duration must be 1 ms–1 hour, sample rate 8–192 kHz, and channel count 1–8.
+- Duration must be 1 ms–1 hour, sample rate 8–192 kHz, and channel count 1–2.
 - Every item must declare non-empty provenance and a rights/license basis.
 
 ## Response
@@ -87,7 +87,7 @@ protocol below. The server recomputes the digest when the upload is finalized
 and compares it with the item's declared digest.
 
 The ingestion pipeline supports WAV (PCM/IEEE float), FLAC, MP3, and Ogg/Vorbis
-through the packet-streaming Symphonia decoder. It verifies the decoded sample
+through the `hmmly-audio` decoder (mono or stereo). It verifies the decoded sample
 rate, channel count, and duration against the manifest (duration tolerance:
 100 ms), consumes the full stream, and rejects unsupported codecs/containers,
 truncated or malformed packets, incomplete frames, and non-finite decoded
@@ -180,7 +180,7 @@ before processing.
 
 Version `mono-22050-hmmly-v3` applies these fixed rules:
 
-- Decode WAV, FLAC, MP3, and Ogg/Vorbis with the packet-streaming Symphonia
+- Decode WAV, FLAC, MP3, and Ogg/Vorbis with the `hmmly-audio`
   decoder; reject unsupported formats, malformed packets, incomplete frames,
   and non-finite decoded samples.
 - Downmix channels using the arithmetic mean, without per-recording loudness

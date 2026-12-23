@@ -13,6 +13,7 @@ mod neural_artifact;
 mod model_publish;
 mod capabilities;
 mod full_song;
+#[cfg(feature = "cuda")]
 mod gpu_check;
 
 use subtle::ConstantTimeEq;
@@ -1611,7 +1612,10 @@ async fn main() -> Result<()> {
     let app = Router::new()
         .route("/health", get(health))
         .route("/model-types", get(model_types))
-        .merge(full_song::routes().merge(gpu_check::routes()))
+        .merge(full_song::routes());
+    #[cfg(feature = "cuda")]
+    let app = app.merge(gpu_check::routes());
+    let app = app
         .route("/models/:id/download", get(download_full_song_model))
         .route("/models/full-song/architecture", get(full_song_architecture))
         .route("/models/full-song/import/:model_id", post(import_full_song_artifact))
