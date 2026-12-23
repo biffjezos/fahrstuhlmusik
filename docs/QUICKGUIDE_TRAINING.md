@@ -58,10 +58,10 @@ To add tracks later, load them into the same dataset, upload, and start training
 ## 6. Publish a model
 
 ```sh
-python3 models/add_model.py ~/Downloads/model.safetensors "Display name"
+cargo run --release --manifest-path backend/Cargo.toml -- add-model ~/Downloads/model.safetensors "Display name"
 ```
 
-Commit and push the `models` folder to `main`. The app lists it under **Models → Published models**. Published files in a public repository can be downloaded by anyone.
+Run it from the repository root; it needs no GPU. Commit and push the `models` folder to `main`. The app lists it under **Models → Published models**. Published files in a public repository can be downloaded by anyone.
 
 ## What this workflow does—and does not do
 

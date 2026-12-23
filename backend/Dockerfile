@@ -1,7 +1,9 @@
 # syntax=docker/dockerfile:1
 
 # --- Builder stage ---
-FROM --platform=linux/amd64 rust:1-bookworm AS builder
+# The CUDA image is built for x86-64 hosts only.
+ARG PLATFORM=linux/amd64
+FROM --platform=$PLATFORM rust:1-bookworm AS builder
 
 WORKDIR /src
 
@@ -15,7 +17,7 @@ RUN cargo generate-lockfile \
     && file target/release/trip-hop-backend
 
 # --- Runtime stage ---
-FROM --platform=linux/amd64 nvidia/cuda:12.9.2-devel-ubuntu22.04
+FROM --platform=$PLATFORM nvidia/cuda:12.9.2-devel-ubuntu22.04
 
 # CUDA 12.6 wheels are the newest that still run on Pascal GPUs (GTX 10-series,
 # Titan Xp); the 12.8 and 12.9 builds dropped them. torchaudio must match, and
