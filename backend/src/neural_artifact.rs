@@ -160,6 +160,8 @@ pub fn validate(path: &Path, expected_model_id: Option<&str>) -> Result<NeuralAr
         .and_then(|values| values.get(MANIFEST_KEY))
         .ok_or_else(|| anyhow!("Safetensors metadata does not contain the Full-Song manifest."))?;
     let manifest: NeuralArtifactManifest = serde_json::from_str(metadata)?;
+    // The ID comes from an untrusted file and callers build file names from it.
+    if !safe_id(&manifest.model_id) { return Err(anyhow!("Safetensors manifest has an unusable model ID.")); }
     let tensors = SafeTensors::deserialize(&bytes).context("Invalid Safetensors tensor payload")?;
     if manifest.format != "safetensors" || manifest.format_version != FORMAT_VERSION
         || manifest.architecture_id != crate::generator_architecture::ARCHITECTURE_ID
@@ -210,6 +212,21 @@ mod tests {
         assert_eq!(checked.parameter_count, first.manifest.parameter_count);
         let second = initialize(&root, "seeded-test", small_config(), 42).unwrap();
         assert_eq!(first.artifact_sha256, second.artifact_sha256);
+        let _ = fs::remove_dir_all(root);
+    }
+    #[test]
+    fn rejects_a_model_id_that_would_leave_its_folder() {
+        let root = std::env::temp_dir().join(format!("full-song-artifact-path-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let receipt = initialize(&root, "path-test", small_config(), 7).unwrap();
+        let original = fs::read(&receipt.artifact_path).unwrap();
+        // The header keeps its length, so only the ID changes.
+        let at = original.windows(9).position(|window| window == b"path-test").unwrap();
+        let mut crafted = original.clone();
+        crafted[at..at + 9].copy_from_slice(b"../x-test");
+        fs::write(&receipt.artifact_path, crafted).unwrap();
+        let error = validate(Path::new(&receipt.artifact_path), None).unwrap_err();
+        assert!(error.to_string().contains("unusable model ID"), "{error}");
         let _ = fs::remove_dir_all(root);
     }
     #[test]
