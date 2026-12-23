@@ -1,5 +1,7 @@
 // Panels for the Full-Song model: machine limits, live training settings and the
 // model library. Loaded by studio.js, so the pages do not repeat this markup.
+import { blobRequest, save } from "./http.js?v=20261223-shared";
+
 export const DEFAULT_LIBRARY = "https://raw.githubusercontent.com/biffjezos/fahrstuhlmusik/main/models/index.json";
 
 const $ = (id) => document.getElementById(id);
@@ -23,24 +25,6 @@ function numberInput(id, value, min, max, step = 1) {
 
 function button(id, text, className = "btn-quiet") {
   return element("button", {id, type: "button", className, textContent: text});
-}
-
-function save(blob, name) {
-  const url = URL.createObjectURL(blob);
-  const link = element("a", {href: url, download: name});
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 30000);
-}
-
-async function blobRequest(path, options = {}) {
-  const {base, token} = api.connection();
-  const headers = new Headers(options.headers || {});
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-  const response = await fetch(`${base}${path}`, {...options, headers});
-  if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
-  return response.blob();
 }
 
 export function trainingSettings() {
@@ -187,7 +171,7 @@ function libraryPanel() {
         run(load, async () => {
           const model = await downloadLibraryModel(entry, indexUrl, say);
           say(`Uploading ${entry.name} to the server…`);
-          await blobRequest(`/models/full-song/import/${encodeURIComponent(entry.id)}`, {method: "POST", headers: {"Content-Type": "application/octet-stream"}, body: model});
+          await api.request(`/models/full-song/import/${encodeURIComponent(entry.id)}`, {method: "POST", headers: {"Content-Type": "application/octet-stream"}, body: model});
           say(`${entry.name} is on the server as model "${entry.id}".`);
         });
         run(keep, async () => {

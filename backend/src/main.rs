@@ -883,19 +883,13 @@ async fn finalize_dataset_upload(
     }
 }
 
-fn safe_job_id(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 96
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-}
-
 async fn import_full_song_artifact(
     State(s): State<AppState>, headers: HeaderMap, Path(model_id): Path<String>, body: Body,
 ) -> Response {
     if !authorized(&headers, &s.token) {
         return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
     }
-    if model_id.is_empty() || model_id.len() > 96
-        || !model_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+    if !neural_artifact::safe_id(&model_id) {
         return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_ID", "Model ID contains unsupported characters.");
     }
     let bytes = match to_bytes(body, 512 * 1024 * 1024).await {
@@ -928,7 +922,7 @@ async fn download_full_song_model(
     if !authorized(&headers, &s.token) {
         return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
     }
-    if !safe_job_id(&model_id) {
+    if !neural_artifact::safe_id(&model_id) {
         return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_ID", "Invalid model ID.");
     }
     let path = s.dataset_dir.join("models").join("full-song").join(&model_id).join("weights.safetensors");
@@ -959,8 +953,7 @@ async fn validate_full_song_artifact(
     if !authorized(&headers, &s.token) {
         return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
     }
-    if model_id.is_empty() || model_id.len() > 96
-        || !model_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+    if !neural_artifact::safe_id(&model_id) {
         return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_ID", "Model ID contains unsupported characters.");
     }
     let path = s.dataset_dir.join("models").join("full-song").join(&model_id).join("weights.safetensors");
@@ -977,7 +970,7 @@ async fn download_full_song_revision(
     if !authorized(&headers, &s.token) {
         return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
     }
-    if !safe_job_id(&model_id) || !safe_job_id(&job_id) {
+    if !neural_artifact::safe_id(&model_id) || !neural_artifact::safe_id(&job_id) {
         return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_OR_JOB_ID", "Invalid model or job ID.");
     }
     let path = s.dataset_dir.join("models").join("full-song").join(&model_id)

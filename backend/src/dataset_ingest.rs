@@ -320,9 +320,11 @@ fn remove_unshared_sources(root: &Path, manifest: &DatasetManifest) -> Result<us
     for entry in std::fs::read_dir(root.join("manifests"))? {
         let entry = entry?;
         if !entry.file_type()?.is_file() || entry.file_name().to_string_lossy() == own_file { continue; }
-        let other: DatasetManifest = match std::fs::read(entry.path()).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
-            Some(value) => value, None => continue
-        };
+        // A manifest that cannot be read may share audio, so nothing is removed.
+        let other: DatasetManifest = std::fs::read(entry.path())
+            .map_err(anyhow::Error::from)
+            .and_then(|bytes| Ok(serde_json::from_slice(&bytes)?))
+            .map_err(|error| anyhow!("Cannot read {}; no audio was removed: {error}", entry.path().display()))?;
         for item in other.items { shared.insert(item.audio_sha256.to_ascii_lowercase()); }
     }
     let mut removed = 0usize;
@@ -771,6 +773,21 @@ mod tests {
         }
         assert!(delete_dataset(&root, "first").is_err());
         assert!(delete_dataset(&root, "..").is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_unreadable_manifest_stops_deletion() {
+        let root = std::env::temp_dir().join(format!("delete-unreadable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let digest = "a".repeat(64);
+        write_file(&root, "manifests/first.json", test_manifest("first", &[digest.as_str()]).to_string().as_bytes());
+        write_file(&root, "manifests/damaged.json", b"{");
+        write_file(&root, &format!("objects/aa/{digest}"), b"x");
+        assert!(delete_dataset(&root, "first").is_err());
+        assert!(cleanup_trained_dataset_sources(&root, "first").is_err());
+        assert!(root.join(format!("objects/aa/{digest}")).exists());
+        assert!(root.join("manifests/first.json").exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 

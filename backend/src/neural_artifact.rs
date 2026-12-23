@@ -46,7 +46,8 @@ pub struct ArtifactReceipt {
     pub artifact_sha256: String,
 }
 
-fn safe_id(value: &str) -> bool {
+/// The one rule for model and job IDs, which become file names.
+pub(crate) fn safe_id(value: &str) -> bool {
     !value.is_empty() && value.len() <= 96
         && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }

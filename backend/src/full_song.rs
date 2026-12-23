@@ -6,7 +6,8 @@ use crate::{
     codec_runtime, codec_training_data, dataset_ingest,
     dataset_manifest::DatasetManifest,
     generator_architecture::GeneratorConfig,
-    neural_artifact, AppState,
+    neural_artifact::{self, safe_id},
+    AppState,
 };
 use anyhow::{anyhow, Context, Result};
 use axum::{
@@ -66,11 +67,6 @@ macro_rules! json_body {
             Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}")),
         }
     };
-}
-
-fn safe_id(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 96
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 fn invalid_id() -> Response {
