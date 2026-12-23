@@ -13,6 +13,7 @@ mod neural_artifact;
 pub mod neural_runtime;
 pub mod burn_training;
 
+use subtle::ConstantTimeEq;
 use dataset_manifest::DatasetManifest;
 
 use anyhow::{anyhow, Result};
@@ -521,7 +522,7 @@ impl ModelRuntimeRegistry {
 struct AppState {
     model: Arc<RwLock<Model>>,
     gpu: Arc<GpuEngine>,
-    token: Option<String>,
+    token: String,
     path: PathBuf,
     dataset_dir: PathBuf,
     registry: Arc<ModelRegistry>,
@@ -531,15 +532,21 @@ struct AppState {
     training_sessions: Arc<RwLock<HashMap<String, TrainingSession>>>,
 }
 
-fn authorized(headers: &HeaderMap, token: &Option<String>) -> bool {
-    match token {
-        None => true,
-        Some(t) => headers
-            .get("authorization")
-            .and_then(|v| v.to_str().ok())
-            .map(|v| v == format!("Bearer {t}"))
-            .unwrap_or(false),
-    }
+const MIN_API_TOKEN_CHARS: usize = 32;
+
+/// The server never runs without authentication.
+fn require_api_token(value: Option<String>) -> Result<String> {
+    value
+        .filter(|token| token.chars().count() >= MIN_API_TOKEN_CHARS)
+        .ok_or_else(|| anyhow!("API_TOKEN must be set to at least {MIN_API_TOKEN_CHARS} characters."))
+}
+
+fn authorized(headers: &HeaderMap, token: &str) -> bool {
+    headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .is_some_and(|supplied| supplied.as_bytes().ct_eq(token.as_bytes()).into())
 }
 
 async fn validate_dataset_manifest(
@@ -1762,6 +1769,8 @@ async fn generate(
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let token = require_api_token(std::env::var("API_TOKEN").ok())?;
+
     // CUDA initialization is deliberately performed before starting HTTP.
     // No CPU fallback is permitted.
     let gpu = Arc::new(
@@ -1792,7 +1801,7 @@ async fn main() -> Result<()> {
     let state = AppState {
         model: Arc::new(RwLock::new(model)),
         gpu,
-        token: std::env::var("API_TOKEN").ok(),
+        token,
         path,
         dataset_dir: PathBuf::from(&data_dir).join("datasets"),
         registry: Arc::new(ModelRegistry::default()),
@@ -1888,6 +1897,37 @@ async fn main() -> Result<()> {
 }
 
 
+
+#[cfg(test)]
+mod auth_tests {
+    use super::*;
+
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+    fn headers(value: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", value.parse().unwrap());
+        headers
+    }
+
+    #[test]
+    fn refuses_missing_or_short_tokens() {
+        assert!(require_api_token(None).is_err());
+        assert!(require_api_token(Some(String::new())).is_err());
+        assert!(require_api_token(Some(TOKEN[1..].into())).is_err());
+        assert_eq!(require_api_token(Some(TOKEN.into())).unwrap(), TOKEN);
+    }
+
+    #[test]
+    fn accepts_only_the_matching_bearer_token() {
+        assert!(authorized(&headers(&format!("Bearer {TOKEN}")), TOKEN));
+        assert!(!authorized(&HeaderMap::new(), TOKEN));
+        assert!(!authorized(&headers(TOKEN), TOKEN));
+        assert!(!authorized(&headers(&format!("bearer {TOKEN}")), TOKEN));
+        assert!(!authorized(&headers(&format!("Bearer {TOKEN}x")), TOKEN));
+        assert!(!authorized(&headers(&format!("Bearer {}", &TOKEN[1..])), TOKEN));
+    }
+}
 
 #[cfg(test)]
 mod model_runtime_tests {
