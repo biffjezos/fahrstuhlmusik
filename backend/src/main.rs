@@ -534,11 +534,20 @@ struct AppState {
 
 const MIN_API_TOKEN_CHARS: usize = 32;
 
+/// Values published in this repository or its history. They are long enough to
+/// pass the length check, so anyone could use them: never accept them.
+const PUBLISHED_API_TOKENS: [&str; 3] = [
+    "REPLACE_WITH_A_LONG_RANDOM_SECRET",
+    "REPLACE_WITH_A_LONG_RANDOM_APPLICATION_TOKEN",
+    "0123456789abcdef0123456789abcdef",
+];
+
 /// The server never runs without authentication.
 fn require_api_token(value: Option<String>) -> Result<String> {
     value
         .filter(|token| token.chars().count() >= MIN_API_TOKEN_CHARS)
-        .ok_or_else(|| anyhow!("API_TOKEN must be set to at least {MIN_API_TOKEN_CHARS} characters."))
+        .filter(|token| !PUBLISHED_API_TOKENS.contains(&token.as_str()))
+        .ok_or_else(|| anyhow!("API_TOKEN must be a secret of your own with at least {MIN_API_TOKEN_CHARS} characters."))
 }
 
 fn authorized(headers: &HeaderMap, token: &str) -> bool {
@@ -1902,7 +1911,11 @@ async fn main() -> Result<()> {
 mod auth_tests {
     use super::*;
 
-    const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+    /// Generated per run, so no accepted token is written in the repository.
+    fn test_token() -> String {
+        let nanos = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+        format!("{nanos:032x}")
+    }
 
     fn headers(value: &str) -> HeaderMap {
         let mut headers = HeaderMap::new();
@@ -1912,20 +1925,29 @@ mod auth_tests {
 
     #[test]
     fn refuses_missing_or_short_tokens() {
+        let token = test_token();
         assert!(require_api_token(None).is_err());
         assert!(require_api_token(Some(String::new())).is_err());
-        assert!(require_api_token(Some(TOKEN[1..].into())).is_err());
-        assert_eq!(require_api_token(Some(TOKEN.into())).unwrap(), TOKEN);
+        assert!(require_api_token(Some(token[1..].into())).is_err());
+        assert_eq!(require_api_token(Some(token.clone())).unwrap(), token);
+    }
+
+    #[test]
+    fn refuses_published_tokens() {
+        for token in PUBLISHED_API_TOKENS {
+            assert!(require_api_token(Some(token.into())).is_err(), "{token}");
+        }
     }
 
     #[test]
     fn accepts_only_the_matching_bearer_token() {
-        assert!(authorized(&headers(&format!("Bearer {TOKEN}")), TOKEN));
-        assert!(!authorized(&HeaderMap::new(), TOKEN));
-        assert!(!authorized(&headers(TOKEN), TOKEN));
-        assert!(!authorized(&headers(&format!("bearer {TOKEN}")), TOKEN));
-        assert!(!authorized(&headers(&format!("Bearer {TOKEN}x")), TOKEN));
-        assert!(!authorized(&headers(&format!("Bearer {}", &TOKEN[1..])), TOKEN));
+        let token = test_token();
+        assert!(authorized(&headers(&format!("Bearer {token}")), &token));
+        assert!(!authorized(&HeaderMap::new(), &token));
+        assert!(!authorized(&headers(&token), &token));
+        assert!(!authorized(&headers(&format!("bearer {token}")), &token));
+        assert!(!authorized(&headers(&format!("Bearer {token}x")), &token));
+        assert!(!authorized(&headers(&format!("Bearer {}", &token[1..])), &token));
     }
 }
 
