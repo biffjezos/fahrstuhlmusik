@@ -13,6 +13,7 @@ mod neural_artifact;
 mod model_publish;
 mod capabilities;
 mod full_song;
+mod gpu_check;
 
 use subtle::ConstantTimeEq;
 use dataset_manifest::DatasetManifest;
@@ -1399,6 +1400,9 @@ async fn train(
         Ok(value) => value,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "MODEL_SERIALIZATION_FAILED", format!("{error:#}")),
     };
+    let Some(_gpu) = full_song::GpuLease::acquire() else {
+        return api_error(StatusCode::CONFLICT, "GPU_BUSY", "The GPU is busy with another job or check.");
+    };
     if let Err(error) = runtime.train(&s.gpu, &mut weights, &input) {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, "MODEL_TRAINING_FAILED", format!("{} training failed: {error:#}", req.model_type.as_str()));
     }
@@ -1492,6 +1496,9 @@ async fn generate(
     let seconds = req.seconds.unwrap_or(12.0).clamp(2.0, 600.0);
     let temperature = req.temperature.unwrap_or(0.8).clamp(0.1, 2.0);
 
+    let Some(_gpu) = full_song::GpuLease::acquire() else {
+        return api_error(StatusCode::CONFLICT, "GPU_BUSY", "The GPU is busy with another job or check.");
+    };
     let audio = match runtime.generate(&s.gpu, &weights, seconds, temperature) {
         Ok(audio) => audio,
         Err(e) => {
@@ -1604,7 +1611,7 @@ async fn main() -> Result<()> {
     let app = Router::new()
         .route("/health", get(health))
         .route("/model-types", get(model_types))
-        .merge(full_song::routes())
+        .merge(full_song::routes().merge(gpu_check::routes()))
         .route("/models/:id/download", get(download_full_song_model))
         .route("/models/full-song/architecture", get(full_song_architecture))
         .route("/models/full-song/import/:model_id", post(import_full_song_artifact))

@@ -19,6 +19,10 @@ Fahrstuhlmusik is an experimental, GPU-only music-model training workspace.
 
 The template's `ALLOWED_ORIGIN` must exactly match the frontend origin, without a path or trailing slash. `API_TOKEN` is an application secret of at least 32 characters (the server does not start without it), not the Vast.ai account API key. Keep `/app/data` on persistent storage.
 
+## GPU check
+
+**Settings → Check GPUs** tests every NVIDIA card in the server with `hmmly-ml`'s CUDA check and shows a log to copy. It holds the GPU while it runs, so training and generation are refused until it ends or is cancelled. The API is `POST`/`GET /diagnostics/gpu-check` and `POST /diagnostics/gpu-check/cancel`, with the same bearer token as every other call.
+
 ## Dataset and training workflow
 
 1. Select multiple audio/video files in the Datasets workspace.

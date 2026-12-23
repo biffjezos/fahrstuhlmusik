@@ -19,6 +19,7 @@ subtle = "2.6"
 safetensors = "0.8"
 anyhow = "1"
 hound = "3.5"
+hmmly-ml-audio-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "64477a7b475ab0ad60665323d61977605a76400d" }
 hmmly-audio = { git = "https://github.com/biffjezos/hmmly-media", rev = "2f68f9303cb895d215eea3b5d67f8d43d44df680" }
 symphonia = { version = "=0.5.5", features = ["flac", "mp3", "ogg", "vorbis", "wav", "pcm"] }
 

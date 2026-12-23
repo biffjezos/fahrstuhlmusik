@@ -42,6 +42,7 @@ jobs:
           node --check frontend/initialize.js
           node --check frontend/neural.js
           node --check frontend/http.js
+          node --check frontend/gpu-check.js
 
   frontend-wasm:
     name: Frontend WASM Rust Clippy
