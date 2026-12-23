@@ -178,15 +178,14 @@ removes it again. No derivative audio is kept. Preprocessing reads only the
 manifest-declared content-addressed source object and verifies its SHA-256
 before processing.
 
-Version `mono-22050-sinc32-v2` applies these fixed rules:
+Version `mono-22050-hmmly-v3` applies these fixed rules:
 
 - Decode WAV, FLAC, MP3, and Ogg/Vorbis with the packet-streaming Symphonia
   decoder; reject unsupported formats, malformed packets, incomplete frames,
   and non-finite decoded samples.
 - Downmix channels using the arithmetic mean, without per-recording loudness
   normalization or automatic gain.
-- Resample to 22,050 Hz using a 32-tap, Hann-windowed sinc low-pass kernel.
-  The cutoff is reduced for downsampling to suppress aliasing.
+- Resample to 22,050 Hz with the band-limited resampler of `hmmly-audio`.
 - Write mono, signed 16-bit PCM WAV. Output frame count is rounded to the
   nearest integer from the source frame count and sample-rate ratio.
 - Clamp only at final PCM quantization; no peak normalization or compression.
@@ -196,6 +195,10 @@ The decoder processes bounded packets and caps temporary decoded staging at
 recording into memory. Repeated preprocessing of the same source with the same
 version produces the same digest. A future change to coefficients,
 channel policy, quantization or output format must use a new version identifier.
+
+Training input for EnCodec is prepared the same way, with `hmmly-audio`, as
+48 kHz stereo float (mono is copied to both channels). Stored tokens record
+their preprocessing version and are made again when it differs.
 
 This is deterministic technical preprocessing, not a codec/tokenizer or a
 complete model-ready dataset pipeline. Rights review, metadata normalization,
@@ -286,7 +289,7 @@ Install a PyTorch/torchaudio build that matches the host machine (CPU or its ins
 python -m pip install -r backend/python/requirements-codec.txt
 \`\`\`
 
-A training job (`POST /models/full-song/train`) tokenizes every item that has no stored tokens. It decodes each verified source while preserving mono/stereo channel layout, invokes the EnCodec worker (which resamples to 48 kHz and duplicates mono only), and stores versioned \`FSCODEC1\` token containers under
+A training job (`POST /models/full-song/train`) tokenizes every item that has no stored tokens. It decodes each verified source while preserving mono/stereo channel layout, invokes the EnCodec worker (which receives 48 kHz stereo, resampled by the server), and stores versioned \`FSCODEC1\` token containers under
 \`DATA_DIR/datasets/codec-tokens/<dataset-id>/encodec-48khz-6kbps-v1/<digest-prefix>/<digest>.fsc\`.
 Each container has a validated JSON header and little-endian 16-bit codebook indices; per-segment normalization scales and segment frame counts are retained for decoding. The response includes codec identity, source/decoded-codec-input/token digests, code-frame counts, segment counts, object keys, and per-item runtime telemetry. Encode and decode workers report model-load and operation wall time, total worker time, audio duration, real-time factor (operation seconds divided by audio seconds), audio-seconds per wall-second, token frames per second, peak process RSS, and selected device identity. CUDA runs additionally report peak allocated/reserved device memory and GPU utilization when the installed PyTorch backend exposes it; unavailable hardware metrics are null. The dataset response aggregates audio duration, codec operation time, and end-to-end tokenization wall time. These are measurements from actual jobs on the selected deployment, not pre-run benchmark results or codec-selection gates.
 

@@ -116,6 +116,7 @@ pub struct TokenizedAudioReceipt {
     pub item_id: String,
     pub source_sha256: String,
     pub codec_input_sha256: String,
+    pub preprocessing_version: String,
     pub codec: CodecSpec,
     pub segment_count: usize,
     pub token_frame_count: u64,
@@ -260,6 +261,7 @@ fn tokenize_item(
         item_id: item_id.to_owned(),
         source_sha256: source_digest.to_owned(),
         codec_input_sha256: codec_input_digest.to_owned(),
+        preprocessing_version: audio_preprocess::CODEC_INPUT_VERSION.to_owned(),
         codec: spec.clone(),
         segment_count: summary.segment_count,
         token_frame_count: summary.token_frame_count,
@@ -304,12 +306,15 @@ pub fn tokenize_dataset(
         fs::create_dir_all(&staging)?;
         let nonce = WORKER_COUNTER.fetch_add(1, Ordering::Relaxed);
         let codec_input_path = staging.join(format!("codec-input-{}-{nonce}.wav", std::process::id()));
+        let decoded_path = staging.join(format!("decoded-{}-{nonce}.wav", std::process::id()));
         let result = (|| {
-            let decoded = decode_to_float_wav(&source_path, &codec_input_path)
+            let decoded = decode_to_float_wav(&source_path, &decoded_path)
                 .with_context(|| format!("Codec input decoding failed for item '{}'.", item.item_id))?;
             if !matches!(decoded.channels, 1 | 2) {
                 return Err(anyhow!("EnCodec v1 accepts mono or stereo source audio; item '{}' has {} channels. Convert multichannel audio to stereo explicitly before tokenization.", item.item_id, decoded.channels));
             }
+            audio_preprocess::codec_input_wav(&decoded_path, &codec_input_path)
+                .with_context(|| format!("Resampling failed for item '{}'.", item.item_id))?;
             let codec_input_digest = audio_preprocess::sha256_file(&codec_input_path)?;
             tokenize_item(
                 root,
@@ -321,6 +326,7 @@ pub fn tokenize_dataset(
                 &spec,
             ).with_context(|| format!("EnCodec tokenization failed for item '{}'.", item.item_id))
         })();
+        let _ = fs::remove_file(&decoded_path);
         let _ = fs::remove_file(&codec_input_path);
         let receipt = result?;
         fs::write(&receipt_path, serde_json::to_vec(&receipt)?)?;
@@ -336,8 +342,20 @@ pub fn tokenize_dataset(
 }
 
 /// Tokens stored earlier for this exact source audio, if they are intact.
+/// Tokens kept from an earlier run, if they were made from this source with the
+/// current preprocessing and are still intact.
 fn stored_tokens(root: &Path, receipt: &Path, source_digest: &str) -> Option<TokenizedItemRef> {
-    let stored: TokenizedItemRef = serde_json::from_slice(&fs::read(receipt).ok()?).ok()?;
+    #[derive(serde::Deserialize)]
+    struct StoredReceipt {
+        preprocessing_version: String,
+        #[serde(flatten)]
+        item: TokenizedItemRef,
+    }
+    let receipt: StoredReceipt = serde_json::from_slice(&fs::read(receipt).ok()?).ok()?;
+    if receipt.preprocessing_version != audio_preprocess::CODEC_INPUT_VERSION {
+        return None;
+    }
+    let stored = receipt.item;
     let intact = stored.source_sha256.eq_ignore_ascii_case(source_digest)
         && audio_preprocess::sha256_file(&root.join(&stored.token_object_key)).ok()? == stored.token_sha256;
     intact.then_some(stored)
@@ -346,6 +364,30 @@ fn stored_tokens(root: &Path, receipt: &Path, source_digest: &str) -> Option<Tok
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tokens_of_another_preprocessing_version_are_not_reused() {
+        let root = std::env::temp_dir().join(format!("stored-tokens-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("tokens.fsc"), b"tokens").unwrap();
+        let token_digest = audio_preprocess::sha256_file(&root.join("tokens.fsc")).unwrap();
+        let receipt = root.join("item.json");
+        let write = |version: Option<&str>| {
+            let mut value = serde_json::json!({"item_id": "item", "source_sha256": "a",
+                "token_sha256": token_digest, "token_object_key": "tokens.fsc"});
+            if let Some(version) = version {
+                value["preprocessing_version"] = version.into();
+            }
+            fs::write(&receipt, value.to_string()).unwrap();
+        };
+        write(Some(audio_preprocess::CODEC_INPUT_VERSION));
+        assert!(stored_tokens(&root, &receipt, "a").is_some());
+        for stale in [None, Some("older")] {
+            write(stale);
+            assert!(stored_tokens(&root, &receipt, "a").is_none());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn selected_encodec_spec_is_versioned_and_consistent() {

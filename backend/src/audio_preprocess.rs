@@ -1,31 +1,26 @@
 //! Deterministic canonical WAV preprocessing. Source objects are never modified.
 use crate::audio_decode::decode_to_float_wav;
 use anyhow::{anyhow, Result};
+use hmmly_audio::Resampler;
 use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
 use sha2::{Digest, Sha256};
-use std::{collections::VecDeque, fs::File, io::{BufReader, Read}, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
+use std::{fs::File, io::{BufReader, Read}, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
 
 static PREPROCESS_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub const CANONICAL_SAMPLE_RATE: u32 = 22_050;
 pub const CANONICAL_CHANNELS: u16 = 1;
-pub const PREPROCESSING_VERSION: &str = "mono-22050-sinc32-v2";
-const LEFT_TAPS: i64 = 15;
-const RIGHT_TAPS: i64 = 16;
+pub const PREPROCESSING_VERSION: &str = "mono-22050-hmmly-v3";
+/// Frames handed to the resampler at a time.
+const CHUNK_FRAMES: usize = 4096;
+/// The sample rate EnCodec takes; its input is always stereo.
+pub const CODEC_INPUT_SAMPLE_RATE: u32 = 48_000;
+/// Change this whenever `codec_input_wav` would produce different audio:
+/// tokens stored under another version are not reused.
+pub const CODEC_INPUT_VERSION: &str = "stereo-48000-hmmly-v1";
 
-fn sinc(x: f64) -> f64 {
-    if x.abs() < 1e-12 { 1.0 } else { (std::f64::consts::PI * x).sin() / (std::f64::consts::PI * x) }
-}
-
-fn sample_at(ring: &VecDeque<f64>, base: u64, index: i64, first: f64, last: f64, read: u64) -> f64 {
-    if index < 0 { return first; }
-    if index as u64 >= read { return last; }
-    let absolute = index as u64;
-    if absolute < base { first } else { ring[(absolute - base) as usize] }
-}
-
-/// Stream-decode, arithmetic-mean downmix, and windowed-sinc resample to mono 22.05 kHz.
-/// Uses a bounded sample window; output is deterministic for a given source and version.
+/// Stream-decode, arithmetic-mean downmix, and resample to mono 22.05 kHz.
+/// Works in bounded chunks; output is deterministic for a given source and version.
 pub fn canonicalize_wav(source: &Path, destination: &Path) -> Result<(u64, u64)> {
     let mut probe = File::open(source)?;
     let mut magic = [0u8; 8];
@@ -49,7 +44,6 @@ pub fn canonicalize_wav(source: &Path, destination: &Path) -> Result<(u64, u64)>
     }
     let source_frames = reader.duration() as u64;
     if source_frames == 0 { return Err(anyhow!("Source WAV contains no audio frames.")); }
-    let target_frames = ((source_frames as u128 * CANONICAL_SAMPLE_RATE as u128 + spec.sample_rate as u128 / 2) / spec.sample_rate as u128) as u64;
     let scale = 2f64.powi((spec.bits_per_sample.saturating_sub(1)) as i32);
     let mut samples: Box<dyn Iterator<Item = std::result::Result<f64, hound::Error>> + '_> =
         match spec.sample_format {
@@ -61,63 +55,80 @@ pub fn canonicalize_wav(source: &Path, destination: &Path) -> Result<(u64, u64)>
         };
     let output_spec = WavSpec { channels: CANONICAL_CHANNELS, sample_rate: CANONICAL_SAMPLE_RATE, bits_per_sample: 16, sample_format: SampleFormat::Int };
     let mut writer = WavWriter::create(destination, output_spec)?;
-    let ratio = spec.sample_rate as f64 / CANONICAL_SAMPLE_RATE as f64;
-    let cutoff = 0.95 * (CANONICAL_SAMPLE_RATE as f64 / spec.sample_rate as f64).min(1.0);
-    let mut ring = VecDeque::<f64>::new();
-    let mut base = 0u64;
-    let mut input_frames = 0u64;
+    let mut resampler = Resampler::new(spec.sample_rate, CANONICAL_SAMPLE_RATE, 1)?;
     let mut channels = Vec::with_capacity(spec.channels as usize);
-    let mut first = 0.0;
-    let mut last = 0.0;
+    let mut chunk = Vec::with_capacity(CHUNK_FRAMES);
+    let mut input_frames = 0u64;
     let mut output_frames = 0u64;
-    let mut next_position = 0.0f64;
-
+    let mut write = |samples: &[f32]| -> Result<()> {
+        for value in samples {
+            writer.write_sample((f64::from(value.clamp(-1.0, 1.0)) * f64::from(i16::MAX)).round() as i16)?;
+        }
+        output_frames += samples.len() as u64;
+        Ok(())
+    };
     loop {
-        while input_frames < source_frames && (input_frames as f64) <= next_position.floor() + RIGHT_TAPS as f64 {
-            channels.clear();
-            for _ in 0..spec.channels {
-                match samples.next() {
-                    Some(Ok(value)) if value.is_finite() => channels.push(value),
-                    Some(Ok(_)) => return Err(anyhow!("Source WAV contains a non-finite sample.")),
-                    Some(Err(error)) => return Err(anyhow!("Invalid source WAV sample: {error}")),
-                    None if channels.is_empty() => break,
-                    None => return Err(anyhow!("Source WAV ends with an incomplete channel frame.")),
-                }
+        channels.clear();
+        for _ in 0..spec.channels {
+            match samples.next() {
+                Some(Ok(value)) if value.is_finite() => channels.push(value),
+                Some(Ok(_)) => return Err(anyhow!("Source WAV contains a non-finite sample.")),
+                Some(Err(error)) => return Err(anyhow!("Invalid source WAV sample: {error}")),
+                None if channels.is_empty() => break,
+                None => return Err(anyhow!("Source WAV ends with an incomplete channel frame.")),
             }
-            if channels.is_empty() { break; }
-            let mono = channels.iter().sum::<f64>() / spec.channels as f64;
-            if input_frames == 0 { first = mono; }
-            last = mono;
-            ring.push_back(mono);
-            input_frames += 1;
         }
-        if input_frames == 0 { return Err(anyhow!("Source WAV contains no audio frames.")); }
-        if output_frames >= target_frames { break; }
-        let center = next_position.floor() as i64;
-        let mut weighted = 0.0;
-        let mut norm = 0.0;
-        for tap in -LEFT_TAPS..=RIGHT_TAPS {
-            let index = center + tap;
-            let distance = next_position - index as f64;
-            let window_position = (distance / (RIGHT_TAPS + 1) as f64).abs();
-            if window_position >= 1.0 { continue; }
-            let window = 0.5 + 0.5 * (std::f64::consts::PI * window_position).cos();
-            let coefficient = cutoff * sinc(cutoff * distance) * window;
-            let value = sample_at(&ring, base, index, first, last, input_frames);
-            weighted += value * coefficient;
-            norm += coefficient;
+        if channels.is_empty() {
+            break;
         }
-        let value = if norm.abs() > 1e-12 { weighted / norm } else { 0.0 };
-        writer.write_sample((value.clamp(-1.0, 1.0) * i16::MAX as f64).round() as i16)?;
-        output_frames += 1;
-        next_position = output_frames as f64 * ratio;
-        let keep_from = (next_position.floor() as i64 - LEFT_TAPS).max(0) as u64;
-        while base < keep_from && !ring.is_empty() { ring.pop_front(); base += 1; }
-        if input_frames as f64 > next_position.floor() + RIGHT_TAPS as f64 { continue; }
+        chunk.push((channels.iter().sum::<f64>() / spec.channels as f64) as f32);
+        input_frames += 1;
+        if chunk.len() == CHUNK_FRAMES {
+            let planar = resampler.push_interleaved(&chunk)?;
+            write(planar.channel(0).unwrap_or_default())?;
+            chunk.clear();
+        }
     }
-    if input_frames != source_frames { return Err(anyhow!("WAV frame count does not match its header.")); }
+    if input_frames != source_frames {
+        return Err(anyhow!("WAV frame count does not match its header."));
+    }
+    write(resampler.push_interleaved(&chunk)?.channel(0).unwrap_or_default())?;
+    write(resampler.finish().channel(0).unwrap_or_default())?;
     writer.finalize()?;
     Ok((output_frames, std::fs::metadata(destination)?.len()))
+}
+
+/// Resample a mono or stereo float WAV to what EnCodec takes: 48 kHz stereo float.
+pub fn codec_input_wav(source: &Path, destination: &Path) -> Result<()> {
+    let mut reader = WavReader::new(BufReader::new(File::open(source)?))?;
+    let spec = reader.spec();
+    if spec.sample_format != SampleFormat::Float || spec.bits_per_sample != 32 {
+        return Err(anyhow!("Codec input preparation expects a float WAV."));
+    }
+    let channels = usize::from(spec.channels);
+    let mut resampler = Resampler::new(spec.sample_rate, CODEC_INPUT_SAMPLE_RATE, channels)?;
+    let output = WavSpec { channels: 2, sample_rate: CODEC_INPUT_SAMPLE_RATE, bits_per_sample: 32, sample_format: SampleFormat::Float };
+    let mut writer = WavWriter::create(destination, output)?;
+    let mut write = |planar: hmmly_audio::Planar| -> Result<()> {
+        let stereo = planar.into_stereo()?;
+        let (left, right) = (stereo.channel(0).unwrap_or_default(), stereo.channel(1).unwrap_or_default());
+        for (l, r) in left.iter().zip(right) {
+            writer.write_sample(*l)?;
+            writer.write_sample(*r)?;
+        }
+        Ok(())
+    };
+    let mut samples = reader.samples::<f32>();
+    loop {
+        let chunk = samples.by_ref().take(CHUNK_FRAMES * channels).collect::<std::result::Result<Vec<_>, _>>()?;
+        if chunk.is_empty() {
+            break;
+        }
+        write(resampler.push_interleaved(&chunk)?)?;
+    }
+    write(resampler.finish())?;
+    writer.finalize()?;
+    Ok(())
 }
 
 pub fn sha256_file(path: &Path) -> Result<String> {
@@ -177,6 +188,26 @@ pub fn with_canonical_audio<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn codec_input_is_48_khz_stereo() {
+        let root = std::env::temp_dir().join(format!("codec-input-wav-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let (source, output) = (root.join("mono.wav"), root.join("codec.wav"));
+        let spec = WavSpec { channels: 1, sample_rate: 44_100, bits_per_sample: 32, sample_format: SampleFormat::Float };
+        let mut writer = WavWriter::create(&source, spec).unwrap();
+        for _ in 0..44_100 {
+            writer.write_sample(0.25_f32).unwrap();
+        }
+        writer.finalize().unwrap();
+        codec_input_wav(&source, &output).unwrap();
+        let mut reader = WavReader::open(&output).unwrap();
+        assert_eq!((reader.spec().channels, reader.spec().sample_rate), (2, 48_000));
+        assert_eq!(reader.duration(), 48_000);
+        let samples: Vec<f32> = reader.samples::<f32>().map(|sample| sample.unwrap()).collect();
+        assert!(samples.iter().all(|sample| (sample - 0.25).abs() < 1e-3));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn canonicalizes_stereo_44100_to_mono_22050_deterministically() {
         let root = std::env::temp_dir().join(format!("canonical-audio-{}", std::process::id()));

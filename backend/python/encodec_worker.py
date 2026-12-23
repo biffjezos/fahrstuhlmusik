@@ -22,7 +22,6 @@ import numpy as np
 import torch
 import torchaudio
 from encodec import EncodecModel
-from encodec.utils import convert_audio
 
 MAGIC = b"FSCODEC1"
 FORMAT_VERSION = 1
@@ -101,9 +100,9 @@ def encode(args: argparse.Namespace) -> None:
     waveform, source_rate = torchaudio.load(args.input)
     if waveform.numel() == 0:
         raise ValueError("Input audio is empty.")
-    waveform = convert_audio(waveform, source_rate, SAMPLE_RATE, CHANNELS)
-    if waveform.shape[0] != CHANNELS or waveform.shape[1] == 0:
-        raise ValueError("Audio conversion did not produce non-empty stereo audio.")
+    # The server resamples before it calls this worker.
+    if source_rate != SAMPLE_RATE or waveform.shape[0] != CHANNELS:
+        raise ValueError("Codec input must be 48 kHz stereo.")
     cuda_sync(device)
     operation_started = time.perf_counter()
     with torch.inference_mode():
