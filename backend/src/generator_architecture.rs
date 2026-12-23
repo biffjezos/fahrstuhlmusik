@@ -1,6 +1,5 @@
 //! Versioned, device-independent architecture contract for the Full-Song generator.
-//! The Candle reference forward path is implemented in neural_runtime; this
-//! contract does not claim that Burn training or the complete job runtime is ready.
+//! Training and generation on this contract come from hmmly-ml.
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 
@@ -213,7 +212,7 @@ pub fn architecture_report() -> Result<ArchitectureReport> {
         estimated_kv_cache_bytes_batch_1,
         config,
         caveats: vec![
-            "Candle forward primitives exist; Burn training and the complete inference/job runtime remain under implementation.",
+            "Rust training and generation are not available yet; they come from hmmly-ml.",
             "The reference dimensions are a portable starting configuration, not a hardware recommendation.",
             "Memory update and conditioning targets must be represented in codec-specific training examples before training.",
             "Memory and attention cache estimates exclude activations, gradients, optimizer states, and framework overhead.",

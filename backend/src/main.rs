@@ -13,8 +13,6 @@ mod neural_artifact;
 mod model_publish;
 mod capabilities;
 mod full_song;
-pub mod neural_runtime;
-pub mod burn_training;
 
 use subtle::ConstantTimeEq;
 use dataset_manifest::DatasetManifest;
