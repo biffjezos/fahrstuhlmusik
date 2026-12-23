@@ -41,6 +41,10 @@ impl Drop for GpuLease {
     fn drop(&mut self) { GPU_BUSY.store(false, Ordering::Release); }
 }
 
+/// The lease is one per process, so tests that take it run one at a time.
+#[cfg(test)]
+pub(crate) static GPU_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn gpu_busy() -> bool { GPU_BUSY.load(Ordering::Acquire) }
 
 pub fn routes() -> Router<AppState> {
@@ -471,6 +475,7 @@ mod tests {
 
     #[test]
     fn only_one_job_owns_the_gpu() {
+        let _serial = GPU_TESTS.lock().unwrap();
         let lease = GpuLease::acquire().unwrap();
         assert!(GpuLease::acquire().is_none() && gpu_busy());
         drop(lease);

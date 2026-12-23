@@ -116,6 +116,7 @@ mod tests {
 
     #[test]
     fn keeps_lines_unchanged_and_holds_the_gpu_while_running() {
+        let _serial = crate::full_song::GPU_TESTS.lock().unwrap();
         let root = std::env::temp_dir().join(format!("gpu-check-{}", std::process::id()));
         let path = log_path(&root);
         let (go, wait) = std::sync::mpsc::channel::<()>();
