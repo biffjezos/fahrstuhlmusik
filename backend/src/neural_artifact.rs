@@ -130,27 +130,6 @@ pub fn initialize(root: &Path, model_id: &str, config: GeneratorConfig, seed: u6
     result
 }
 
-/// Validate a Full-Song Safetensors artifact and return its F32 flat parameter
-/// vector in the exact order described by the embedded v1 manifest.
-pub fn load_f32_parameters(
-    path: &Path,
-    expected_model_id: Option<&str>,
-) -> Result<(NeuralArtifactManifest, Vec<f32>)> {
-    let manifest = validate(path, expected_model_id)?;
-    let bytes = fs::read(path).with_context(|| format!("Cannot read artifact {}", path.display()))?;
-    let tensors = SafeTensors::deserialize(&bytes).context("Invalid Safetensors tensor payload")?;
-    let tensor = tensors.tensor(TENSOR_NAME)?;
-    let (chunks, remainder) = tensor.data().as_chunks::<4>();
-    if !remainder.is_empty() {
-        return Err(anyhow!("Safetensors F32 parameter payload has a partial trailing value."));
-    }
-    let values = chunks.iter().map(|chunk| f32::from_le_bytes(*chunk)).collect::<Vec<_>>();
-    if values.len() as u64 != manifest.parameter_count {
-        return Err(anyhow!("Safetensors F32 parameter count changed after validation."));
-    }
-    Ok((manifest, values))
-}
-
 pub fn validate(path: &Path, expected_model_id: Option<&str>) -> Result<NeuralArtifactManifest> {
     let size = fs::metadata(path).with_context(|| format!("Cannot stat artifact {}", path.display()))?.len();
     if size == 0 || size > MAX_ARTIFACT_BYTES { return Err(anyhow!("Safetensors artifact size is outside the permitted range.")); }
@@ -160,6 +139,8 @@ pub fn validate(path: &Path, expected_model_id: Option<&str>) -> Result<NeuralAr
         .and_then(|values| values.get(MANIFEST_KEY))
         .ok_or_else(|| anyhow!("Safetensors metadata does not contain the Full-Song manifest."))?;
     let manifest: NeuralArtifactManifest = serde_json::from_str(metadata)?;
+    // The ID comes from an untrusted file and callers build file names from it.
+    if !safe_id(&manifest.model_id) { return Err(anyhow!("Safetensors manifest has an unusable model ID.")); }
     let tensors = SafeTensors::deserialize(&bytes).context("Invalid Safetensors tensor payload")?;
     if manifest.format != "safetensors" || manifest.format_version != FORMAT_VERSION
         || manifest.architecture_id != crate::generator_architecture::ARCHITECTURE_ID
@@ -201,15 +182,25 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         let first = initialize(&root, "seeded-test", small_config(), 42).unwrap();
         let checked = validate(Path::new(&first.artifact_path), Some("seeded-test")).unwrap();
-        let (loaded_manifest, loaded_parameters) = load_f32_parameters(
-            Path::new(&first.artifact_path), Some("seeded-test"),
-        ).unwrap();
-        assert_eq!(loaded_manifest.parameter_count as usize, loaded_parameters.len());
-        assert_eq!(loaded_manifest.payload_sha256, checked.payload_sha256);
         assert_eq!(checked.architecture_id, ARCHITECTURE_ID);
         assert_eq!(checked.parameter_count, first.manifest.parameter_count);
         let second = initialize(&root, "seeded-test", small_config(), 42).unwrap();
         assert_eq!(first.artifact_sha256, second.artifact_sha256);
+        let _ = fs::remove_dir_all(root);
+    }
+    #[test]
+    fn rejects_a_model_id_that_would_leave_its_folder() {
+        let root = std::env::temp_dir().join(format!("full-song-artifact-path-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let receipt = initialize(&root, "path-test", small_config(), 7).unwrap();
+        let original = fs::read(&receipt.artifact_path).unwrap();
+        // The header keeps its length, so only the ID changes.
+        let at = original.windows(9).position(|window| window == b"path-test").unwrap();
+        let mut crafted = original.clone();
+        crafted[at..at + 9].copy_from_slice(b"../x-test");
+        fs::write(&receipt.artifact_path, crafted).unwrap();
+        let error = validate(Path::new(&receipt.artifact_path), None).unwrap_err();
+        assert!(error.to_string().contains("unusable model ID"), "{error}");
         let _ = fs::remove_dir_all(root);
     }
     #[test]

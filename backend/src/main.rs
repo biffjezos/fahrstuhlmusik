@@ -10,10 +10,9 @@ mod generator_architecture;
 mod sequence_packing;
 mod codec_training_data;
 mod neural_artifact;
+mod model_publish;
 mod capabilities;
 mod full_song;
-pub mod neural_runtime;
-pub mod burn_training;
 
 use subtle::ConstantTimeEq;
 use dataset_manifest::DatasetManifest;
@@ -1519,6 +1518,13 @@ async fn generate(
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // A file tool: needs neither a token nor a GPU.
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments.first().is_some_and(|first| first == "add-model") {
+        println!("{}", model_publish::run(&arguments[1..])?);
+        return Ok(());
+    }
+
     let token = require_api_token(std::env::var("API_TOKEN").ok())?;
 
     // CUDA initialization is deliberately performed before starting HTTP.
