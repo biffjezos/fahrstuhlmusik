@@ -178,15 +178,14 @@ removes it again. No derivative audio is kept. Preprocessing reads only the
 manifest-declared content-addressed source object and verifies its SHA-256
 before processing.
 
-Version `mono-22050-sinc32-v2` applies these fixed rules:
+Version `mono-22050-hmmly-v3` applies these fixed rules:
 
 - Decode WAV, FLAC, MP3, and Ogg/Vorbis with the packet-streaming Symphonia
   decoder; reject unsupported formats, malformed packets, incomplete frames,
   and non-finite decoded samples.
 - Downmix channels using the arithmetic mean, without per-recording loudness
   normalization or automatic gain.
-- Resample to 22,050 Hz using a 32-tap, Hann-windowed sinc low-pass kernel.
-  The cutoff is reduced for downsampling to suppress aliasing.
+- Resample to 22,050 Hz with the band-limited resampler of `hmmly-audio`.
 - Write mono, signed 16-bit PCM WAV. Output frame count is rounded to the
   nearest integer from the source frame count and sample-rate ratio.
 - Clamp only at final PCM quantization; no peak normalization or compression.
@@ -196,6 +195,10 @@ The decoder processes bounded packets and caps temporary decoded staging at
 recording into memory. Repeated preprocessing of the same source with the same
 version produces the same digest. A future change to coefficients,
 channel policy, quantization or output format must use a new version identifier.
+
+Training input for EnCodec is prepared the same way, with `hmmly-audio`, as
+48 kHz stereo float (mono is copied to both channels). Tokens stored by earlier
+versions are reused.
 
 This is deterministic technical preprocessing, not a codec/tokenizer or a
 complete model-ready dataset pipeline. Rights review, metadata normalization,

@@ -304,12 +304,15 @@ pub fn tokenize_dataset(
         fs::create_dir_all(&staging)?;
         let nonce = WORKER_COUNTER.fetch_add(1, Ordering::Relaxed);
         let codec_input_path = staging.join(format!("codec-input-{}-{nonce}.wav", std::process::id()));
+        let decoded_path = staging.join(format!("decoded-{}-{nonce}.wav", std::process::id()));
         let result = (|| {
-            let decoded = decode_to_float_wav(&source_path, &codec_input_path)
+            let decoded = decode_to_float_wav(&source_path, &decoded_path)
                 .with_context(|| format!("Codec input decoding failed for item '{}'.", item.item_id))?;
             if !matches!(decoded.channels, 1 | 2) {
                 return Err(anyhow!("EnCodec v1 accepts mono or stereo source audio; item '{}' has {} channels. Convert multichannel audio to stereo explicitly before tokenization.", item.item_id, decoded.channels));
             }
+            audio_preprocess::codec_input_wav(&decoded_path, &codec_input_path)
+                .with_context(|| format!("Resampling failed for item '{}'.", item.item_id))?;
             let codec_input_digest = audio_preprocess::sha256_file(&codec_input_path)?;
             tokenize_item(
                 root,
@@ -321,6 +324,7 @@ pub fn tokenize_dataset(
                 &spec,
             ).with_context(|| format!("EnCodec tokenization failed for item '{}'.", item.item_id))
         })();
+        let _ = fs::remove_file(&decoded_path);
         let _ = fs::remove_file(&codec_input_path);
         let receipt = result?;
         fs::write(&receipt_path, serde_json::to_vec(&receipt)?)?;
