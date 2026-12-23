@@ -30,9 +30,10 @@ use std::{
 static GPU_BUSY: AtomicBool = AtomicBool::new(false);
 static JOB_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-struct GpuLease;
+/// Held by whatever is using the GPU; one holder at a time.
+pub(crate) struct GpuLease;
 impl GpuLease {
-    fn acquire() -> Option<Self> {
+    pub(crate) fn acquire() -> Option<Self> {
         GPU_BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).ok().map(|_| Self)
     }
 }
