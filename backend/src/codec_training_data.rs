@@ -211,7 +211,7 @@ pub fn prepare(root: &Path, manifest: &crate::dataset_manifest::DatasetManifest,
             let local_scales = overlapping_segments.iter()
                 .map(|&index| scales[index]).collect();
             examples.push(TrainingExample {
-                schema_version: SCHEMA_VERSION, architecture_id: "full-song-frame-transformer-v1",
+                schema_version: SCHEMA_VERSION, architecture_id: crate::generator_architecture::ARCHITECTURE_ID,
                 codec_id: "facebook/encodec_48khz", codec_format_version: 1, pad_token_id: PAD_TOKEN,
                 dataset_id: manifest.dataset_id.clone(), item_id: item.item_id.clone(), split: split.clone(),
                 source_sha256: item.audio_sha256.clone(), token_sha256: reference.token_sha256.clone(),
@@ -243,7 +243,7 @@ pub fn prepare(root: &Path, manifest: &crate::dataset_manifest::DatasetManifest,
     }
     writer.flush()?; writer.get_ref().sync_all()?; drop(writer);
     if let Err(error) = fs::rename(&temp, &destination) { let _ = fs::remove_file(&temp); return Err(error.into()); }
-    Ok(PreparedCodecTrainingData { schema_version: SCHEMA_VERSION, architecture_id: "full-song-frame-transformer-v1",
+    Ok(PreparedCodecTrainingData { schema_version: SCHEMA_VERSION, architecture_id: crate::generator_architecture::ARCHITECTURE_ID,
         codec_id: "facebook/encodec_48khz", dataset_id: manifest.dataset_id.clone(),
         item_count: examples.iter().map(|e| e.item_id.as_str()).collect::<std::collections::BTreeSet<_>>().len(),
         example_count: examples.len(), frame_count: frame_total, examples_path: relative_path, examples })

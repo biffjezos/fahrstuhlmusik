@@ -3,7 +3,7 @@
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 
-pub const ARCHITECTURE_ID: &str = "full-song-frame-transformer-v1";
+pub use hmmly_ml_audio::config::ARCHITECTURE_ID;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

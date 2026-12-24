@@ -287,7 +287,7 @@ impl TrainingJob {
     }
 
     /// Publish the finished weights as a revision and as the model's latest.
-    fn publish(&self, model: &hmmly_ml_audio::artifact::FullSongModel, mut outcome: Value) -> Result<()> {
+    fn publish(&self, model: &hmmly_ml_audio::artifact::MusicTransformer, mut outcome: Value) -> Result<()> {
         let revision = self.model_dir().join("revisions").join(&self.job_id);
         fs::create_dir_all(&revision)?;
         let destination = revision.join("weights.safetensors");

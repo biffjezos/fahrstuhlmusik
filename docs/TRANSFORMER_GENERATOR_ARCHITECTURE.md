@@ -25,7 +25,7 @@ The initial portable reference profile is:
 
 | Setting | Value |
 |---|---:|
-| Architecture ID | `full-song-frame-transformer-v1` |
+| Architecture ID | `music-transformer-v1` |
 | Codec | `facebook/encodec_48khz`, format v1 |
 | Sample rate / channels | 48 kHz / stereo |
 | Codec frame rate | 150 frames/s |

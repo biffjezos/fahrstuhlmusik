@@ -1,4 +1,4 @@
-# Transformer model specification (`full-song-frame-transformer-v1`)
+# Transformer model specification (`music-transformer-v1`)
 
 The implementation is `hmmly-ml`'s `hmmly-ml-audio` (CPU reference) and `hmmly-ml-audio-cuda`.
 
