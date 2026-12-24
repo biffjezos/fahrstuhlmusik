@@ -20,20 +20,23 @@ export function tiles(host, values) {
     element("div", {}, [element("small", { textContent: label }), element("strong", { textContent: String(value) })])));
 }
 
-// What the card is doing now; empty if the server cannot tell.
-export async function gpuTiles(server = "train") {
-  let load;
+// What the cards at work are doing now; empty if the server cannot tell.
+export async function gpuTiles(server, cards = []) {
+  let loads;
   try {
-    load = await request("/diagnostics/gpu-load", { server });
+    loads = await request("/diagnostics/gpu-load", { server });
   } catch {
     return [];
   }
   const gigabytes = (bytes) => number(typeof bytes === "number" ? bytes / 1e9 : null, 1);
   const known = (value, unit) => (value === null || value === undefined ? null : `${value}${unit}`);
-  return [
-    ["GPU LOAD", known(load.utilization_percent, " %")],
-    ["GPU MEMORY", load.memory_used_bytes ? `${gigabytes(load.memory_used_bytes)} / ${gigabytes(load.memory_total_bytes)} GB` : null],
-    ["TEMPERATURE", known(load.temperature_celsius, " °C")],
-    ["POWER", known(number(load.power_watts), " W")],
-  ];
+  return loads.filter((load) => cards.includes(load.card)).flatMap((load) => {
+    const own = cards.length > 1 ? `CARD ${load.card} ` : "GPU ";
+    return [
+      [`${own}LOAD`, known(load.utilization_percent, " %")],
+      [`${own}MEMORY`, load.memory_used_bytes ? `${gigabytes(load.memory_used_bytes)} / ${gigabytes(load.memory_total_bytes)} GB` : null],
+      [`${own}TEMPERATURE`, known(load.temperature_celsius, " °C")],
+      [`${own}POWER`, known(number(load.power_watts), " W")],
+    ];
+  });
 }

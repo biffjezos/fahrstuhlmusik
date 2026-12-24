@@ -1,12 +1,14 @@
 // The Spectral model: read recordings in the browser, train and generate.
 import init, { spectrogram } from "./pkg/audio_preprocessor.js";
 import { request } from "./http.js?v=dev";
-import { $, emit, status } from "./ui.js?v=dev";
+import { $, emit, on, status } from "./ui.js?v=dev";
 import { getSettings } from "./settings.js?v=dev";
+import { cardsMissing, chosenCards } from "./cards.js?v=dev";
 
 // A long recording contributes at most this many frames, spread over its length.
 const MAX_FRAMES_PER_FILE = 4000;
 let wasm = null;
+let training = false;
 
 async function spectralFrames(file, context, { sampleRate, fftSize }) {
   const decoded = await context.decodeAudioData(await file.arrayBuffer());
@@ -51,7 +53,8 @@ $("train").addEventListener("click", async () => {
   if (!$("spectralModelId").reportValidity()) return status("trainStatus", "Enter a model name.", true);
   const settings = getSettings();
   const bins = settings.fftSize / 2 + 1;
-  $("train").disabled = true;
+  training = true;
+  showButton();
   $("progress").style.width = "0%";
   let sent = 0;
   try {
@@ -60,6 +63,7 @@ $("train").addEventListener("click", async () => {
     if (total < 2) throw new Error("The recordings are too short: at least two spectral frames are needed.");
     const session = await request("/training-sessions", { method: "POST", json: {
       model_id: $("spectralModelId").value.trim(),
+      card: chosenCards("train")[0],
       preprocessing: { sample_rate: settings.sampleRate, fft_size: settings.fftSize, hop_size: settings.fftSize / 4 },
     } });
     // Split evenly, so that no request is left with a single frame.
@@ -85,6 +89,11 @@ $("train").addEventListener("click", async () => {
   } catch (error) {
     status("trainStatus", `Training failed after ${sent} frames: ${error.message}`, true);
   } finally {
-    $("train").disabled = false;
+    training = false;
+    showButton();
   }
 });
+
+const showButton = () => { $("train").disabled = training || cardsMissing("train"); };
+on("cardschanged", showButton);
+showButton();

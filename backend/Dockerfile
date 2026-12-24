@@ -26,6 +26,9 @@ RUN apt-get update \
         bash curl ca-certificates libvulkan1 \
     && rm -rf /var/lib/apt/lists/*
 
+# Card numbers as nvidia-smi counts them.
+ENV CUDA_DEVICE_ORDER=PCI_BUS_ID
+
 ENV PORT=8080 \
     DATA_DIR=/app/data \
     CLOUDFLARE_TUNNEL=quick

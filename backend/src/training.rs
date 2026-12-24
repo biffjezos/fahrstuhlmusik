@@ -145,18 +145,20 @@ pub(crate) fn run(
 ) -> Result<RunEnd> {
     let started = Instant::now();
     let total = data.train.len();
-    // Every step takes one example; the speed is told in codec tokens.
+    // A step takes a chunk on each card; the speed is told in codec tokens.
     let example_tokens =
         data.train.iter().map(|e| e.input.len()).sum::<usize>() * CODEBOOKS / total.max(1);
     // Set before every step, so that checkpoints and validation do not count.
     let step_started = Cell::new(Instant::now());
     let mut step_time = Duration::ZERO;
-    let mut steps_timed = 0u32;
+    let mut chunks_timed = 0usize;
+    // Chunks of the current epoch before this step.
+    let mut before = 0usize;
     let current = Cell::new(Settings::default().updated(settings().unwrap_or_default()));
     let progress = RefCell::new(json!({
-        "device": "cuda", "completed_steps": 0, "total_steps": null,
+        "device": "cuda", "step": null, "completed_chunks": 0, "total_chunks": null,
         "checkpoint_step": null, "loss": null, "validation_loss": null,
-        "steps_per_epoch": total,
+        "chunks_per_epoch": total,
     }));
     let send = |state: &str| {
         let mut status = progress.borrow().clone();
@@ -206,22 +208,28 @@ pub(crate) fn run(
             &mut |event| {
                 match event {
                     Event::Step {
-                        epoch, done, loss, ..
+                        epoch,
+                        done,
+                        step,
+                        loss,
                     } => {
                         last_in_epoch = done == total;
+                        let chunks = done - before;
+                        before = if last_in_epoch { 0 } else { done };
                         let seconds = step_started.get().elapsed().as_secs_f64();
                         step_time += step_started.get().elapsed();
-                        steps_timed += 1;
+                        chunks_timed += chunks;
                         {
                             let completed = (epoch as usize - 1) * total + done;
                             let all = current.get().epochs as usize * total;
-                            let mean = step_time.as_secs_f64() / f64::from(steps_timed);
+                            // Per chunk, so that steps of fewer chunks count as they should.
+                            let mean = step_time.as_secs_f64() / chunks_timed.max(1) as f64;
                             let mut p = progress.borrow_mut();
                             set_field(&mut p, "step_seconds", json!(seconds));
                             set_field(
                                 &mut p,
                                 "tokens_per_second",
-                                json!(example_tokens as f64 / seconds.max(1e-9)),
+                                json!((example_tokens * chunks) as f64 / seconds.max(1e-9)),
                             );
                             set_field(
                                 &mut p,
@@ -229,8 +237,9 @@ pub(crate) fn run(
                                 json!(mean * all.saturating_sub(completed) as f64),
                             );
                             set_field(&mut p, "epoch", json!(epoch));
-                            set_field(&mut p, "completed_steps", json!(completed));
-                            set_field(&mut p, "total_steps", json!(all));
+                            set_field(&mut p, "step", json!(step));
+                            set_field(&mut p, "completed_chunks", json!(completed));
+                            set_field(&mut p, "total_chunks", json!(all));
                             set_field(&mut p, "loss", json!(loss));
                         }
                         send("running");
@@ -368,10 +377,7 @@ mod tests {
             .any(|(state, _)| state == "validating"));
         let last = states.borrow().last().unwrap().1.clone();
         assert_eq!(
-            (
-                last["completed_steps"].as_u64(),
-                last["checkpoint_step"].as_u64()
-            ),
+            (last["step"].as_u64(), last["checkpoint_step"].as_u64()),
             (Some(1), Some(1))
         );
         // What training saves, the app still accepts.

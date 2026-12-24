@@ -279,6 +279,7 @@ fn tokenize_item(
 pub fn tokenize_dataset(
     root: &Path,
     manifest: &DatasetManifest,
+    card: u32,
     mut progress: impl FnMut(usize) -> bool,
 ) -> Result<Vec<TokenizedItemRef>> {
     manifest
@@ -317,12 +318,14 @@ pub fn tokenize_dataset(
                 let _ = host.set(load_encoder()?);
             }
             if runtime.get().is_none() {
-                let _ = runtime.set(CudaRuntime::new(0).context("Cannot use the GPU.")?);
+                let _ = runtime.set(
+                    CudaRuntime::new(card).with_context(|| format!("Cannot use card {card}."))?,
+                );
             }
             let (Some(runtime), Some(host)) = (runtime.get(), host.get()) else {
                 return Err(anyhow!("No encoder."));
             };
-            let matmul = Matmul::best(runtime)?;
+            let matmul = Matmul::best(std::slice::from_ref(runtime))?;
             encoder = Some(CudaEncodecEncoder::with_matmul(runtime, host, matmul)?);
         }
         let encoder = encoder.as_ref().ok_or_else(|| anyhow!("No encoder."))?;

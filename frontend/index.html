@@ -83,6 +83,7 @@
 <button id="downloadModel" class="btn-outline-custom" type="button" hidden>Download trained model</button>
 <button id="downloadCheckpoint" class="btn-outline-custom" type="button" hidden>Download latest checkpoint</button>
 </div>
+<div class="inline-status" data-cardhint="train"></div>
 <div id="transformerStatus" class="inline-status" role="status"></div>
 <div class="job-metrics" id="transformerJobMetrics"></div>
 <div class="chart" id="lossChart"></div>
@@ -109,6 +110,7 @@
 <label class="field-label" for="spectralModelId">Model name (an existing model is trained further)</label>
 <input type="text" id="spectralModelId" class="form-control dark-input" pattern="[A-Za-z0-9_\-]{1,96}" required data-save>
 <div class="button-row"><button id="train" class="btn-primary-custom" type="button">Train ↗</button></div>
+<div class="inline-status" data-cardhint="train"></div>
 <div id="trainStatus" class="inline-status" role="status">Choose recordings, then press Train.</div>
 <div class="progress custom-progress" aria-hidden="true"><div id="progress" class="progress-bar"></div></div>
 </div>
@@ -132,6 +134,7 @@
 <button id="generateStop" class="btn-danger-quiet" type="button" data-trainer="transformer" disabled>Stop</button>
 <button id="generateSave" class="btn-outline-custom" type="button" disabled>Save audio</button>
 </div>
+<div class="inline-status" data-cardhint="generate"></div>
 <div data-trainer="transformer">
 <div id="transformerGenerateStatus" class="inline-status" role="status"></div>
 <div class="job-metrics" id="transformerGenerateMetrics"></div>
@@ -169,6 +172,8 @@
 <div><label class="field-label" for="backendToken">API token</label><input id="backendToken" class="form-control dark-input" type="password" autocomplete="new-password"></div>
 </div>
 <div id="connectionStatus" class="inline-status" role="status">No backend configured.</div>
+<span class="field-label mt-2">Graphics cards for training</span>
+<div class="mb-3" data-cards="train"></div>
 <h3>Generation server</h3>
 <p class="panel-description">Leave empty to generate on the training server.</p>
 <div class="form-grid">
@@ -176,6 +181,8 @@
 <div><label class="field-label" for="generationToken">API token</label><input id="generationToken" class="form-control dark-input" type="password" autocomplete="new-password"></div>
 </div>
 <div id="generationConnectionStatus" class="inline-status" role="status"></div>
+<span class="field-label mt-2">Graphics card for generation</span>
+<div data-cards="generate"></div>
 </div>
 <div id="trainerSettings"></div>
 <div class="settings-actions" data-trainer="spectral"><button id="resetSettings" class="btn-outline-custom" type="button">Restore defaults</button></div>

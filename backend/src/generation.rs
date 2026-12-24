@@ -7,13 +7,13 @@
 //! runs. If nobody fetches it any more, it stops and frees the GPU.
 use crate::{
     capabilities::{self, Work},
+    cards::{self, Lease},
     http::api_error,
     jobs::{Kind, Run},
     model_store,
     neural_artifact::{self, safe_id},
     training::replace,
-    transformer::{self, GpuLease},
-    AppState,
+    transformer, AppState,
 };
 use anyhow::{anyhow, Context, Result};
 use axum::{
@@ -76,6 +76,7 @@ struct Output {
     started: Instant,
     waited: Duration,
     matmul: &'static str,
+    card: u32,
     run: Run,
 }
 
@@ -105,6 +106,7 @@ impl Output {
             "tokens_per_second": report.tokens_per_second,
             "realtime_factor": report.realtime_factor,
             "matmul": self.matmul,
+            "card": self.card,
         })
     }
 
@@ -203,13 +205,18 @@ fn load_model(path: &FsPath) -> Result<MusicTransformer> {
     Ok(artifact::load(BufReader::new(file))?)
 }
 
-fn run(model_path: &FsPath, options: GenerateOptions, output: &mut Output) -> Result<()> {
+fn run(
+    model_path: &FsPath,
+    card: u32,
+    options: GenerateOptions,
+    output: &mut Output,
+) -> Result<()> {
     let model = load_model(model_path)?;
     let decoder = EncodecDecoder::load(BufReader::new(
         fs::File::open(encodec_weights()).context("Cannot open the EnCodec weights.")?,
     ))?;
-    let runtime = CudaRuntime::new(0)?;
-    let matmul = Matmul::best(&runtime)?;
+    let runtime = CudaRuntime::new(card)?;
+    let matmul = Matmul::best(std::slice::from_ref(&runtime))?;
     let decoder = CudaEncodecDecoder::with_matmul(&runtime, &decoder, matmul)?;
     output.matmul = matmul.name();
     let mut engine = CudaEngine::with_matmul(&runtime, &model, matmul)?;
@@ -225,6 +232,8 @@ fn run(model_path: &FsPath, options: GenerateOptions, output: &mut Output) -> Re
 #[serde(deny_unknown_fields)]
 struct GenerateRequest {
     model_id: String,
+    /// The card that generates.
+    card: u32,
     /// 0 generates until cancelled.
     seconds: u32,
     temperature: f32,
@@ -283,6 +292,11 @@ async fn start(
     if !safe_id(&request.model_id) {
         return transformer::invalid_id();
     }
+    let card = request.card;
+    let chosen = match cards::chosen(cards::detected(), &[card]) {
+        Ok(chosen) => chosen,
+        Err(message) => return cards::invalid(message),
+    };
     let model_path = match model_store::file(&s.dataset_dir, &request.model_id) {
         Ok(path) => path,
         Err(_) => return transformer::invalid_id(),
@@ -290,11 +304,9 @@ async fn start(
     let artifact = model_path.clone();
     let checked = tokio::task::spawn_blocking(move || {
         let manifest = neural_artifact::validate(&artifact, None)?;
-        capabilities::check_fits(
-            capabilities::detect_gpu().as_ref(),
-            &manifest.config,
-            Work::Generate,
-        )
+        chosen
+            .iter()
+            .try_for_each(|card| capabilities::check_fits(card, &manifest.config, Work::Generate))
     })
     .await;
     match checked {
@@ -314,8 +326,9 @@ async fn start(
             )
         }
     }
-    let Some(lease) = GpuLease::acquire() else {
-        return transformer::gpu_busy_response();
+    let lease = match Lease::acquire(&[card]) {
+        Ok(lease) => lease,
+        Err(card) => return cards::busy_response(card),
     };
     let jobs = jobs_dir(&s);
     let job_id = transformer::new_id("song");
@@ -326,9 +339,11 @@ async fn start(
         }
         let directory = jobs.join(&job_id);
         fs::create_dir_all(&directory)?;
-        let run = s
-            .jobs
-            .start(Kind::Song, &job_id, json!({"seed": options.seed}))?;
+        let run = s.jobs.start(
+            Kind::Song,
+            &job_id,
+            json!({"seed": options.seed, "card": card}),
+        )?;
         let output = Output {
             directory,
             segments: 0,
@@ -339,6 +354,7 @@ async fn start(
             started: Instant::now(),
             waited: Duration::ZERO,
             matmul: "",
+            card,
             run,
         };
         output.run.begin()?;
@@ -357,7 +373,7 @@ async fn start(
     };
     tokio::task::spawn_blocking(move || {
         let _lease = lease;
-        let result = run(&model_path, options, &mut output);
+        let result = run(&model_path, card, options, &mut output);
         let recorded = output.finish(options.seed, result);
         if let Err(error) = recorded {
             eprintln!("Cannot record the generation result: {error:#}");
@@ -458,6 +474,7 @@ mod tests {
             frames: 0,
             started: Instant::now(),
             waited: Duration::ZERO,
+            card: 0,
             matmul: "",
             run: jobs.start(Kind::Song, "s", json!({})).unwrap(),
         };

@@ -2,6 +2,7 @@
 //! with hmmly-ml; one job owns the GPU at a time.
 use crate::{
     capabilities::{self, Work},
+    cards::{self, Lease},
     codec_runtime, codec_training_data, dataset_ingest,
     dataset_manifest::DatasetManifest,
     generator_architecture::{GeneratorConfig, Shape},
@@ -28,35 +29,10 @@ use serde_json::{json, Value};
 use std::{
     fs,
     path::{Path as FsPath, PathBuf},
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
-static GPU_BUSY: AtomicBool = AtomicBool::new(false);
 static JOB_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-/// Held by whatever is using the GPU; one holder at a time.
-pub(crate) struct GpuLease;
-impl GpuLease {
-    pub(crate) fn acquire() -> Option<Self> {
-        GPU_BUSY
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .ok()
-            .map(|_| Self)
-    }
-}
-impl Drop for GpuLease {
-    fn drop(&mut self) {
-        GPU_BUSY.store(false, Ordering::Release);
-    }
-}
-
-/// The lease is one per process, so tests that take it run one at a time.
-#[cfg(test)]
-pub(crate) static GPU_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-pub fn gpu_busy() -> bool {
-    GPU_BUSY.load(Ordering::Acquire)
-}
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -93,14 +69,6 @@ pub(crate) fn invalid_id() -> Response {
         StatusCode::BAD_REQUEST,
         "INVALID_ID",
         "IDs use letters, digits, '-' and '_' only.",
-    )
-}
-
-pub(crate) fn gpu_busy_response() -> Response {
-    api_error(
-        StatusCode::CONFLICT,
-        "GPU_BUSY",
-        "The GPU is busy with another training job. Cancel it or wait.",
     )
 }
 
@@ -184,7 +152,7 @@ async fn initialize(
     let root = s.dataset_dir.clone();
     let result = tokio::task::spawn_blocking(move || {
         config.validate()?;
-        capabilities::check_fits(capabilities::detect_gpu().as_ref(), &config, Work::Train)?;
+        capabilities::check_fits_any(&cards::listed(cards::detected()), &config, Work::Train)?;
         neural_artifact::initialize(&root, &request.model_id, config, request.seed)
     })
     .await;
@@ -238,6 +206,8 @@ impl TrainingSettings {
 struct TrainingRequest {
     model_id: String,
     dataset_id: String,
+    /// The cards to train on, each computing one chunk of a step.
+    cards: Vec<u32>,
     #[serde(default)]
     resume: bool,
     #[serde(default)]
@@ -254,6 +224,7 @@ struct TrainingJob {
     manifest: DatasetManifest,
     resume: bool,
     settings: TrainingSettings,
+    cards: Vec<u32>,
     run: Run,
 }
 
@@ -271,6 +242,7 @@ impl TrainingJob {
         let mut status = json!({
             "state": state, "job_id": self.job_id, "model_id": self.model_id,
             "dataset_id": self.manifest.dataset_id, "settings": self.settings,
+            "cards": self.cards,
         });
         if let (Some(target), Value::Object(extra)) = (status.as_object_mut(), extra) {
             target.extend(extra);
@@ -280,10 +252,7 @@ impl TrainingJob {
 
     fn status(&self, state: &str, extra: Value) {
         let status = self.record(state, extra);
-        let step = status
-            .get("completed_steps")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
+        let step = status.get("step").and_then(Value::as_u64).unwrap_or(0);
         if let Err(error) = self.run.report(step, status) {
             eprintln!("Cannot record the training status: {error:#}");
         }
@@ -292,7 +261,8 @@ impl TrainingJob {
     /// Tokenize new items and pack the examples for the current manifest.
     fn prepare(&self) -> Result<Vec<codec_training_data::TrainingExample>> {
         let total = self.manifest.items.len();
-        let items = codec_runtime::tokenize_dataset(&self.root, &self.manifest, |done| {
+        let card = *self.cards.first().context("No card was chosen.")?;
+        let items = codec_runtime::tokenize_dataset(&self.root, &self.manifest, card, |done| {
             self.status(
                 "preparing",
                 json!({"items_done": done, "items_total": total}),
@@ -330,9 +300,13 @@ impl TrainingJob {
             ));
         }
         model.set_decode_scale(training::decode_scale(prepared))?;
-        let runtime = CudaRuntime::new(0).context("Cannot use the GPU.")?;
-        let matmul = Matmul::best(&runtime)?;
-        let mut engine = CudaTrainer::with_matmul(&runtime, model, optimizer, matmul)?;
+        let runtimes = self
+            .cards
+            .iter()
+            .map(|&card| CudaRuntime::new(card).with_context(|| format!("Cannot use card {card}.")))
+            .collect::<Result<Vec<_>>>()?;
+        let matmul = Matmul::best(&runtimes)?;
+        let mut engine = CudaTrainer::with_matmul(&runtimes, model, optimizer, matmul)?;
         let end = training::run(
             &mut engine,
             Data {
@@ -353,7 +327,7 @@ impl TrainingJob {
                 let steps = engine.steps();
                 self.publish(
                     engine.snapshot()?.0,
-                    json!({"completed_steps": steps, "validation_loss": validation_loss}),
+                    json!({"step": steps, "validation_loss": validation_loss}),
                 )
             }
         }
@@ -412,6 +386,10 @@ async fn start_training(
     payload: std::result::Result<Json<TrainingRequest>, JsonRejection>,
 ) -> Response {
     let request = json_body!(payload);
+    let chosen = match cards::chosen(cards::detected(), &request.cards) {
+        Ok(chosen) => chosen,
+        Err(message) => return cards::invalid(message),
+    };
     let guard = s.dataset_lock.clone().read_owned().await;
     if let Err(error) = request.settings.validate() {
         return api_error(
@@ -444,8 +422,9 @@ async fn start_training(
             error.to_string(),
         );
     }
-    let Some(lease) = GpuLease::acquire() else {
-        return gpu_busy_response();
+    let lease = match Lease::acquire(&request.cards) {
+        Ok(lease) => lease,
+        Err(card) => return cards::busy_response(card),
     };
     if job_id.len() > jobs::MAX_NAME_BYTES {
         return api_error(
@@ -466,7 +445,9 @@ async fn start_training(
         if u64::from(manifest.config.chunk_frames) < chunk || u64::from(manifest.config.context_frames) <= chunk {
             return Err(anyhow!("Training needs chunk_frames of at least {chunk} and more context_frames than that."));
         }
-        capabilities::check_fits(capabilities::detect_gpu().as_ref(), &manifest.config, Work::Train)
+        chosen
+            .iter()
+            .try_for_each(|card| capabilities::check_fits(card, &manifest.config, Work::Train))
     }).await;
     match checked {
         Ok(Ok(())) => {}
@@ -506,6 +487,7 @@ async fn start_training(
             let queued = json!({
                 "job_id": job_id, "model_id": request.model_id,
                 "dataset_id": manifest.dataset_id, "settings": request.settings,
+                "cards": request.cards,
             });
             s.jobs.start(jobs::Kind::Training, &job_id, queued)
         });
@@ -527,6 +509,7 @@ async fn start_training(
         manifest,
         resume: request.resume,
         settings: request.settings,
+        cards: request.cards,
         run,
     };
     tokio::task::spawn_blocking(move || {
@@ -693,21 +676,12 @@ mod tests {
         assert!(settings.validate().is_err());
         assert!(serde_json::from_value::<SettingsUpdate>(json!({"hidden_size": 2})).is_err());
         let request: TrainingRequest = serde_json::from_value(
-            json!({"model_id": "m", "dataset_id": "d", "checkpoint_every": 5}),
+            json!({"model_id": "m", "dataset_id": "d", "cards": [0], "checkpoint_every": 5}),
         )
         .unwrap();
         assert_eq!(
             (request.settings.checkpoint_every, request.settings.epochs),
             (5, 1)
         );
-    }
-
-    #[test]
-    fn only_one_job_owns_the_gpu() {
-        let _serial = GPU_TESTS.lock().unwrap();
-        let lease = GpuLease::acquire().unwrap();
-        assert!(GpuLease::acquire().is_none() && gpu_busy());
-        drop(lease);
-        assert!(!gpu_busy());
     }
 }

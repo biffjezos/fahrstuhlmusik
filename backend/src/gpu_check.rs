@@ -1,6 +1,11 @@
 //! The installed-GPU check: runs hmmly-ml's CUDA check on every card and keeps
 //! its result lines, unchanged, as one log entry. The client sends no input.
-use crate::{capabilities, http::api_error, transformer::GpuLease, AppState};
+use crate::{
+    capabilities,
+    cards::{self, Lease},
+    http::api_error,
+    AppState,
+};
 use axum::{
     extract::State,
     http::StatusCode,
@@ -44,7 +49,7 @@ fn set_passed(value: Option<bool>) {
 /// Run `check` on its own thread, holding the GPU until it returns. Its lines
 /// replace the previous log entry.
 fn run(
-    lease: GpuLease,
+    lease: Lease,
     path: PathBuf,
     check: impl FnOnce(&AtomicBool, &mut dyn FnMut(&str)) -> bool + Send + 'static,
 ) -> std::io::Result<std::thread::JoinHandle<()>> {
@@ -77,12 +82,8 @@ fn run(
 }
 
 async fn start(State(state): State<AppState>) -> Response {
-    let Some(lease) = GpuLease::acquire() else {
-        return api_error(
-            StatusCode::CONFLICT,
-            "GPU_BUSY",
-            "The GPU is busy with another job or check.",
-        );
+    let Some(lease) = Lease::all() else {
+        return cards::any_busy_response();
     };
     let started = run(lease, log_path(&state.dataset_dir), |cancel, log| {
         hmmly_ml_audio_cuda::check::check_all(cancel, log).passed()
@@ -107,7 +108,7 @@ async fn report(State(state): State<AppState>) -> Response {
     Json(json!({"running": running, "passed": passed, "log": log})).into_response()
 }
 
-/// Utilization, memory, temperature and power of the card in use.
+/// Utilization, memory, temperature and power of every card.
 async fn load() -> Response {
     match tokio::task::spawn_blocking(capabilities::gpu_load).await {
         Ok(Some(load)) => Json(load).into_response(),
@@ -130,17 +131,17 @@ mod tests {
 
     #[test]
     fn keeps_lines_unchanged_and_holds_the_gpu_while_running() {
-        let _serial = crate::transformer::GPU_TESTS.lock().unwrap();
+        let _serial = crate::cards::GPU_TESTS.lock().unwrap();
         let root = std::env::temp_dir().join(format!("gpu-check-{}", std::process::id()));
         let path = log_path(&root);
         let (go, wait) = std::sync::mpsc::channel::<()>();
-        let lease = GpuLease::acquire().expect("GPU is free");
+        let lease = Lease::all().expect("GPU is free");
         let thread = run(lease, path.clone(), move |_, log| {
             log("card 0: example  PASS");
             wait.recv().is_ok()
         })
         .unwrap();
-        assert!(GpuLease::acquire().is_none());
+        assert!(Lease::all().is_none());
         go.send(()).unwrap();
         thread.join().unwrap();
         assert_eq!(
@@ -148,7 +149,7 @@ mod tests {
             "card 0: example  PASS\n"
         );
         assert_eq!(*PASSED.lock().unwrap(), Some(true));
-        assert!(GpuLease::acquire().is_some());
+        assert!(Lease::all().is_some());
         fs::remove_dir_all(root).unwrap();
     }
 }

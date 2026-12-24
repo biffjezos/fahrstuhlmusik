@@ -1,9 +1,8 @@
 //! The server's model routes. None of them knows a model type.
 use crate::{
+    cards::{self, Lease},
     http::{api_error, MAX_BODY_BYTES},
-    model_store,
-    transformer::GpuLease,
-    AppState,
+    model_store, AppState,
 };
 use anyhow::Result;
 use axum::{
@@ -147,12 +146,8 @@ async fn copy(
 
 async fn remove(State(s): State<AppState>, Path(id): Path<String>) -> Response {
     // A running job writes into its model's folder.
-    let Some(_gpu) = GpuLease::acquire() else {
-        return api_error(
-            StatusCode::CONFLICT,
-            "GPU_BUSY",
-            "Wait until the running job has finished.",
-        );
+    let Some(_cards) = Lease::all() else {
+        return cards::any_busy_response();
     };
     let root = s.dataset_dir.clone();
     let deleted = blocking("MODEL_NOT_FOUND", StatusCode::NOT_FOUND, move || {
