@@ -69,7 +69,10 @@ pub(crate) fn load_model(path: &Path) -> Result<MusicTransformer> {
 }
 
 /// Writes through a temporary file, so a reader never sees half of one.
-pub(crate) fn replace(path: &Path, write: impl FnOnce(&mut BufWriter<File>) -> Result<()>) -> Result<()> {
+pub(crate) fn replace(
+    path: &Path,
+    write: impl FnOnce(&mut BufWriter<File>) -> Result<()>,
+) -> Result<()> {
     let temporary = path.with_extension("tmp");
     let mut sink = BufWriter::new(File::create(&temporary)?);
     write(&mut sink)?;
@@ -95,27 +98,35 @@ pub(crate) fn starting_point<O>(
     }
     let step = latest_step(job).context("This job has no checkpoint.")?;
     let model = load_model(&checkpoint_file(job, step))?;
-    let state = File::open(optimizer_file(job, step)).context("Cannot open the optimizer state.")?;
+    let state =
+        File::open(optimizer_file(job, step)).context("Cannot open the optimizer state.")?;
     let optimizer = load_optimizer(&model, BufReader::new(state))?;
     Ok((model, Some(optimizer)))
 }
 
 /// The examples of one split, as hmmly-ml takes them.
 pub(crate) fn examples(prepared: &[TrainingExample], split: &str) -> Result<Vec<Example>> {
-    prepared.iter().filter(|e| e.split == split).map(|e| {
-        Ok(Example {
-            item_id: e.item_id.clone(),
-            chunk_index: u32::try_from(e.chunk_index).map_err(|_| anyhow!("Too many chunks in one recording."))?,
-            input: e.input_ids.clone(),
-            labels: e.labels.clone(),
-            mask: e.loss_mask.iter().map(|&m| m != 0).collect(),
+    prepared
+        .iter()
+        .filter(|e| e.split == split)
+        .map(|e| {
+            Ok(Example {
+                item_id: e.item_id.clone(),
+                chunk_index: u32::try_from(e.chunk_index)
+                    .map_err(|_| anyhow!("Too many chunks in one recording."))?,
+                input: e.input_ids.clone(),
+                labels: e.labels.clone(),
+                mask: e.loss_mask.iter().map(|&m| m != 0).collect(),
+            })
         })
-    }).collect()
+        .collect()
 }
 
 /// The scale to decode the trained model's audio with.
 pub(crate) fn decode_scale(prepared: &[TrainingExample]) -> f32 {
-    let scales: Vec<f32> = prepared.iter().filter(|e| e.split == "train")
+    let scales: Vec<f32> = prepared
+        .iter()
+        .filter(|e| e.split == "train")
         .flat_map(|e| e.segment_scales.iter().map(|&s| s as f32))
         .collect();
     train::decode_scale(&scales)
@@ -140,10 +151,18 @@ pub(crate) fn run(
     let send = |state: &str| {
         let mut status = progress.borrow().clone();
         let now = current.get();
-        status["settings"] = json!({
-            "epochs": now.epochs, "learning_rate": now.learning_rate, "checkpoint_every": now.checkpoint_every,
-        });
-        status["elapsed_seconds"] = json!(started.elapsed().as_secs_f64());
+        set_field(
+            &mut status,
+            "settings",
+            json!({
+                "epochs": now.epochs, "learning_rate": now.learning_rate, "checkpoint_every": now.checkpoint_every,
+            }),
+        );
+        set_field(
+            &mut status,
+            "elapsed_seconds",
+            json!(started.elapsed().as_secs_f64()),
+        );
         report(state, status);
     };
     let cancel = AtomicBool::new(job.join("cancel").exists());
@@ -165,32 +184,56 @@ pub(crate) fn run(
             engine,
             data,
             &mut || {
-                current.set(current.get().updated(settings().unwrap_or_else(|| current.get())));
+                current.set(
+                    current
+                        .get()
+                        .updated(settings().unwrap_or_else(|| current.get())),
+                );
                 current.get()
             },
             &cancel,
             &mut |event| {
                 match event {
-                    Event::Step { epoch, done, loss, .. } => {
+                    Event::Step {
+                        epoch, done, loss, ..
+                    } => {
                         last_in_epoch = done == total;
                         {
                             let mut p = progress.borrow_mut();
-                            p["epoch"] = json!(epoch);
-                            p["completed_steps"] = json!((epoch as usize - 1) * total + done);
-                            p["total_steps"] = json!(current.get().epochs as usize * total);
-                            p["loss"] = json!(loss);
+                            set_field(&mut p, "epoch", json!(epoch));
+                            set_field(
+                                &mut p,
+                                "completed_steps",
+                                json!((epoch as usize - 1) * total + done),
+                            );
+                            set_field(
+                                &mut p,
+                                "total_steps",
+                                json!(current.get().epochs as usize * total),
+                            );
+                            set_field(&mut p, "loss", json!(loss));
                         }
                         send("running");
                     }
                     Event::Checkpoint { model, optimizer } => {
-                        save_checkpoint(job, optimizer.step, model, |sink| Ok(train::save_optimizer(optimizer, model, sink)?))
-                            .map_err(|e| format!("Could not save a checkpoint: {e:#}"))?;
-                        progress.borrow_mut()["checkpoint_step"] = json!(optimizer.step);
-                        send(if last_in_epoch { "validating" } else { "running" });
+                        save_checkpoint(job, optimizer.step, model, |sink| {
+                            Ok(train::save_optimizer(optimizer, model, sink)?)
+                        })
+                        .map_err(|e| format!("Could not save a checkpoint: {e:#}"))?;
+                        set_field(
+                            &mut progress.borrow_mut(),
+                            "checkpoint_step",
+                            json!(optimizer.step),
+                        );
+                        send(if last_in_epoch {
+                            "validating"
+                        } else {
+                            "running"
+                        });
                     }
                     Event::Validated { loss, .. } => {
                         last_in_epoch = false;
-                        progress.borrow_mut()["validation_loss"] = json!(loss);
+                        set_field(&mut progress.borrow_mut(), "validation_loss", json!(loss));
                         send("running");
                     }
                 }
@@ -214,6 +257,13 @@ impl Drop for Finished<'_> {
     }
 }
 
+/// Set `key` of a JSON object.
+pub(crate) fn set_field(object: &mut Value, key: &str, value: Value) {
+    if let Some(fields) = object.as_object_mut() {
+        fields.insert(key.to_owned(), value);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,47 +277,93 @@ mod tests {
         let _ = fs::remove_dir_all(&job);
         fs::create_dir_all(&job).unwrap();
         let config = GeneratorConfig {
-            layers: 2, hidden_size: 128, attention_heads: 4, feed_forward_size: 128,
-            context_frames: 32, chunk_frames: 8, memory_tokens: 2, ..GeneratorConfig::default()
+            layers: 2,
+            hidden_size: 128,
+            attention_heads: 4,
+            feed_forward_size: 128,
+            context_frames: 32,
+            chunk_frames: 8,
+            memory_tokens: 2,
+            ..GeneratorConfig::default()
         };
         // A model the app initialized, as a job finds it.
         crate::neural_artifact::initialize(&job, "tiny", config, 3).unwrap();
         let weights = job.join("models/transformer/tiny/weights.safetensors");
         let example = |split: &str| TrainingExample {
-            split: split.to_owned(), item_id: "a".to_owned(), chunk_index: 0,
-            input_ids: std::iter::once([1024; 4]).chain([[5, 6, 7, 8]; 8]).collect(),
-            labels: [[5, 6, 7, 8]; 9].to_vec(), loss_mask: vec![1, 1, 1, 1, 1, 1, 1, 1, 0],
-            segment_scales: vec![0.25], ..TrainingExample::default()
+            split: split.to_owned(),
+            item_id: "a".to_owned(),
+            chunk_index: 0,
+            input_ids: std::iter::once([1024; 4])
+                .chain([[5, 6, 7, 8]; 8])
+                .collect(),
+            labels: [[5, 6, 7, 8]; 9].to_vec(),
+            loss_mask: vec![1, 1, 1, 1, 1, 1, 1, 1, 0],
+            segment_scales: vec![0.25],
+            ..TrainingExample::default()
         };
         let prepared = [example("train"), example("validation")];
         assert_eq!(decode_scale(&prepared), 0.25);
-        let split = (examples(&prepared, "train").unwrap(), examples(&prepared, "validation").unwrap());
-        let data = Data { train: &split.0, validation: &split.1 };
+        let split = (
+            examples(&prepared, "train").unwrap(),
+            examples(&prepared, "validation").unwrap(),
+        );
+        let data = Data {
+            train: &split.0,
+            validation: &split.1,
+        };
         let states = RefCell::new(Vec::new());
         let go = |engine: &mut CpuTrainer, epochs| {
             run(
-                engine, data, &job,
-                || Some(Settings { epochs, learning_rate: 1e-3, checkpoint_every: 100 }),
+                engine,
+                data,
+                &job,
+                || {
+                    Some(Settings {
+                        epochs,
+                        learning_rate: 1e-3,
+                        checkpoint_every: 100,
+                    })
+                },
                 |state, status| states.borrow_mut().push((state.to_owned(), status)),
-            ).unwrap()
+            )
+            .unwrap()
         };
         let load = |model: &MusicTransformer, source| Ok(train::load_optimizer(model, source)?);
 
         assert!(!can_resume(&job));
         let (model, optimizer) = starting_point(&weights, &job, false, load).unwrap();
         let mut engine = CpuTrainer::new(model, optimizer).unwrap();
-        let RunEnd::Completed { validation_loss: first } = go(&mut engine, 1) else { panic!("cancelled") };
+        let RunEnd::Completed {
+            validation_loss: first,
+        } = go(&mut engine, 1)
+        else {
+            panic!("cancelled")
+        };
         assert!(can_resume(&job));
-        assert!(states.borrow().iter().any(|(state, _)| state == "validating"));
+        assert!(states
+            .borrow()
+            .iter()
+            .any(|(state, _)| state == "validating"));
         let last = states.borrow().last().unwrap().1.clone();
-        assert_eq!((last["completed_steps"].as_u64(), last["checkpoint_step"].as_u64()), (Some(1), Some(1)));
+        assert_eq!(
+            (
+                last["completed_steps"].as_u64(),
+                last["checkpoint_step"].as_u64()
+            ),
+            (Some(1), Some(1))
+        );
         // What training saves, the app still accepts.
         crate::neural_artifact::validate(&checkpoint_path(&job).unwrap(), Some("tiny")).unwrap();
 
         let (model, optimizer) = starting_point(&weights, &job, true, load).unwrap();
         let mut engine = CpuTrainer::new(model, optimizer).unwrap();
         assert_eq!(engine.steps(), 1);
-        let RunEnd::Completed { validation_loss: second } = go(&mut engine, 2) else { panic!("cancelled") };
+        let RunEnd::Completed {
+            validation_loss: second,
+        } = go(&mut engine, 2)
+        else {
+            panic!("cancelled")
+        };
         assert_eq!(engine.steps(), 3);
         assert!(second < first, "{second} is not below {first}");
         assert!(!checkpoint_file(&job, 1).exists() && !optimizer_file(&job, 1).exists());
@@ -277,7 +373,10 @@ mod tests {
 
         fs::write(job.join("cancel"), b"cancel").unwrap();
         assert_eq!(go(&mut engine, 1), RunEnd::Cancelled);
-        assert_eq!((states.borrow().last().unwrap().0.as_str(), engine.steps()), ("cancelled", 3));
+        assert_eq!(
+            (states.borrow().last().unwrap().0.as_str(), engine.steps()),
+            ("cancelled", 3)
+        );
         let _ = fs::remove_dir_all(job);
     }
 }

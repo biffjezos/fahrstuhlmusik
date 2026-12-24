@@ -46,4 +46,4 @@ element("gpuCheckCopy").addEventListener("click", async () => {
     status.textContent = "Copying failed. Select the log and copy it by hand.";
   }
 });
-if (sessionStorage.getItem("backendUrl")) refresh();
+document.addEventListener("connected", refresh);

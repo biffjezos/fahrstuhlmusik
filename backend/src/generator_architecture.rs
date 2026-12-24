@@ -69,7 +69,11 @@ pub const PRESETS: [&str; 3] = ["tiny", "small", "base"];
 impl GeneratorConfig {
     pub fn preset(id: &str) -> Result<Self> {
         let sized = |layers, hidden_size, attention_heads, context_frames, memory_tokens| Self {
-            layers, hidden_size, attention_heads, context_frames, memory_tokens,
+            layers,
+            hidden_size,
+            attention_heads,
+            context_frames,
+            memory_tokens,
             feed_forward_size: hidden_size * 4,
             ..Self::default()
         };
@@ -77,7 +81,9 @@ impl GeneratorConfig {
             "tiny" => Ok(sized(4, 256, 4, 900, 32)),
             "small" => Ok(sized(8, 512, 8, 2_250, 128)),
             "base" => Ok(Self::default()),
-            _ => Err(anyhow!("Unknown model size '{id}'. Choose one of {PRESETS:?}.")),
+            _ => Err(anyhow!(
+                "Unknown model size '{id}'. Choose one of {PRESETS:?}."
+            )),
         }
     }
 
@@ -95,8 +101,13 @@ impl GeneratorConfig {
     /// a fixed allowance for the CUDA runtime.
     pub fn training_memory_bytes(&self) -> Result<u64> {
         let weights = self.weight_bytes()?;
-        let (tokens, d, f) = (self.sequence_length(), u64::from(self.hidden_size), u64::from(self.feed_forward_size));
-        let activations = tokens * (6 * d + 3 * f) * 4 * 2 + u64::from(self.layers) * tokens * d * 4;
+        let (tokens, d, f) = (
+            self.sequence_length(),
+            u64::from(self.hidden_size),
+            u64::from(self.feed_forward_size),
+        );
+        let activations =
+            tokens * (6 * d + 3 * f) * 4 * 2 + u64::from(self.layers) * tokens * d * 4;
         Ok(weights * 4 + activations + self.attention_bytes() * 2 + 1_200_000_000)
     }
 
@@ -132,7 +143,9 @@ impl GeneratorConfig {
             || self.memory_tokens == 0
             || self.memory_tokens > 4_096
         {
-            return Err(anyhow!("Invalid long-form context, chunk, or memory configuration."));
+            return Err(anyhow!(
+                "Invalid long-form context, chunk, or memory configuration."
+            ));
         }
         Ok(())
     }
@@ -151,7 +164,11 @@ impl GeneratorConfig {
         let memory_bank = u64::from(self.memory_tokens) * d;
         let memory_update_block = transformer_block;
         embeddings_and_heads
-            .checked_add(layers.checked_mul(transformer_block).ok_or_else(|| anyhow!("Parameter count overflow."))?)
+            .checked_add(
+                layers
+                    .checked_mul(transformer_block)
+                    .ok_or_else(|| anyhow!("Parameter count overflow."))?,
+            )
             .and_then(|value| value.checked_add(memory_bank))
             .and_then(|value| value.checked_add(memory_update_block))
             .ok_or_else(|| anyhow!("Parameter count overflow."))
@@ -251,7 +268,10 @@ mod tests {
 
     #[test]
     fn rejects_empty_recurrent_memory() {
-        let config = GeneratorConfig { memory_tokens: 0, ..GeneratorConfig::default() };
+        let config = GeneratorConfig {
+            memory_tokens: 0,
+            ..GeneratorConfig::default()
+        };
         assert!(config.validate().is_err());
     }
 

@@ -4,18 +4,18 @@ let uploadRunning = false;
 
 function openWorkspace() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(STORE);
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => resolve(request.result);
+    const open = indexedDB.open(DB_NAME, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore(STORE);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => resolve(open.result);
   });
 }
 async function readWorkspace() {
   const db = await openWorkspace();
   return new Promise((resolve, reject) => {
-    const request = db.transaction(STORE, "readonly").objectStore(STORE).get("current");
-    request.onsuccess = () => { const value = request.result || {}; db.close(); resolve(value); };
-    request.onerror = () => { db.close(); reject(request.error); };
+    const get = db.transaction(STORE, "readonly").objectStore(STORE).get("current");
+    get.onsuccess = () => { const value = get.result || {}; db.close(); resolve(value); };
+    get.onerror = () => { db.close(); reject(get.error); };
   });
 }
 async function writeWorkspace(value) {
@@ -37,7 +37,9 @@ async function responseError(response) {
   try {
     const parsed = JSON.parse(raw);
     detail = parsed?.error?.message || parsed?.message || raw;
-  } catch {}
+  } catch {
+    // Not JSON: the text itself is the detail.
+  }
   return new Error(`${response.status} ${response.statusText}: ${detail || "Request failed"}`);
 }
 async function request(queue, path, options = {}) {
@@ -53,7 +55,11 @@ async function saveQueue(state, queue) {
   await writeWorkspace(state);
 }
 async function scheduleRetry() {
-  try { if (self.registration.sync) await self.registration.sync.register("fahrstuhlmusik-dataset-upload"); } catch {}
+  try {
+    if (self.registration.sync) await self.registration.sync.register("fahrstuhlmusik-dataset-upload");
+  } catch {
+    // Without background sync the page starts the upload again.
+  }
 }
 async function runDatasetUpload() {
   if (uploadRunning) return;
@@ -129,7 +135,9 @@ async function runDatasetUpload() {
         state.uploadQueue.lastError = error.message;
         await writeWorkspace(state);
       }
-    } catch {}
+    } catch (writeError) {
+      await report(`Could not record the pause: ${writeError.message}`, true);
+    }
     await scheduleRetry();
     await report(`Upload paused: ${error.message}`, true);
   } finally {

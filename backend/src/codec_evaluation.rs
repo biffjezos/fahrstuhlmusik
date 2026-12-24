@@ -3,7 +3,11 @@
 //! These deliberately simple baselines are not neural codecs. They provide
 //! bitrate, distortion, and CPU-throughput reference points before selecting
 //! a learned music codec for the target GPU and corpus.
-use crate::{audio_preprocess, dataset_manifest::DatasetManifest, sequence_packing::{SequencePacker, DEFAULT_MAX_SEQUENCE_TOKENS}};
+use crate::{
+    audio_preprocess,
+    dataset_manifest::DatasetManifest,
+    sequence_packing::{SequencePacker, DEFAULT_MAX_SEQUENCE_TOKENS},
+};
 use anyhow::{anyhow, Context, Result};
 use hound::{SampleFormat, WavReader};
 use serde::Serialize;
@@ -87,12 +91,24 @@ impl Accumulator {
         let error = i32::from(original) - i32::from(reconstructed);
         self.signal_energy += signal * signal;
         self.error_energy += f64::from(error * error);
-        self.peak_error = self.peak_error.max(error.unsigned_abs().min(u16::MAX as u32) as u16);
+        self.peak_error = self
+            .peak_error
+            .max(error.unsigned_abs().min(u16::MAX as u32) as u16);
         self.samples += 1;
     }
 
-    fn metrics(&self, candidate: &'static str, sample_rate: u32, elapsed: std::time::Duration, packing: crate::sequence_packing::PackingSummary) -> QuantizerMetrics {
-        let rms_error = if self.samples == 0 { 0.0 } else { (self.error_energy / self.samples as f64).sqrt() };
+    fn metrics(
+        &self,
+        candidate: &'static str,
+        sample_rate: u32,
+        elapsed: std::time::Duration,
+        packing: crate::sequence_packing::PackingSummary,
+    ) -> QuantizerMetrics {
+        let rms_error = if self.samples == 0 {
+            0.0
+        } else {
+            (self.error_energy / self.samples as f64).sqrt()
+        };
         let signal_to_noise_db = if self.error_energy == 0.0 {
             None
         } else if self.signal_energy == 0.0 {
@@ -145,19 +161,29 @@ fn evaluate_candidate(
     path: &Path,
     item_id: &str,
     quantize: fn(i16) -> (u32, i16),
-) -> Result<(Accumulator, std::time::Duration, crate::sequence_packing::PackingSummary)> {
+) -> Result<(
+    Accumulator,
+    std::time::Duration,
+    crate::sequence_packing::PackingSummary,
+)> {
     let file = fs::File::open(path)?;
     let mut reader = WavReader::new(BufReader::new(file))?;
     let spec = reader.spec();
-    if spec.channels != 1 || spec.sample_rate != audio_preprocess::CANONICAL_SAMPLE_RATE
-        || spec.bits_per_sample != 16 || spec.sample_format != SampleFormat::Int {
-        return Err(anyhow!("Canonical audio for item '{item_id}' is not mono 22.05 kHz signed-16-bit PCM."));
+    if spec.channels != 1
+        || spec.sample_rate != audio_preprocess::CANONICAL_SAMPLE_RATE
+        || spec.bits_per_sample != 16
+        || spec.sample_format != SampleFormat::Int
+    {
+        return Err(anyhow!(
+            "Canonical audio for item '{item_id}' is not mono 22.05 kHz signed-16-bit PCM."
+        ));
     }
     let started = Instant::now();
     let mut accumulator = Accumulator::default();
     let mut packer = SequencePacker::new(DEFAULT_MAX_SEQUENCE_TOKENS)?;
     for sample in reader.samples::<i16>() {
-        let original = sample.with_context(|| format!("Could not decode canonical WAV for item '{item_id}'"))?;
+        let original = sample
+            .with_context(|| format!("Could not decode canonical WAV for item '{item_id}'"))?;
         let (token, reconstructed) = quantize(original);
         accumulator.push(original, reconstructed);
         if let Some(completed_sequence) = packer.push(token) {
@@ -165,17 +191,33 @@ fn evaluate_candidate(
         }
     }
     let elapsed = started.elapsed();
-    if accumulator.samples == 0 { return Err(anyhow!("Canonical WAV for item '{item_id}' contains no samples.")); }
+    if accumulator.samples == 0 {
+        return Err(anyhow!(
+            "Canonical WAV for item '{item_id}' contains no samples."
+        ));
+    }
     let _final_sequence = packer.finish();
     Ok((accumulator, elapsed, packer.summary()))
 }
 
-fn evaluate_wav(path: &Path, item_id: &str, split: String, source_digest: String, canonical_digest: String) -> Result<ItemEvaluation> {
-    let (linear, linear_elapsed, linear_packing) = evaluate_candidate(path, item_id, |sample| (linear_pcm8_code(sample), linear_pcm8(sample)))?;
-    let (mulaw, mulaw_elapsed, mulaw_packing) = evaluate_candidate(path, item_id, |sample| (mulaw8_code(sample), mulaw8(sample)))?;
+fn evaluate_wav(
+    path: &Path,
+    item_id: &str,
+    split: String,
+    source_digest: String,
+    canonical_digest: String,
+) -> Result<ItemEvaluation> {
+    let (linear, linear_elapsed, linear_packing) = evaluate_candidate(path, item_id, |sample| {
+        (linear_pcm8_code(sample), linear_pcm8(sample))
+    })?;
+    let (mulaw, mulaw_elapsed, mulaw_packing) = evaluate_candidate(path, item_id, |sample| {
+        (mulaw8_code(sample), mulaw8(sample))
+    })?;
     let sample_count = linear.samples;
     if mulaw.samples != sample_count {
-        return Err(anyhow!("Codec baseline passes produced inconsistent sample counts for item '{item_id}'."));
+        return Err(anyhow!(
+            "Codec baseline passes produced inconsistent sample counts for item '{item_id}'."
+        ));
     }
     let sample_rate = audio_preprocess::CANONICAL_SAMPLE_RATE;
     let duration_ms = sample_count.saturating_mul(1000) / u64::from(sample_rate);
@@ -188,8 +230,18 @@ fn evaluate_wav(path: &Path, item_id: &str, split: String, source_digest: String
         sample_count,
         duration_ms,
         candidates: vec![
-            linear.metrics("linear-pcm8-baseline-v1", sample_rate, linear_elapsed, linear_packing),
-            mulaw.metrics("mu-law8-baseline-v1", sample_rate, mulaw_elapsed, mulaw_packing),
+            linear.metrics(
+                "linear-pcm8-baseline-v1",
+                sample_rate,
+                linear_elapsed,
+                linear_packing,
+            ),
+            mulaw.metrics(
+                "mu-law8-baseline-v1",
+                sample_rate,
+                mulaw_elapsed,
+                mulaw_packing,
+            ),
         ],
     })
 }
@@ -197,18 +249,24 @@ fn evaluate_wav(path: &Path, item_id: &str, split: String, source_digest: String
 /// Evaluate two deterministic 8-bit waveform baselines against verified canonical
 /// audio. This is a measurement harness, not a neural codec selection.
 pub fn evaluate_dataset(root: &Path, manifest: &DatasetManifest) -> Result<CodecEvaluationReport> {
-    manifest.validate().map_err(|error| anyhow!("Invalid dataset manifest: {error}"))?;
+    manifest
+        .validate()
+        .map_err(|error| anyhow!("Invalid dataset manifest: {error}"))?;
     let mut items = Vec::with_capacity(manifest.items.len());
     for item in &manifest.items {
-        let evaluation = audio_preprocess::with_canonical_audio(root, &item.audio_sha256, |path, canonical_digest| {
-            evaluate_wav(
-                path,
-                &item.item_id,
-                format!("{:?}", item.split).to_lowercase(),
-                item.audio_sha256.to_ascii_lowercase(),
-                canonical_digest.to_owned(),
-            )
-        })
+        let evaluation = audio_preprocess::with_canonical_audio(
+            root,
+            &item.audio_sha256,
+            |path, canonical_digest| {
+                evaluate_wav(
+                    path,
+                    &item.item_id,
+                    format!("{:?}", item.split).to_lowercase(),
+                    item.audio_sha256.to_ascii_lowercase(),
+                    canonical_digest.to_owned(),
+                )
+            },
+        )
         .with_context(|| format!("Codec evaluation failed for item '{}'.", item.item_id))?;
         items.push(evaluation);
     }
@@ -232,9 +290,15 @@ mod tests {
     fn initial_codec_selection_is_recorded_without_hardware_benchmarks() {
         let gate = codec_selection_gate();
         assert!(gate.production_codec_selected);
-        assert_eq!(gate.status, "initial_codec_selected_and_tokenizer_integrated");
+        assert_eq!(
+            gate.status,
+            "initial_codec_selected_and_tokenizer_integrated"
+        );
         assert_eq!(gate.blockers.len(), 1);
-        assert!(gate.required_evidence.iter().any(|entry| entry.contains("stereo-preserving")));
+        assert!(gate
+            .required_evidence
+            .iter()
+            .any(|entry| entry.contains("stereo-preserving")));
     }
 
     #[test]
@@ -254,9 +318,17 @@ mod tests {
     fn accumulator_reports_snr_and_rate() {
         let mut values = Accumulator::default();
         values.push(10_000, 9_900);
-        let metrics = values.metrics("fixture", 22_050, std::time::Duration::from_secs(1), crate::sequence_packing::PackingSummary {
-            sequence_count: 1, token_count: 1, max_sequence_tokens: DEFAULT_MAX_SEQUENCE_TOKENS, final_sequence_tokens: 1,
-        });
+        let metrics = values.metrics(
+            "fixture",
+            22_050,
+            std::time::Duration::from_secs(1),
+            crate::sequence_packing::PackingSummary {
+                sequence_count: 1,
+                token_count: 1,
+                max_sequence_tokens: DEFAULT_MAX_SEQUENCE_TOKENS,
+                final_sequence_tokens: 1,
+            },
+        );
         assert_eq!(metrics.encoded_bytes, 1);
         assert_eq!(metrics.bitrate_bits_per_second, 176_400);
         assert!(metrics.signal_to_noise_db.unwrap() > 0.0);

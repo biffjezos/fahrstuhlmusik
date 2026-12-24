@@ -42,7 +42,6 @@ pub struct TrainingMetadata {
     pub parameters: BTreeMap<String, Value>,
 }
 
-
 /// Portable, versioned model-file envelope. The weights field is intentionally
 /// opaque at this layer: its schema is owned by the registered model type.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -85,7 +84,6 @@ pub struct PreprocessingDefaults {
     pub sample_rate: u32,
     pub fft_size: u32,
     pub hop_size: u32,
-    pub max_frequency: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -136,16 +134,17 @@ impl Default for ModelRegistry {
                 training_supported: true,
                 generation_supported: true,
                 input_representation: "log-magnitude spectral frames",
-                description: "Small baseline model trained on spectral frames prepared in the browser.",
+                description:
+                    "Small baseline model trained on spectral frames prepared in the browser.",
                 preprocessing: None,
             },
         };
-            Self {
-                implementations: BTreeMap::from([
-                    (transformer.info.id, transformer),
-                    (spectral.info.id, spectral),
-                ]),
-            }
+        Self {
+            implementations: BTreeMap::from([
+                (transformer.info.id, transformer),
+                (spectral.info.id, spectral),
+            ]),
+        }
     }
 }
 
@@ -154,15 +153,20 @@ impl ModelRegistry {
         self.implementations
             .get(model_type.as_str())
             .copied()
-            .ok_or_else(|| format!(
-                "Model type '{}' is recognized but is not implemented on this backend yet.",
-                model_type.as_str()
-            ))
+            .ok_or_else(|| {
+                format!(
+                    "Model type '{}' is recognized but is not implemented on this backend yet.",
+                    model_type.as_str()
+                )
+            })
     }
 
     /// Public model catalog: every registered trainer.
     pub fn list(&self) -> Vec<ModelTypeInfo> {
-        self.implementations.values().map(|item| item.info).collect()
+        self.implementations
+            .values()
+            .map(|item| item.info)
+            .collect()
     }
 
     pub fn validate_artifact(&self, artifact: &ModelArtifact) -> Result<(), String> {
@@ -196,14 +200,19 @@ mod tests {
         assert!(encoded.contains("\"type\":\"spectral\""));
         let decoded: ModelArtifact = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, artifact);
-        ModelRegistry::default().validate_artifact(&decoded).unwrap();
+        ModelRegistry::default()
+            .validate_artifact(&decoded)
+            .unwrap();
     }
 
     #[test]
     fn unsupported_format_versions_are_rejected() {
         let mut artifact = spectral_artifact();
         artifact.format_version = CURRENT_FORMAT_VERSION + 1;
-        assert!(artifact.validate_envelope().unwrap_err().contains("Unsupported model format"));
+        assert!(artifact
+            .validate_envelope()
+            .unwrap_err()
+            .contains("Unsupported model format"));
     }
 
     #[test]
@@ -226,6 +235,9 @@ mod tests {
         let transformer = types.iter().find(|item| item.id == "transformer").unwrap();
         assert!(transformer.available && transformer.training_supported);
         assert!(transformer.generation_supported);
-        assert_eq!(transformer.input_representation, "EnCodec 48 kHz four-codebook frame tokens");
+        assert_eq!(
+            transformer.input_representation,
+            "EnCodec 48 kHz four-codebook frame tokens"
+        );
     }
 }

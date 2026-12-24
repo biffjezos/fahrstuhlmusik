@@ -1,32 +1,9 @@
 // Transformer generation: start a job, play its segments as they appear and save
 // the song as one WAV file.
 import { request, blobRequest, save } from "./http.js?v=dev";
+import { fill } from "./ui.js?v=dev";
 
 const element = (id) => document.getElementById(id);
-
-// The panel is built here, so the pages do not repeat this markup.
-const panel = document.createElement("div");
-panel.className = "panel neural-panel";
-panel.dataset.trainer = "transformer";
-panel.hidden = window.Trainers.selected().id !== "transformer";
-panel.innerHTML = `
-<h3>Transformer generation</h3>
-  <div class="form-grid">
-    <div><label class="field-label" for="transformerGenerateModel">Model</label><select id="transformerGenerateModel" class="form-select dark-input"><option value="">Select a model</option></select></div>
-    <div><label class="field-label" for="transformerSeconds">Length in seconds</label><input id="transformerSeconds" class="form-control dark-input" type="number" min="1" max="3600" value="30"></div>
-    <div><label class="field-label" for="transformerTemperature">Temperature</label><input id="transformerTemperature" class="form-control dark-input" type="number" min="0.05" max="2" step="0.05" value="1"></div>
-    <div><label class="field-label" for="transformerGenerationSeed">Seed (optional)</label><input id="transformerGenerationSeed" class="form-control dark-input" type="number" min="0"></div>
-  </div>
-  <div class="button-row secondary-row">
-    <label class="check-line"><input id="transformerContinuous" type="checkbox"> Continuous (until you stop it)</label>
-    <button id="transformerGenerate" class="btn-primary-custom" type="button">Generate song</button>
-    <button id="transformerStop" class="btn-danger-quiet" type="button" disabled>Stop</button>
-    <button id="transformerSave" class="btn-outline-custom" type="button" disabled>Save song</button>
-  </div>
-  <div id="transformerGenerateStatus" class="inline-status" role="status">Generate with a Transformer model.</div>
-
-`;
-element("generation").append(panel);
 
 const status = element("transformerGenerateStatus");
 // Every segment is a 16-bit stereo WAV with this header length.
@@ -102,18 +79,18 @@ async function follow(id) {
 }
 
 document.addEventListener("modelsloaded", (event) => {
-  const select = element("transformerGenerateModel");
-  const previous = select.value;
   const models = event.detail.filter((model) => model.type === "transformer");
-  select.replaceChildren(...models.map((model) =>
-    new Option(`${model.model_id} · ${model.trained ? "trained" : "initialized"}`, model.model_id)));
-  if (!models.length) select.append(new Option("Create a model first", ""));
-  if (models.some((model) => model.model_id === previous)) select.value = previous;
+  const options = models.map((model) =>
+    new Option(`${model.model_id} · ${model.trained ? "trained" : "initialized"}`, model.model_id));
+  if (!options.length) options.push(new Option("Create a model first", ""));
+  fill(element("transformerGenerateModel"), options);
 });
 
-element("transformerContinuous").addEventListener("change", (event) => {
-  element("transformerSeconds").disabled = event.target.checked;
-});
+const lengthFollowsContinuous = () => {
+  element("transformerSeconds").disabled = element("transformerContinuous").checked;
+};
+element("transformerContinuous").addEventListener("change", lengthFollowsContinuous);
+lengthFollowsContinuous();
 
 element("transformerGenerate").addEventListener("click", async () => {
   clearTimeout(timer);
@@ -145,8 +122,8 @@ element("transformerGenerate").addEventListener("click", async () => {
 });
 
 element("transformerStop").addEventListener("click", async () => {
-  await audio?.suspend();
   try {
+    await audio?.suspend();
     await request(`/models/transformer/generation-jobs/${job}`, { method: "POST" });
   } catch (error) {
     status.textContent = error.message;
@@ -154,5 +131,9 @@ element("transformerStop").addEventListener("click", async () => {
 });
 
 element("transformerSave").addEventListener("click", async () => {
-  save(await song(), `${job}.wav`);
+  try {
+    save(await song(), `${job}.wav`);
+  } catch (error) {
+    status.textContent = `Could not save the song: ${error.message}`;
+  }
 });

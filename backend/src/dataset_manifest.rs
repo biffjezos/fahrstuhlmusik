@@ -3,8 +3,8 @@
 //! This validates metadata only; it does not decode audio or verify ownership.
 //! Rights declarations are user attestations and must be reviewed before training.
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
 use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 
 pub const DATASET_MANIFEST_VERSION: u32 = 1;
 
@@ -63,8 +63,7 @@ impl DatasetManifest {
             ));
         }
         if !valid_identifier(&self.dataset_id) {
-            return Err("Dataset ID must be 1..128 ASCII letters, digits, '-' '_' or '.'."
-                .into());
+            return Err("Dataset ID must be 1..128 ASCII letters, digits, '-' '_' or '.'.".into());
         }
         if self.description.trim().is_empty() {
             return Err("Dataset description must not be empty.".into());
@@ -88,7 +87,10 @@ impl DatasetManifest {
             if item.audio_sha256.len() != 64
                 || !item.audio_sha256.bytes().all(|b| b.is_ascii_hexdigit())
             {
-                return Err(format!("Item '{}' has an invalid SHA-256 digest.", item.item_id));
+                return Err(format!(
+                    "Item '{}' has an invalid SHA-256 digest.",
+                    item.item_id
+                ));
             }
             let digest = item.audio_sha256.to_ascii_lowercase();
             if let Some(previous_split) = hashes.insert(digest, item.split) {
@@ -102,7 +104,9 @@ impl DatasetManifest {
             if let Some(artist_id) = item.metadata.get("artist_id") {
                 let normalized_artist_id = artist_id.trim().to_lowercase();
                 if !normalized_artist_id.is_empty() {
-                    if let Some(previous_split) = artist_splits.insert(normalized_artist_id, item.split) {
+                    if let Some(previous_split) =
+                        artist_splits.insert(normalized_artist_id, item.split)
+                    {
                         if previous_split != item.split {
                             return Err(format!(
                                 "Artist appears in multiple dataset splits (item '{}'); keep each artist in one split.",
@@ -113,19 +117,34 @@ impl DatasetManifest {
                 }
             }
             if item.duration_ms == 0 || item.duration_ms > 60 * 60 * 1000 {
-                return Err(format!("Item '{}' duration must be in 1..3600000 ms.", item.item_id));
+                return Err(format!(
+                    "Item '{}' duration must be in 1..3600000 ms.",
+                    item.item_id
+                ));
             }
             if !(8000..=192000).contains(&item.sample_rate) {
-                return Err(format!("Item '{}' sample rate is outside 8000..192000 Hz.", item.item_id));
+                return Err(format!(
+                    "Item '{}' sample rate is outside 8000..192000 Hz.",
+                    item.item_id
+                ));
             }
             if !(1..=2).contains(&item.channels) {
-                return Err(format!("Item '{}' channel count must be 1 or 2.", item.item_id));
+                return Err(format!(
+                    "Item '{}' channel count must be 1 or 2.",
+                    item.item_id
+                ));
             }
             if item.provenance.trim().is_empty() {
-                return Err(format!("Item '{}' is missing source provenance.", item.item_id));
+                return Err(format!(
+                    "Item '{}' is missing source provenance.",
+                    item.item_id
+                ));
             }
             if item.rights_basis.trim().is_empty() {
-                return Err(format!("Item '{}' is missing its rights/license basis.", item.item_id));
+                return Err(format!(
+                    "Item '{}' is missing its rights/license basis.",
+                    item.item_id
+                ));
             }
             splits.insert(item.split);
         }
@@ -141,14 +160,20 @@ impl DatasetManifest {
         let mut groups = HashSet::new();
         for item in &self.items {
             splits.insert(item.split);
-            let group = item.metadata.get("artist_id")
+            let group = item
+                .metadata
+                .get("artist_id")
                 .map(|value| value.trim().to_lowercase())
                 .filter(|value| !value.is_empty())
                 .map(|value| format!("artist:{value}"))
                 .unwrap_or_else(|| format!("audio:{}", item.audio_sha256.to_ascii_lowercase()));
             groups.insert(group);
         }
-        for required in [DatasetSplit::Train, DatasetSplit::Validation, DatasetSplit::Test] {
+        for required in [
+            DatasetSplit::Train,
+            DatasetSplit::Validation,
+            DatasetSplit::Test,
+        ] {
             if !splits.contains(&required) {
                 return Err(format!("Training requires train, validation and test splits. Dataset is missing the {:?} split. At least three independent artist/audio groups are needed; you can upload fewer files now and add more before training.", required));
             }
@@ -160,8 +185,6 @@ impl DatasetManifest {
     }
 }
 
-
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FilenameKind {
@@ -171,12 +194,20 @@ pub enum FilenameKind {
 
 /// Extract descriptive training metadata from the common "artist - title" filename form.
 /// This deliberately does not create artist_id: display names are not stable identities.
-pub fn parse_filename_metadata(filename: &str, kind: FilenameKind) -> Result<HashMap<String, String>, String> {
+pub fn parse_filename_metadata(
+    filename: &str,
+    kind: FilenameKind,
+) -> Result<HashMap<String, String>, String> {
     let normalized = filename.trim().replace('\\', "/");
     let basename = normalized.rsplit('/').next().unwrap_or(&normalized);
-    let stem = basename.rsplit_once('.').filter(|(stem, ext)| !stem.is_empty() && !ext.is_empty())
-        .map(|(stem, _)| stem).unwrap_or(basename).trim();
-    let (artist, mut title) = stem.split_once(" - ")
+    let stem = basename
+        .rsplit_once('.')
+        .filter(|(stem, ext)| !stem.is_empty() && !ext.is_empty())
+        .map(|(stem, _)| stem)
+        .unwrap_or(basename)
+        .trim();
+    let (artist, mut title) = stem
+        .split_once(" - ")
         .ok_or_else(|| "Filename must use the 'artist - title' format.".to_string())?;
     let artist = artist.trim();
     title = title.trim();
@@ -196,8 +227,10 @@ pub fn parse_filename_metadata(filename: &str, kind: FilenameKind) -> Result<Has
             } else if kind == FilenameKind::Track && !suffix.is_empty() {
                 metadata.insert("track_version".into(), suffix.to_string());
                 title = title[..open].trim();
-            } else if kind == FilenameKind::Album && !suffix.is_empty()
-                && is_variation_suffix(suffix) {
+            } else if kind == FilenameKind::Album
+                && !suffix.is_empty()
+                && is_variation_suffix(suffix)
+            {
                 metadata.insert("album_variation".into(), suffix.to_string());
                 title = title[..open].trim();
             }
@@ -209,28 +242,54 @@ pub fn parse_filename_metadata(filename: &str, kind: FilenameKind) -> Result<Has
             metadata.insert("album_variation".into(), variation.to_string());
             title = base.trim();
         }
-        if title.is_empty() { return Err("Filename title must not be empty.".into()); }
+        if title.is_empty() {
+            return Err("Filename title must not be empty.".into());
+        }
         metadata.insert("album_name".into(), title.to_string());
     } else {
-        if title.is_empty() { return Err("Filename title must not be empty.".into()); }
+        if title.is_empty() {
+            return Err("Filename title must not be empty.".into());
+        }
         metadata.insert("track_name".into(), title.to_string());
     }
     Ok(metadata)
 }
 
 fn is_variation_suffix(value: &str) -> bool {
-    matches!(value.to_ascii_lowercase().as_str(),
-        "remix" | "remastered" | "remaster" | "live" | "instrumental" |
-        "deluxe" | "expanded" | "anniversary edition" | "radio edit" |
-        "extended mix" | "alternate version")
+    matches!(
+        value.to_ascii_lowercase().as_str(),
+        "remix"
+            | "remastered"
+            | "remaster"
+            | "live"
+            | "instrumental"
+            | "deluxe"
+            | "expanded"
+            | "anniversary edition"
+            | "radio edit"
+            | "extended mix"
+            | "alternate version"
+    )
 }
 
 fn strip_album_variation(value: &str) -> Option<(&str, &str)> {
     let lower = value.to_ascii_lowercase();
-    for suffix in [" anniversary edition", " extended mix", " alternate version",
-                   " remastered", " remix", " deluxe", " expanded", " live", " instrumental"] {
+    for suffix in [
+        " anniversary edition",
+        " extended mix",
+        " alternate version",
+        " remastered",
+        " remix",
+        " deluxe",
+        " expanded",
+        " live",
+        " instrumental",
+    ] {
         if lower.ends_with(suffix) && value.len() > suffix.len() {
-            return Some((&value[..value.len() - suffix.len()], value[value.len() - suffix.len()..].trim()));
+            return Some((
+                &value[..value.len() - suffix.len()],
+                value[value.len() - suffix.len()..].trim(),
+            ));
         }
     }
     None
@@ -252,7 +311,9 @@ pub fn assign_splits(
         return Err("Split assignment requires items and a non-empty seed.".into());
     }
     let ratios = [train_ratio, validation_ratio, test_ratio];
-    if ratios.iter().any(|ratio| !ratio.is_finite() || *ratio <= 0.0)
+    if ratios
+        .iter()
+        .any(|ratio| !ratio.is_finite() || *ratio <= 0.0)
         || (ratios.iter().sum::<f64>() - 1.0).abs() > 1e-6
     {
         return Err("Split ratios must be positive finite values summing to 1.".into());
@@ -260,7 +321,9 @@ pub fn assign_splits(
 
     let mut groups = HashMap::<String, Vec<usize>>::new();
     for (index, item) in items.iter().enumerate() {
-        let key = item.metadata.get("artist_id")
+        let key = item
+            .metadata
+            .get("artist_id")
             .map(|value| value.trim().to_lowercase())
             .filter(|value| !value.is_empty())
             .map(|value| format!("artist:{value}"))
@@ -284,29 +347,35 @@ pub fn assign_splits(
         })
     });
 
-    let targets = [
-        items.len() as f64 * train_ratio,
-        items.len() as f64 * validation_ratio,
-        items.len() as f64 * test_ratio,
+    // Per split: its target size, what it holds so far and its name.
+    let total = items.len() as f64;
+    let mut splits = [
+        (total * train_ratio, 0usize, DatasetSplit::Train),
+        (total * validation_ratio, 0, DatasetSplit::Validation),
+        (total * test_ratio, 0, DatasetSplit::Test),
     ];
-    let splits = [DatasetSplit::Train, DatasetSplit::Validation, DatasetSplit::Test];
-    let mut counts = [0usize; 3];
     let mut assignments = vec![DatasetSplit::Train; items.len()];
 
     for (group_index, (_, indices)) in ordered.iter().enumerate() {
-        let selected = if group_index < 3 {
-            group_index
+        // The first three groups fill the three splits; later groups go to
+        // the split that is furthest below its target, the earlier one on a tie.
+        let chosen = if group_index < 3 {
+            splits.get_mut(group_index)
         } else {
-            (0..3).max_by(|a, b| {
-                let deficit_a = targets[*a] - counts[*a] as f64;
-                let deficit_b = targets[*b] - counts[*b] as f64;
-                deficit_a.total_cmp(&deficit_b).then_with(|| b.cmp(a))
-            }).unwrap()
+            splits
+                .iter_mut()
+                .rev()
+                .max_by(|a, b| (a.0 - a.1 as f64).total_cmp(&(b.0 - b.1 as f64)))
+        };
+        let Some((_, count, split)) = chosen else {
+            continue;
         };
         for index in indices {
-            assignments[*index] = splits[selected];
+            if let Some(assignment) = assignments.get_mut(*index) {
+                *assignment = *split;
+            }
         }
-        counts[selected] += indices.len();
+        *count += indices.len();
     }
 
     for (item, split) in items.iter_mut().zip(assignments) {
@@ -320,7 +389,9 @@ fn valid_identifier(value: &str) -> bool {
         && value.len() <= 128
         && value != "."
         && value != ".."
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
 #[cfg(test)]
@@ -356,7 +427,11 @@ mod tests {
 
     #[test]
     fn parses_track_filename_and_optional_version() {
-        let parsed = parse_filename_metadata("Massive Attack - Teardrop (Live Version).flac", FilenameKind::Track).unwrap();
+        let parsed = parse_filename_metadata(
+            "Massive Attack - Teardrop (Live Version).flac",
+            FilenameKind::Track,
+        )
+        .unwrap();
         assert_eq!(parsed.get("artist_name").unwrap(), "Massive Attack");
         assert_eq!(parsed.get("track_name").unwrap(), "Teardrop");
         assert_eq!(parsed.get("track_version").unwrap(), "Live Version");
@@ -365,7 +440,11 @@ mod tests {
 
     #[test]
     fn parses_album_filename_with_variation_and_year() {
-        let parsed = parse_filename_metadata("Portishead - Dummy Remastered (1994).wav", FilenameKind::Album).unwrap();
+        let parsed = parse_filename_metadata(
+            "Portishead - Dummy Remastered (1994).wav",
+            FilenameKind::Album,
+        )
+        .unwrap();
         assert_eq!(parsed.get("artist_name").unwrap(), "Portishead");
         assert_eq!(parsed.get("album_name").unwrap(), "Dummy");
         assert_eq!(parsed.get("album_variation").unwrap(), "Remastered");
@@ -408,27 +487,43 @@ mod tests {
         let mut value = manifest();
         value.items.pop();
         assert!(value.validate().is_ok());
-        assert!(value.validate_for_training().unwrap_err().contains("test splits"));
+        assert!(value
+            .validate_for_training()
+            .unwrap_err()
+            .contains("test splits"));
     }
 
     #[test]
     fn rejects_artist_leakage_across_splits_case_insensitively() {
         let mut value = manifest();
-        value.items[0].metadata.insert("artist_id".into(), " Artist-42 ".into());
-        value.items[1].metadata.insert("artist_id".into(), "artist-42".into());
-        assert!(value.validate().unwrap_err().contains("Artist appears in multiple dataset splits"));
+        value.items[0]
+            .metadata
+            .insert("artist_id".into(), " Artist-42 ".into());
+        value.items[1]
+            .metadata
+            .insert("artist_id".into(), "artist-42".into());
+        assert!(value
+            .validate()
+            .unwrap_err()
+            .contains("Artist appears in multiple dataset splits"));
     }
 
     #[test]
     fn permits_artist_tracks_within_one_split_and_missing_artist_ids() {
         let mut value = manifest();
-        value.items[0].metadata.insert("artist_id".into(), "artist-42".into());
-        value.items[1].metadata.insert("artist_id".into(), "   ".into());
+        value.items[0]
+            .metadata
+            .insert("artist_id".into(), "artist-42".into());
+        value.items[1]
+            .metadata
+            .insert("artist_id".into(), "   ".into());
         value.items[2].metadata.remove("artist_id");
         assert!(value.validate().is_ok());
 
         let mut same_artist_track = item("track-train-extra", DatasetSplit::Train, 'd');
-        same_artist_track.metadata.insert("artist_id".into(), "ARTIST-42".into());
+        same_artist_track
+            .metadata
+            .insert("artist_id".into(), "ARTIST-42".into());
         value.items.push(same_artist_track);
         assert!(value.validate().is_ok());
     }
@@ -442,18 +537,30 @@ mod tests {
             item("c1", DatasetSplit::Train, 'd'),
             item("d1", DatasetSplit::Train, 'e'),
         ];
-        items[0].metadata.insert("artist_id".into(), " Artist-A ".into());
-        items[1].metadata.insert("artist_id".into(), "artist-a".into());
-        items[2].metadata.insert("artist_id".into(), "artist-b".into());
-        items[3].metadata.insert("artist_id".into(), "artist-c".into());
-        items[4].metadata.insert("artist_id".into(), "artist-d".into());
+        items[0]
+            .metadata
+            .insert("artist_id".into(), " Artist-A ".into());
+        items[1]
+            .metadata
+            .insert("artist_id".into(), "artist-a".into());
+        items[2]
+            .metadata
+            .insert("artist_id".into(), "artist-b".into());
+        items[3]
+            .metadata
+            .insert("artist_id".into(), "artist-c".into());
+        items[4]
+            .metadata
+            .insert("artist_id".into(), "artist-d".into());
 
         assign_splits(&mut items, "fixture-seed", 0.6, 0.2, 0.2).unwrap();
         assert_eq!(items[0].split, items[1].split);
         let mut repeated = items.clone();
         assign_splits(&mut repeated, "fixture-seed", 0.6, 0.2, 0.2).unwrap();
-        assert_eq!(items.iter().map(|item| item.split).collect::<Vec<_>>(),
-                   repeated.iter().map(|item| item.split).collect::<Vec<_>>());
+        assert_eq!(
+            items.iter().map(|item| item.split).collect::<Vec<_>>(),
+            repeated.iter().map(|item| item.split).collect::<Vec<_>>()
+        );
         let present: HashSet<_> = items.iter().map(|item| item.split).collect();
         assert_eq!(present.len(), 3);
     }
@@ -470,25 +577,37 @@ mod tests {
     fn rejects_duplicate_ids_and_unsupported_manifest_versions() {
         let mut value = manifest();
         value.items[1].item_id = value.items[0].item_id.clone();
-        assert!(value.validate().unwrap_err().contains("Duplicate dataset item ID"));
+        assert!(value
+            .validate()
+            .unwrap_err()
+            .contains("Duplicate dataset item ID"));
         let mut value = manifest();
         value.manifest_version += 1;
-        assert!(value.validate().unwrap_err().contains("Unsupported dataset manifest"));
+        assert!(value
+            .validate()
+            .unwrap_err()
+            .contains("Unsupported dataset manifest"));
     }
 
     #[test]
     fn added_tracks_keep_stored_items_and_reject_reused_ids() {
-        let item = |id: &str, digit: &str| serde_json::json!({
-            "item_id": id, "audio_sha256": digit.repeat(64), "duration_ms": 1000, "sample_rate": 48000,
-            "channels": 2, "split": "train", "provenance": "test", "rights_basis": "test"
-        });
+        let item = |id: &str, digit: &str| {
+            serde_json::json!({
+                "item_id": id, "audio_sha256": digit.repeat(64), "duration_ms": 1000, "sample_rate": 48000,
+                "channels": 2, "split": "train", "provenance": "test", "rights_basis": "test"
+            })
+        };
         let manifest = |items: Vec<serde_json::Value>| -> DatasetManifest {
             serde_json::from_value(serde_json::json!({"manifest_version": 1, "dataset_id": "d", "description": "d", "items": items})).unwrap()
         };
         let mut added = manifest(vec![item("two", "b")]);
-        added.add_stored_items(manifest(vec![item("one", "a")])).unwrap();
+        added
+            .add_stored_items(manifest(vec![item("one", "a")]))
+            .unwrap();
         assert_eq!(added.items.len(), 2);
         let mut clash = manifest(vec![item("one", "c")]);
-        assert!(clash.add_stored_items(manifest(vec![item("one", "a")])).is_err());
+        assert!(clash
+            .add_stored_items(manifest(vec![item("one", "a")]))
+            .is_err());
     }
 }

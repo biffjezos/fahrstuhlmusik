@@ -26,7 +26,9 @@ pub struct SequencePacker {
 impl SequencePacker {
     pub fn new(max_sequence_tokens: usize) -> Result<Self> {
         if max_sequence_tokens == 0 {
-            return Err(anyhow!("Maximum sequence token count must be greater than zero."));
+            return Err(anyhow!(
+                "Maximum sequence token count must be greater than zero."
+            ));
         }
         Ok(Self {
             max_sequence_tokens,
@@ -95,12 +97,15 @@ mod tests {
             chunks.push(chunk);
         }
         assert_eq!(chunks, vec![vec![0, 1, 2], vec![3, 4, 5], vec![6, 7]]);
-        assert_eq!(packer.summary(), PackingSummary {
-            sequence_count: 3,
-            token_count: 8,
-            max_sequence_tokens: 3,
-            final_sequence_tokens: 2,
-        });
+        assert_eq!(
+            packer.summary(),
+            PackingSummary {
+                sequence_count: 3,
+                token_count: 8,
+                max_sequence_tokens: 3,
+                final_sequence_tokens: 2,
+            }
+        );
     }
 
     #[test]

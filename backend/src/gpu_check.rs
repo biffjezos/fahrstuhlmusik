@@ -1,6 +1,10 @@
 //! The installed-GPU check: runs hmmly-ml's CUDA check on every card and keeps
 //! its result lines, unchanged, as one log entry. The client sends no input.
-use crate::{api_error, authorized, transformer::GpuLease, AppState};
+use crate::{
+    http::{api_error, authorized, unauthorized},
+    transformer::GpuLease,
+    AppState,
+};
 use axum::{
     extract::State,
     http::{HeaderMap, StatusCode},
@@ -34,12 +38,10 @@ fn log_path(dataset_dir: &Path) -> PathBuf {
     dataset_dir.join("diagnostics/gpu-check.log")
 }
 
-fn denied() -> Response {
-    api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token")
-}
-
 fn set_passed(value: Option<bool>) {
-    *PASSED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = value;
+    *PASSED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = value;
 }
 
 /// Run `check` on its own thread, holding the GPU until it returns. Its lines
@@ -54,21 +56,23 @@ fn run(
     CANCEL.store(false, Ordering::Release);
     RUNNING.store(true, Ordering::Release);
     set_passed(None);
-    let thread = std::thread::Builder::new().name("gpu-check".into()).spawn(move || {
-        let _lease = lease;
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            check(&CANCEL, &mut |line| {
-                if let Err(error) = writeln!(file, "{line}") {
-                    eprintln!("GPU check log: {error}");
-                }
-            })
-        }));
-        if outcome.is_err() {
-            let _ = writeln!(file, "GPU check stopped unexpectedly.");
-        }
-        set_passed(Some(outcome.unwrap_or(false)));
-        RUNNING.store(false, Ordering::Release);
-    });
+    let thread = std::thread::Builder::new()
+        .name("gpu-check".into())
+        .spawn(move || {
+            let _lease = lease;
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                check(&CANCEL, &mut |line| {
+                    if let Err(error) = writeln!(file, "{line}") {
+                        eprintln!("GPU check log: {error}");
+                    }
+                })
+            }));
+            if outcome.is_err() {
+                let _ = writeln!(file, "GPU check stopped unexpectedly.");
+            }
+            set_passed(Some(outcome.unwrap_or(false)));
+            RUNNING.store(false, Ordering::Release);
+        });
     if thread.is_err() {
         RUNNING.store(false, Ordering::Release);
     }
@@ -77,34 +81,44 @@ fn run(
 
 async fn start(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if !authorized(&headers, &state.token) {
-        return denied();
+        return unauthorized();
     }
     let Some(lease) = GpuLease::acquire() else {
-        return api_error(StatusCode::CONFLICT, "GPU_BUSY", "The GPU is busy with another job or check.");
+        return api_error(
+            StatusCode::CONFLICT,
+            "GPU_BUSY",
+            "The GPU is busy with another job or check.",
+        );
     };
     let started = run(lease, log_path(&state.dataset_dir), |cancel, log| {
         hmmly_ml_audio_cuda::check::check_all(cancel, log).passed()
     });
     match started {
         Ok(_) => (StatusCode::ACCEPTED, Json(json!({"running": true}))).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "GPU_CHECK_FAILED", format!("Cannot start the GPU check: {error}")),
+        Err(error) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "GPU_CHECK_FAILED",
+            format!("Cannot start the GPU check: {error}"),
+        ),
     }
 }
 
 async fn report(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if !authorized(&headers, &state.token) {
-        return denied();
+        return unauthorized();
     }
     // Read the state before the log, so "finished" never comes with a partial log.
     let running = RUNNING.load(Ordering::Acquire);
-    let passed = *PASSED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let passed = *PASSED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let log = fs::read_to_string(log_path(&state.dataset_dir)).unwrap_or_default();
     Json(json!({"running": running, "passed": passed, "log": log})).into_response()
 }
 
 async fn cancel(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if !authorized(&headers, &state.token) {
-        return denied();
+        return unauthorized();
     }
     CANCEL.store(true, Ordering::Release);
     StatusCode::NO_CONTENT.into_response()
@@ -129,7 +143,10 @@ mod tests {
         assert!(GpuLease::acquire().is_none());
         go.send(()).unwrap();
         thread.join().unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), "card 0: example  PASS\n");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "card 0: example  PASS\n"
+        );
         assert_eq!(*PASSED.lock().unwrap(), Some(true));
         assert!(GpuLease::acquire().is_some());
         fs::remove_dir_all(root).unwrap();
