@@ -58,7 +58,7 @@ async fn health(State(_s): State<AppState>) -> Json<serde_json::Value> {
     }))
 }
 
-/// Every route: the app's and the library's job routes. All but `/healthz` need
+/// Every route: the app's and the library's job routes. All but `/health` need
 /// the server token. Building it panics on a path the router does not accept.
 fn api(auth: Arc<dyn Authenticator>, jobs: &jobs::Jobs) -> Result<Router<AppState>> {
     let library = jobs.routes(auth.clone())?;
@@ -70,12 +70,10 @@ fn api(auth: Arc<dyn Authenticator>, jobs: &jobs::Jobs) -> Result<Router<AppStat
         .merge(spectral_api::routes())
         .merge(datasets_api::routes())
         .merge(transformer_api::routes());
-    // The library has a `/healthz` of its own, so it answers only what no
-    // route of the app does.
     Ok(Router::new()
-        .route("/healthz", get(health))
+        .route("/health", get(health))
         .merge(protected(routes, auth))
-        .fallback_service(library))
+        .merge(library.with_state(())))
 }
 
 #[tokio::main]

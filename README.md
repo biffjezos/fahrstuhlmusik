@@ -10,7 +10,7 @@ Fahrstuhlmusik is an experimental music-model workspace: a web page, and a serve
 ## Vast.ai deployment
 
 1. Deploy the frontend through the repository's GitHub Pages workflow.
-2. Build and publish the backend image from `backend/Dockerfile`. Use the tag `build-<short commit ID>` of the successful "Build and publish" run; the app and `/healthz` show the same ID.
+2. Build and publish the backend image from `backend/Dockerfile`. Use the tag `build-<short commit ID>` of the successful "Build and publish" run; the app and `/health` show the same ID.
 3. Create a Vast.ai template using that image. Copy the variables from `vast/template.env`.
 4. Attach persistent storage mounted at `/app/data`.
 5. Select an NVIDIA CUDA-capable GPU. The server requires CUDA and does not start without it.
@@ -35,7 +35,7 @@ Training and generation can use different machines. **Settings → Training serv
 
 ## Server API and jobs
 
-Every route but `GET /healthz` needs `Authorization: Bearer <API_TOKEN>`. `/healthz` also reports the build.
+Every route but `GET /health` needs `Authorization: Bearer <API_TOKEN>`. `/health` also reports the build.
 
 Training and generation runs are jobs of `hmmly-ml`'s session store, in `DATA_DIR/jobs.db`. Besides the app's own routes, `GET /v1/jobs/<job>` and `GET /v1/sessions/<session>/events` show a job and its progress; the session is `train.<job id>` or `song.<job id>`, a job `<session>.<run number>`. These two routes only read. A job that a server restart cut off shows as interrupted once the app has asked for its status.
 
