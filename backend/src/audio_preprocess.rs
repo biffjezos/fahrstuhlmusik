@@ -4,7 +4,12 @@ use anyhow::{anyhow, Result};
 use hmmly_audio::Resampler;
 use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
 use sha2::{Digest, Sha256};
-use std::{fs::File, io::{BufReader, Read}, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
+use std::{
+    fs::File,
+    io::{BufReader, Read},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 static PREPROCESS_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -28,7 +33,8 @@ pub fn canonicalize_wav(source: &Path, destination: &Path) -> Result<(u64, u64)>
     drop(probe);
     if magic_len == 8 && &magic == b"FMSKPCM1" {
         let nonce = PREPROCESS_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let decoded_path = destination.with_extension(format!("decoded-{}-{nonce}.wav", std::process::id()));
+        let decoded_path =
+            destination.with_extension(format!("decoded-{}-{nonce}.wav", std::process::id()));
         let result = (|| {
             decode_to_float_wav(source, &decoded_path)?;
             canonicalize_wav(&decoded_path, destination)
@@ -43,17 +49,32 @@ pub fn canonicalize_wav(source: &Path, destination: &Path) -> Result<(u64, u64)>
         return Err(anyhow!("Invalid source WAV format."));
     }
     let source_frames = reader.duration() as u64;
-    if source_frames == 0 { return Err(anyhow!("Source WAV contains no audio frames.")); }
+    if source_frames == 0 {
+        return Err(anyhow!("Source WAV contains no audio frames."));
+    }
     let scale = 2f64.powi((spec.bits_per_sample.saturating_sub(1)) as i32);
     let mut samples: Box<dyn Iterator<Item = std::result::Result<f64, hound::Error>> + '_> =
         match spec.sample_format {
-            SampleFormat::Int if matches!(spec.bits_per_sample, 8 | 16 | 24 | 32) =>
-                Box::new(reader.samples::<i32>().map(move |v| v.map(|x| x as f64 / scale))),
-            SampleFormat::Float if spec.bits_per_sample == 32 =>
-                Box::new(reader.samples::<f32>().map(|v| v.map(|x| x as f64))),
-            _ => return Err(anyhow!("Unsupported WAV encoding for canonical preprocessing.")),
+            SampleFormat::Int if matches!(spec.bits_per_sample, 8 | 16 | 24 | 32) => Box::new(
+                reader
+                    .samples::<i32>()
+                    .map(move |v| v.map(|x| x as f64 / scale)),
+            ),
+            SampleFormat::Float if spec.bits_per_sample == 32 => {
+                Box::new(reader.samples::<f32>().map(|v| v.map(|x| x as f64)))
+            }
+            _ => {
+                return Err(anyhow!(
+                    "Unsupported WAV encoding for canonical preprocessing."
+                ))
+            }
         };
-    let output_spec = WavSpec { channels: CANONICAL_CHANNELS, sample_rate: CANONICAL_SAMPLE_RATE, bits_per_sample: 16, sample_format: SampleFormat::Int };
+    let output_spec = WavSpec {
+        channels: CANONICAL_CHANNELS,
+        sample_rate: CANONICAL_SAMPLE_RATE,
+        bits_per_sample: 16,
+        sample_format: SampleFormat::Int,
+    };
     let mut writer = WavWriter::create(destination, output_spec)?;
     let mut resampler = Resampler::new(spec.sample_rate, CANONICAL_SAMPLE_RATE, 1)?;
     let mut channels = Vec::with_capacity(spec.channels as usize);
@@ -62,7 +83,9 @@ pub fn canonicalize_wav(source: &Path, destination: &Path) -> Result<(u64, u64)>
     let mut output_frames = 0u64;
     let mut write = |samples: &[f32]| -> Result<()> {
         for value in samples {
-            writer.write_sample((f64::from(value.clamp(-1.0, 1.0)) * f64::from(i16::MAX)).round() as i16)?;
+            writer.write_sample(
+                (f64::from(value.clamp(-1.0, 1.0)) * f64::from(i16::MAX)).round() as i16,
+            )?;
         }
         output_frames += samples.len() as u64;
         Ok(())
@@ -92,7 +115,12 @@ pub fn canonicalize_wav(source: &Path, destination: &Path) -> Result<(u64, u64)>
     if input_frames != source_frames {
         return Err(anyhow!("WAV frame count does not match its header."));
     }
-    write(resampler.push_interleaved(&chunk)?.channel(0).unwrap_or_default())?;
+    write(
+        resampler
+            .push_interleaved(&chunk)?
+            .channel(0)
+            .unwrap_or_default(),
+    )?;
     write(resampler.finish().channel(0).unwrap_or_default())?;
     writer.finalize()?;
     Ok((output_frames, std::fs::metadata(destination)?.len()))
@@ -107,11 +135,19 @@ pub fn codec_input_wav(source: &Path, destination: &Path) -> Result<()> {
     }
     let channels = usize::from(spec.channels);
     let mut resampler = Resampler::new(spec.sample_rate, CODEC_INPUT_SAMPLE_RATE, channels)?;
-    let output = WavSpec { channels: 2, sample_rate: CODEC_INPUT_SAMPLE_RATE, bits_per_sample: 32, sample_format: SampleFormat::Float };
+    let output = WavSpec {
+        channels: 2,
+        sample_rate: CODEC_INPUT_SAMPLE_RATE,
+        bits_per_sample: 32,
+        sample_format: SampleFormat::Float,
+    };
     let mut writer = WavWriter::create(destination, output)?;
     let mut write = |planar: hmmly_audio::Planar| -> Result<()> {
         let stereo = planar.into_stereo()?;
-        let (left, right) = (stereo.channel(0).unwrap_or_default(), stereo.channel(1).unwrap_or_default());
+        let (left, right) = (
+            stereo.channel(0).unwrap_or_default(),
+            stereo.channel(1).unwrap_or_default(),
+        );
         for (l, r) in left.iter().zip(right) {
             writer.write_sample(*l)?;
             writer.write_sample(*r)?;
@@ -120,7 +156,10 @@ pub fn codec_input_wav(source: &Path, destination: &Path) -> Result<()> {
     };
     let mut samples = reader.samples::<f32>();
     loop {
-        let chunk = samples.by_ref().take(CHUNK_FRAMES * channels).collect::<std::result::Result<Vec<_>, _>>()?;
+        let chunk = samples
+            .by_ref()
+            .take(CHUNK_FRAMES * channels)
+            .collect::<std::result::Result<Vec<_>, _>>()?;
         if chunk.is_empty() {
             break;
         }
@@ -136,7 +175,13 @@ pub fn sha256_file(path: &Path) -> Result<String> {
     let mut file = File::open(path)?;
     let mut hash = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
-    loop { let count = file.read(&mut buffer)?; if count == 0 { break; } hash.update(&buffer[..count]); }
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        hash.update(&buffer[..count]);
+    }
     Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
@@ -158,7 +203,9 @@ pub fn canonicalize_audio(source: &Path, destination: &Path) -> Result<(u64, u64
 /// Build or reuse the immutable canonical derivative for a verified source object.
 struct RemoveOnDrop(PathBuf);
 impl Drop for RemoveOnDrop {
-    fn drop(&mut self) { let _ = std::fs::remove_file(&self.0); }
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 /// Run `use_audio` on a temporary canonical copy of a verified source object.
@@ -174,12 +221,15 @@ pub fn with_canonical_audio<T>(
     let source_digest = source_digest.to_ascii_lowercase();
     let source = root.join(format!("objects/{}/{}", &source_digest[..2], source_digest));
     if sha256_file(&source)? != source_digest {
-        return Err(anyhow!("Source object is missing or fails SHA-256 verification."));
+        return Err(anyhow!(
+            "Source object is missing or fails SHA-256 verification."
+        ));
     }
     let staging = root.join("preprocessing-staging");
     std::fs::create_dir_all(&staging)?;
     let counter = PREPROCESS_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let temporary = RemoveOnDrop(staging.join(format!("canonical-{}-{counter}.wav", std::process::id())));
+    let temporary =
+        RemoveOnDrop(staging.join(format!("canonical-{}-{counter}.wav", std::process::id())));
     canonicalize_audio(&source, &temporary.0)?;
     let canonical_digest = sha256_file(&temporary.0)?;
     use_audio(&temporary.0, &canonical_digest)
@@ -193,7 +243,12 @@ mod tests {
         let root = std::env::temp_dir().join(format!("codec-input-wav-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let (source, output) = (root.join("mono.wav"), root.join("codec.wav"));
-        let spec = WavSpec { channels: 1, sample_rate: 44_100, bits_per_sample: 32, sample_format: SampleFormat::Float };
+        let spec = WavSpec {
+            channels: 1,
+            sample_rate: 44_100,
+            bits_per_sample: 32,
+            sample_format: SampleFormat::Float,
+        };
         let mut writer = WavWriter::create(&source, spec).unwrap();
         for _ in 0..44_100 {
             writer.write_sample(0.25_f32).unwrap();
@@ -201,9 +256,15 @@ mod tests {
         writer.finalize().unwrap();
         codec_input_wav(&source, &output).unwrap();
         let mut reader = WavReader::open(&output).unwrap();
-        assert_eq!((reader.spec().channels, reader.spec().sample_rate), (2, 48_000));
+        assert_eq!(
+            (reader.spec().channels, reader.spec().sample_rate),
+            (2, 48_000)
+        );
         assert_eq!(reader.duration(), 48_000);
-        let samples: Vec<f32> = reader.samples::<f32>().map(|sample| sample.unwrap()).collect();
+        let samples: Vec<f32> = reader
+            .samples::<f32>()
+            .map(|sample| sample.unwrap())
+            .collect();
         assert!(samples.iter().all(|sample| (sample - 0.25).abs() < 1e-3));
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -213,7 +274,12 @@ mod tests {
         let root = std::env::temp_dir().join(format!("canonical-audio-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let source = root.join("stereo.wav");
-        let spec = WavSpec { channels: 2, sample_rate: 44_100, bits_per_sample: 16, sample_format: SampleFormat::Int };
+        let spec = WavSpec {
+            channels: 2,
+            sample_rate: 44_100,
+            bits_per_sample: 16,
+            sample_format: SampleFormat::Int,
+        };
         let mut writer = WavWriter::create(&source, spec).unwrap();
         for n in 0..4410i32 {
             writer.write_sample((n % 1000) as i16).unwrap();

@@ -2,7 +2,11 @@
 use anyhow::{anyhow, Result};
 use hmmly_audio::decode::Decoder;
 use hound::{SampleFormat, WavSpec, WavWriter};
-use std::{fs::File, io::{Read, BufReader}, path::Path};
+use std::{
+    fs::File,
+    io::{BufReader, Read},
+    path::Path,
+};
 const MAX_DECODED_AUDIO_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_DURATION_SECONDS: u64 = 3_600;
 
@@ -17,23 +21,42 @@ fn decode_fmsk_pcm(source: &Path, destination: &Path) -> Result<DecodedAudioInfo
     let mut file = BufReader::new(File::open(source)?);
     let mut header = [0u8; 32];
     file.read_exact(&mut header)?;
-    if &header[..8] != b"FMSKPCM1" { return Err(anyhow!("Invalid Fahrstuhlmusik PCM header.")); }
+    if &header[..8] != b"FMSKPCM1" {
+        return Err(anyhow!("Invalid Fahrstuhlmusik PCM header."));
+    }
     let sample_rate = u32::from_le_bytes(header[8..12].try_into()?);
     let channels = u16::from_le_bytes(header[12..14].try_into()?);
     let encoding = u16::from_le_bytes(header[14..16].try_into()?);
     let frames = u64::from_le_bytes(header[16..24].try_into()?);
     let payload_bytes = u64::from_le_bytes(header[24..32].try_into()?);
-    let expected_payload = frames.checked_mul(channels as u64).and_then(|v| v.checked_mul(4))
+    let expected_payload = frames
+        .checked_mul(channels as u64)
+        .and_then(|v| v.checked_mul(4))
         .ok_or_else(|| anyhow!("Fahrstuhlmusik PCM payload size overflow."))?;
-    if !(8_000..=192_000).contains(&sample_rate) || channels == 0 || channels > 2
-        || encoding != 1 || frames == 0 || frames > sample_rate as u64 * MAX_DURATION_SECONDS
+    if !(8_000..=192_000).contains(&sample_rate)
+        || channels == 0
+        || channels > 2
+        || encoding != 1
+        || frames == 0
+        || frames > sample_rate as u64 * MAX_DURATION_SECONDS
         || payload_bytes != expected_payload
-    { return Err(anyhow!("Unsupported or invalid Fahrstuhlmusik PCM metadata.")); }
+    {
+        return Err(anyhow!(
+            "Unsupported or invalid Fahrstuhlmusik PCM metadata."
+        ));
+    }
     let total_bytes = std::fs::metadata(source)?.len();
     if total_bytes != 32u64.saturating_add(payload_bytes) {
-        return Err(anyhow!("Fahrstuhlmusik PCM payload length does not match its header."));
+        return Err(anyhow!(
+            "Fahrstuhlmusik PCM payload length does not match its header."
+        ));
     }
-    let spec = WavSpec { channels, sample_rate, bits_per_sample: 32, sample_format: SampleFormat::Float };
+    let spec = WavSpec {
+        channels,
+        sample_rate,
+        bits_per_sample: 32,
+        sample_format: SampleFormat::Float,
+    };
     let mut writer = WavWriter::create(destination, spec)?;
     let mut remaining = payload_bytes;
     let mut buffer = vec![0u8; 64 * 1024];
@@ -41,16 +64,26 @@ fn decode_fmsk_pcm(source: &Path, destination: &Path) -> Result<DecodedAudioInfo
         let amount = remaining.min(buffer.len() as u64) as usize;
         file.read_exact(&mut buffer[..amount])?;
         let (samples, remainder) = buffer[..amount].as_chunks::<4>();
-        if !remainder.is_empty() { return Err(anyhow!("Fahrstuhlmusik PCM payload is not aligned to float32 samples.")); }
+        if !remainder.is_empty() {
+            return Err(anyhow!(
+                "Fahrstuhlmusik PCM payload is not aligned to float32 samples."
+            ));
+        }
         for bytes in samples {
             let sample = f32::from_le_bytes(*bytes);
-            if !sample.is_finite() { return Err(anyhow!("Fahrstuhlmusik PCM contains a non-finite sample.")); }
+            if !sample.is_finite() {
+                return Err(anyhow!("Fahrstuhlmusik PCM contains a non-finite sample."));
+            }
             writer.write_sample(sample)?;
         }
         remaining -= amount as u64;
     }
     writer.finalize()?;
-    Ok(DecodedAudioInfo { sample_rate, channels, frames })
+    Ok(DecodedAudioInfo {
+        sample_rate,
+        channels,
+        frames,
+    })
 }
 
 /// Decode an uploaded source into a temporary float WAV, chunk by chunk, and
@@ -65,7 +98,12 @@ pub fn decode_to_float_wav(source: &Path, destination: &Path) -> Result<DecodedA
     let mut decoder = Decoder::open(source)?;
     let sample_rate = decoder.sample_rate();
     let channels = decoder.channels() as u16;
-    let spec = WavSpec { channels, sample_rate, bits_per_sample: 32, sample_format: SampleFormat::Float };
+    let spec = WavSpec {
+        channels,
+        sample_rate,
+        bits_per_sample: 32,
+        sample_format: SampleFormat::Float,
+    };
     let mut writer = WavWriter::create(destination, spec)?;
     let mut samples = 0u64;
     while let Some(chunk) = decoder.next_chunk()? {
@@ -78,7 +116,11 @@ pub fn decode_to_float_wav(source: &Path, destination: &Path) -> Result<DecodedA
         }
     }
     writer.finalize()?;
-    Ok(DecodedAudioInfo { sample_rate, channels, frames: samples / u64::from(channels) })
+    Ok(DecodedAudioInfo {
+        sample_rate,
+        channels,
+        frames: samples / u64::from(channels),
+    })
 }
 
 #[cfg(test)]
@@ -92,7 +134,12 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let source = root.join("source.wav");
         let output = root.join("decoded.wav");
-        let spec = WavSpec { channels: 2, sample_rate: 16_000, bits_per_sample: 16, sample_format: SampleFormat::Int };
+        let spec = WavSpec {
+            channels: 2,
+            sample_rate: 16_000,
+            bits_per_sample: 16,
+            sample_format: SampleFormat::Int,
+        };
         let mut writer = WavWriter::create(&source, spec).unwrap();
         for _ in 0..1600 {
             writer.write_sample(8192i16).unwrap();
@@ -108,11 +155,17 @@ mod tests {
         assert_eq!(decoded.spec().sample_format, SampleFormat::Float);
         assert_eq!(decoded.duration(), 1600);
         let mut decoded = decoded;
-        let samples = decoded.samples::<f32>().collect::<std::result::Result<Vec<_>, _>>().unwrap();
+        let samples = decoded
+            .samples::<f32>()
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .unwrap();
         assert_eq!(samples.len(), 3200);
         assert!(samples[0] > 0.0);
         assert!(samples[1] < 0.0);
-        assert_ne!(samples[0], samples[1], "left and right channels must remain distinct");
+        assert_ne!(
+            samples[0], samples[1],
+            "left and right channels must remain distinct"
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -138,9 +191,11 @@ mod tests {
         assert_eq!(info.channels, 2);
         assert_eq!(info.frames, 2);
         let mut reader = WavReader::open(&output).unwrap();
-        let decoded = reader.samples::<f32>().collect::<std::result::Result<Vec<_>, _>>().unwrap();
+        let decoded = reader
+            .samples::<f32>()
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .unwrap();
         assert_eq!(decoded, samples.to_vec());
         std::fs::remove_dir_all(root).unwrap();
     }
-
 }

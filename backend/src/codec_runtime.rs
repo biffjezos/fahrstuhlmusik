@@ -1,7 +1,10 @@
 //! EnCodec 48 kHz stereo tokenization: `hmmly-audio` cuts the audio into
 //! segments, `hmmly-ml`'s encoder turns each into codebook ids, and they are
 //! stored in the app's FSCODEC1 token container.
-use crate::{audio_decode::decode_to_float_wav, audio_preprocess, codec_training_data::TokenizedItemRef, dataset_manifest::DatasetManifest};
+use crate::{
+    audio_decode::decode_to_float_wav, audio_preprocess, codec_training_data::TokenizedItemRef,
+    dataset_manifest::DatasetManifest,
+};
 use anyhow::{anyhow, Context, Result};
 use hmmly_audio::{
     encodec::{Frame as Segment, Framer},
@@ -118,7 +121,10 @@ fn write_container(
 ) -> Result<Encoded> {
     let mut reader = hound::WavReader::new(BufReader::new(fs::File::open(input)?))?;
     let wav = reader.spec();
-    if wav.sample_rate != CODEC_SAMPLE_RATE || wav.channels != CODEC_CHANNELS || wav.sample_format != hound::SampleFormat::Float {
+    if wav.sample_rate != CODEC_SAMPLE_RATE
+        || wav.channels != CODEC_CHANNELS
+        || wav.sample_format != hound::SampleFormat::Float
+    {
         return Err(anyhow!("Codec input must be 48 kHz stereo float."));
     }
     let mut segments = Vec::new();
@@ -141,7 +147,9 @@ fn write_container(
         let mut channels = [Vec::new(), Vec::new()];
         while channels[0].len() < CODEC_SAMPLE_RATE as usize {
             let Some(left) = source.next() else { break };
-            let right = source.next().ok_or_else(|| anyhow!("Codec input ends inside a frame."))?;
+            let right = source
+                .next()
+                .ok_or_else(|| anyhow!("Codec input ends inside a frame."))?;
             channels[0].push(left?);
             channels[1].push(right?);
         }
@@ -174,14 +182,21 @@ fn write_container(
     file.write_all(&header)?;
     file.write_all(&payload)?;
     file.sync_all()?;
-    Ok(Encoded { segment_count, token_frame_count: frames, audio_sample_count: samples })
+    Ok(Encoded {
+        segment_count,
+        token_frame_count: frames,
+        audio_sample_count: samples,
+    })
 }
 
 /// The device part is the CUDA encoder; the weights are read once on the host.
 fn load_encoder() -> Result<EncodecEncoder> {
-    let path = std::env::var("ENCODEC_WEIGHTS")
-        .map_or_else(|_| PathBuf::from("/app/encodec_48khz.safetensors"), PathBuf::from);
-    let file = fs::File::open(&path).with_context(|| format!("Cannot open the EnCodec weights {}", path.display()))?;
+    let path = std::env::var("ENCODEC_WEIGHTS").map_or_else(
+        |_| PathBuf::from("/app/encodec_48khz.safetensors"),
+        PathBuf::from,
+    );
+    let file = fs::File::open(&path)
+        .with_context(|| format!("Cannot open the EnCodec weights {}", path.display()))?;
     Ok(EncodecEncoder::load(BufReader::new(file))?)
 }
 
@@ -201,7 +216,9 @@ fn tokenize_item(
     let nonce = WORKER_COUNTER.fetch_add(1, Ordering::Relaxed);
     let temporary = staging.join(format!("encodec-{}-{nonce}.fsc", std::process::id()));
 
-    let encoded = write_container(codec_input_path, &temporary, &spec, &|audio| Ok(encoder.encode_segment(audio)?));
+    let encoded = write_container(codec_input_path, &temporary, &spec, &|audio| {
+        Ok(encoder.encode_segment(audio)?)
+    });
     let encoded = match encoded {
         Ok(value) => value,
         Err(error) => {
@@ -260,8 +277,13 @@ pub fn tokenize_dataset(
     manifest: &DatasetManifest,
     mut progress: impl FnMut(usize) -> bool,
 ) -> Result<Vec<TokenizedItemRef>> {
-    manifest.validate().map_err(|error| anyhow!("Invalid dataset manifest: {error}"))?;
-    let receipts = root.join("codec-tokens").join(&manifest.dataset_id).join("receipts");
+    manifest
+        .validate()
+        .map_err(|error| anyhow!("Invalid dataset manifest: {error}"))?;
+    let receipts = root
+        .join("codec-tokens")
+        .join(&manifest.dataset_id)
+        .join("receipts");
     fs::create_dir_all(&receipts)?;
     let mut items = Vec::with_capacity(manifest.items.len());
     // Loaded for the first item that has no stored tokens.
@@ -269,11 +291,17 @@ pub fn tokenize_dataset(
     let mut encoder = None;
 
     for item in &manifest.items {
-        if !progress(items.len()) { return Err(anyhow!("Cancelled.")); }
+        if !progress(items.len()) {
+            return Err(anyhow!("Cancelled."));
+        }
         let digest = item.audio_sha256.to_ascii_lowercase();
         let receipt_path = receipts.join(format!("{}.json", item.item_id));
         if let Some(stored) = stored_tokens(root, &receipt_path, &digest) {
-            items.push(TokenizedItemRef { item_id: item.item_id.clone(), source_sha256: item.audio_sha256.clone(), ..stored });
+            items.push(TokenizedItemRef {
+                item_id: item.item_id.clone(),
+                source_sha256: item.audio_sha256.clone(),
+                ..stored
+            });
             continue;
         }
         let source_path = root.join(format!("objects/{}/{}", &digest[..2], digest));
@@ -296,11 +324,13 @@ pub fn tokenize_dataset(
         let staging = root.join("codec-input-staging");
         fs::create_dir_all(&staging)?;
         let nonce = WORKER_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let codec_input_path = staging.join(format!("codec-input-{}-{nonce}.wav", std::process::id()));
+        let codec_input_path =
+            staging.join(format!("codec-input-{}-{nonce}.wav", std::process::id()));
         let decoded_path = staging.join(format!("decoded-{}-{nonce}.wav", std::process::id()));
         let result = (|| {
-            let decoded = decode_to_float_wav(&source_path, &decoded_path)
-                .with_context(|| format!("Codec input decoding failed for item '{}'.", item.item_id))?;
+            let decoded = decode_to_float_wav(&source_path, &decoded_path).with_context(|| {
+                format!("Codec input decoding failed for item '{}'.", item.item_id)
+            })?;
             if !matches!(decoded.channels, 1 | 2) {
                 return Err(anyhow!("EnCodec v1 accepts mono or stereo source audio; item '{}' has {} channels. Convert multichannel audio to stereo explicitly before tokenization.", item.item_id, decoded.channels));
             }
@@ -315,7 +345,8 @@ pub fn tokenize_dataset(
                 &codec_input_digest,
                 &codec_input_path,
                 encoder,
-            ).with_context(|| format!("EnCodec tokenization failed for item '{}'.", item.item_id))
+            )
+            .with_context(|| format!("EnCodec tokenization failed for item '{}'.", item.item_id))
         })();
         let _ = fs::remove_file(&decoded_path);
         let _ = fs::remove_file(&codec_input_path);
@@ -347,7 +378,8 @@ fn stored_tokens(root: &Path, receipt: &Path, source_digest: &str) -> Option<Tok
     }
     let stored = receipt.item;
     let intact = stored.source_sha256.eq_ignore_ascii_case(source_digest)
-        && audio_preprocess::sha256_file(&root.join(&stored.token_object_key)).ok()? == stored.token_sha256;
+        && audio_preprocess::sha256_file(&root.join(&stored.token_object_key)).ok()?
+            == stored.token_sha256;
     intact.then_some(stored)
 }
 
@@ -361,7 +393,12 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let input = root.join("input.wav");
-        let wav = hound::WavSpec { channels: 2, sample_rate: 48_000, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
+        let wav = hound::WavSpec {
+            channels: 2,
+            sample_rate: 48_000,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
         let mut writer = hound::WavWriter::create(&input, wav).unwrap();
         for _ in 0..2 * 50_000 {
             writer.write_sample(0.25f32).unwrap();
@@ -369,11 +406,16 @@ mod tests {
         writer.finalize().unwrap();
         let output = root.join("tokens.fsc");
         let encoded = write_container(&input, &output, &CodecSpec::default(), &|audio| {
-            Ok((0..audio.frames().div_ceil(320)).map(|i| [i as u16, 1, 2, 3]).collect())
+            Ok((0..audio.frames().div_ceil(320))
+                .map(|i| [i as u16, 1, 2, 3])
+                .collect())
         })
         .unwrap();
         // A full segment, and the rest from one stride on.
-        assert_eq!((encoded.segment_count, encoded.audio_sample_count), (2, 50_000));
+        assert_eq!(
+            (encoded.segment_count, encoded.audio_sample_count),
+            (2, 50_000)
+        );
         assert_eq!(encoded.token_frame_count, 150 + 8);
         let segments = crate::codec_training_data::read_tokens(&output).unwrap();
         assert_eq!(segments.iter().map(Vec::len).collect::<Vec<_>>(), [150, 8]);

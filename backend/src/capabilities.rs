@@ -38,16 +38,25 @@ fn parse_gpu(line: &str) -> Option<Gpu> {
     let free: u64 = fields.next()?.trim().parse().ok()?;
     let total: u64 = fields.next()?.trim().parse().ok()?;
     let name = fields.next()?.trim().to_owned();
-    Some(Gpu { name, memory_total_bytes: total << 20, memory_free_bytes: free << 20 })
+    Some(Gpu {
+        name,
+        memory_total_bytes: total << 20,
+        memory_free_bytes: free << 20,
+    })
 }
 
 /// The first GPU, as reported by the driver.
 pub fn detect_gpu() -> Option<Gpu> {
     let output = Command::new("nvidia-smi")
-        .args(["--query-gpu=name,memory.total,memory.free", "--format=csv,noheader,nounits"])
+        .args([
+            "--query-gpu=name,memory.total,memory.free",
+            "--format=csv,noheader,nounits",
+        ])
         .output()
         .ok()?;
-    if !output.status.success() { return None; }
+    if !output.status.success() {
+        return None;
+    }
     parse_gpu(String::from_utf8_lossy(&output.stdout).lines().next()?)
 }
 
@@ -56,7 +65,10 @@ fn usable(gpu: &Gpu) -> u64 {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub enum Work { Train, Generate }
+pub enum Work {
+    Train,
+    Generate,
+}
 
 /// Refuse a model that cannot fit. Unknown hardware is not refused here; the
 /// workers still fail cleanly when memory runs out.
@@ -103,7 +115,12 @@ mod tests {
     use super::*;
 
     fn gpu(gigabytes: u64) -> Gpu {
-        parse_gpu(&format!("NVIDIA GeForce, test, {}, {}", gigabytes * 1024, gigabytes * 1024)).unwrap()
+        parse_gpu(&format!(
+            "NVIDIA GeForce, test, {}, {}",
+            gigabytes * 1024,
+            gigabytes * 1024
+        ))
+        .unwrap()
     }
 
     #[test]
@@ -111,11 +128,19 @@ mod tests {
         assert_eq!(gpu(8).name, "NVIDIA GeForce, test");
         for id in PRESETS {
             let config = GeneratorConfig::preset(id).unwrap();
-            assert!(check_fits(Some(&gpu(8)), &config, Work::Train).is_ok(), "{id} on 8 GB");
+            assert!(
+                check_fits(Some(&gpu(8)), &config, Work::Train).is_ok(),
+                "{id} on 8 GB"
+            );
         }
         let base = GeneratorConfig::preset("base").unwrap();
         assert!(check_fits(Some(&gpu(4)), &base, Work::Train).is_err());
-        assert!(check_fits(Some(&gpu(4)), &GeneratorConfig::preset("tiny").unwrap(), Work::Train).is_ok());
+        assert!(check_fits(
+            Some(&gpu(4)),
+            &GeneratorConfig::preset("tiny").unwrap(),
+            Work::Train
+        )
+        .is_ok());
         assert!(check_fits(None, &base, Work::Train).is_ok());
     }
 }

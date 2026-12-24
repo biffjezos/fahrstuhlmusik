@@ -23,7 +23,9 @@ fn add(source: &Path, folder: &Path, part_bytes: usize) -> Result<String> {
     let id = neural_artifact::validate(source, None)?.model_id;
     let whole = format!("{id}.safetensors");
     let prefix = format!("{whole}.part");
-    for entry in fs::read_dir(folder).with_context(|| format!("Cannot read {}", folder.display()))? {
+    for entry in
+        fs::read_dir(folder).with_context(|| format!("Cannot read {}", folder.display()))?
+    {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
         if name == whole || name.starts_with(&prefix) {
@@ -35,15 +37,24 @@ fn add(source: &Path, folder: &Path, part_bytes: usize) -> Result<String> {
     let mut parts = 0;
     loop {
         let mut chunk = Vec::new();
-        input.by_ref().take(part_bytes as u64).read_to_end(&mut chunk)?;
+        input
+            .by_ref()
+            .take(part_bytes as u64)
+            .read_to_end(&mut chunk)?;
         if chunk.is_empty() {
             break;
         }
-        let name = if size <= part_bytes as u64 { whole.clone() } else { format!("{prefix}{parts:02}") };
+        let name = if size <= part_bytes as u64 {
+            whole.clone()
+        } else {
+            format!("{prefix}{parts:02}")
+        };
         fs::write(folder.join(name), &chunk)?;
         parts += 1;
     }
-    Ok(format!("Added {id}: {parts} file(s), {size} bytes. Commit and push the models folder."))
+    Ok(format!(
+        "Added {id}: {parts} file(s), {size} bytes. Commit and push the models folder."
+    ))
 }
 
 #[cfg(test)]
@@ -58,24 +69,40 @@ mod tests {
         let library = root.join("library");
         fs::create_dir_all(&library).unwrap();
         let config = GeneratorConfig {
-            layers: 2, hidden_size: 128, attention_heads: 8, feed_forward_size: 256,
-            context_frames: 300, chunk_frames: 300, memory_tokens: 8, ..GeneratorConfig::default()
+            layers: 2,
+            hidden_size: 128,
+            attention_heads: 8,
+            feed_forward_size: 256,
+            context_frames: 300,
+            chunk_frames: 300,
+            memory_tokens: 8,
+            ..GeneratorConfig::default()
         };
-        let receipt = neural_artifact::initialize(&root.join("data"), "published", config, 7).unwrap();
+        let receipt =
+            neural_artifact::initialize(&root.join("data"), "published", config, 7).unwrap();
         let source = Path::new(&receipt.artifact_path);
 
         // Parts first, then whole: a re-publication leaves nothing of the old one.
         let third = fs::metadata(source).unwrap().len() as usize / 3;
         add(source, &library, third).unwrap();
-        let mut names: Vec<_> = fs::read_dir(&library).unwrap().map(|e| e.unwrap().path()).collect();
+        let mut names: Vec<_> = fs::read_dir(&library)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
         names.sort();
         assert!(names.len() > 1);
-        let joined: Vec<u8> = names.iter().flat_map(|part| fs::read(part).unwrap()).collect();
+        let joined: Vec<u8> = names
+            .iter()
+            .flat_map(|part| fs::read(part).unwrap())
+            .collect();
         assert_eq!(joined, fs::read(source).unwrap());
 
         add(source, &library, joined.len()).unwrap();
         assert_eq!(fs::read_dir(&library).unwrap().count(), 1);
-        assert_eq!(fs::read(library.join("published.safetensors")).unwrap(), joined);
+        assert_eq!(
+            fs::read(library.join("published.safetensors")).unwrap(),
+            joined
+        );
 
         fs::write(root.join("junk.safetensors"), b"junk").unwrap();
         assert!(add(&root.join("junk.safetensors"), &library, 4096).is_err());

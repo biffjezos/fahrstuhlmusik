@@ -3,11 +3,16 @@
 //! payloads are validated against the Rust architecture contract before use.
 use crate::generator_architecture::{GeneratorConfig, Precision};
 use anyhow::{anyhow, Context, Result};
-use safetensors::{Dtype, SafeTensors, serialize_to_file};
 use safetensors::tensor::TensorView;
+use safetensors::{serialize_to_file, Dtype, SafeTensors};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, fs, path::Path, sync::atomic::{AtomicU64, Ordering}};
+use std::{
+    collections::HashMap,
+    fs,
+    path::Path,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 const FORMAT_VERSION: u32 = 1;
 const MAX_PARAMETERS: u64 = 130_000_000;
@@ -48,20 +53,34 @@ pub struct ArtifactReceipt {
 
 /// The one rule for model and job IDs, which become file names.
 pub(crate) fn safe_id(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 96
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    !value.is_empty()
+        && value.len() <= 96
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 fn digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
-fn digest_file(path: &Path) -> Result<String> { Ok(digest(&fs::read(path)?)) }
+fn digest_file(path: &Path) -> Result<String> {
+    Ok(digest(&fs::read(path)?))
+}
 fn next_random(state: &mut u64) -> u64 {
-    *state ^= *state >> 12; *state ^= *state << 25; *state ^= *state >> 27;
+    *state ^= *state >> 12;
+    *state ^= *state << 25;
+    *state ^= *state >> 27;
     state.wrapping_mul(0x2545_f491_4f6c_dd1d)
 }
 fn initialized_payload(config: &GeneratorConfig, parameters: u64, seed: u64) -> Result<Vec<u8>> {
-    let capacity = usize::try_from(parameters.checked_mul(4).ok_or_else(|| anyhow!("Tensor size overflow."))?)
-        .context("Tensor does not fit address space.")?;
+    let capacity = usize::try_from(
+        parameters
+            .checked_mul(4)
+            .ok_or_else(|| anyhow!("Tensor size overflow."))?,
+    )
+    .context("Tensor does not fit address space.")?;
     let scale = (2.0f32 / config.hidden_size.max(1) as f32).sqrt();
     let d = u64::from(config.hidden_size);
     let f = u64::from(config.feed_forward_size);
@@ -78,8 +97,12 @@ fn initialized_payload(config: &GeneratorConfig, parameters: u64, seed: u64) -> 
             (index - embeddings) % block_size >= matrix_parameters
         } else if index >= memory_block_start {
             (index - memory_block_start) >= matrix_parameters
-        } else { false };
-        let value = if is_norm { 1.0 } else {
+        } else {
+            false
+        };
+        let value = if is_norm {
+            1.0
+        } else {
             let bits = (next_random(&mut state) >> 40) as u32;
             (bits as f32 / 16_777_215.0 * 2.0 - 1.0) * scale
         };
@@ -88,28 +111,55 @@ fn initialized_payload(config: &GeneratorConfig, parameters: u64, seed: u64) -> 
     Ok(buffer)
 }
 
-pub fn initialize(root: &Path, model_id: &str, config: GeneratorConfig, seed: u64) -> Result<ArtifactReceipt> {
-    if !safe_id(model_id) { return Err(anyhow!("Model ID must contain only ASCII letters, digits, '-' or '_' and be at most 96 characters.")); }
+pub fn initialize(
+    root: &Path,
+    model_id: &str,
+    config: GeneratorConfig,
+    seed: u64,
+) -> Result<ArtifactReceipt> {
+    if !safe_id(model_id) {
+        return Err(anyhow!("Model ID must contain only ASCII letters, digits, '-' or '_' and be at most 96 characters."));
+    }
     config.validate()?;
-    if config.precision != Precision::Float32 { return Err(anyhow!("Safetensors Transformer initialization currently stores float32 weights only.")); }
+    if config.precision != Precision::Float32 {
+        return Err(anyhow!(
+            "Safetensors Transformer initialization currently stores float32 weights only."
+        ));
+    }
     let parameter_count = config.parameter_count()?;
-    if parameter_count == 0 || parameter_count > MAX_PARAMETERS { return Err(anyhow!("Parameter count exceeds the bounded Safetensors artifact limit.")); }
+    if parameter_count == 0 || parameter_count > MAX_PARAMETERS {
+        return Err(anyhow!(
+            "Parameter count exceeds the bounded Safetensors artifact limit."
+        ));
+    }
     let payload = initialized_payload(&config, parameter_count, seed)?;
     let payload_sha256 = digest(&payload);
     let directory = root.join("models").join("transformer").join(model_id);
     fs::create_dir_all(&directory)?;
     let nonce = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let temporary = directory.join(format!(".artifact-{}-{nonce}.safetensors.tmp", std::process::id()));
+    let temporary = directory.join(format!(
+        ".artifact-{}-{nonce}.safetensors.tmp",
+        std::process::id()
+    ));
     let destination = directory.join("weights.safetensors");
     let manifest = NeuralArtifactManifest {
-        format: "safetensors".to_owned(), format_version: FORMAT_VERSION,
-        model_id: model_id.to_owned(), architecture_id: config.architecture_id.clone(),
-        codec_id: config.codec_id.clone(), codec_format_version: config.codec_format_version,
-        tensor_name: TENSOR_NAME.to_owned(), tensor_dtype: "F32".to_owned(),
-        tensor_shape: vec![parameter_count], parameter_count, payload_bytes: (payload.len()) as u64,
-        payload_sha256, initialization: InitializationInfo {
-            scheme: "seeded-xorshift64star-uniform-v1".to_owned(), seed
-        }, config,
+        format: "safetensors".to_owned(),
+        format_version: FORMAT_VERSION,
+        model_id: model_id.to_owned(),
+        architecture_id: config.architecture_id.clone(),
+        codec_id: config.codec_id.clone(),
+        codec_format_version: config.codec_format_version,
+        tensor_name: TENSOR_NAME.to_owned(),
+        tensor_dtype: "F32".to_owned(),
+        tensor_shape: vec![parameter_count],
+        parameter_count,
+        payload_bytes: (payload.len()) as u64,
+        payload_sha256,
+        initialization: InitializationInfo {
+            scheme: "seeded-xorshift64star-uniform-v1".to_owned(),
+            seed,
+        },
+        config,
     };
     let metadata_json = serde_json::to_string(&manifest)?;
     let mut metadata = HashMap::new();
@@ -120,46 +170,83 @@ pub fn initialize(root: &Path, model_id: &str, config: GeneratorConfig, seed: u6
         serialize_to_file(vec![(TENSOR_NAME, tensor)], Some(metadata), &temporary)
             .context("Could not serialize Safetensors model weights")?;
         let size = fs::metadata(&temporary)?.len();
-        if size > MAX_ARTIFACT_BYTES { return Err(anyhow!("Safetensors artifact exceeds the configured size limit.")); }
+        if size > MAX_ARTIFACT_BYTES {
+            return Err(anyhow!(
+                "Safetensors artifact exceeds the configured size limit."
+            ));
+        }
         fs::rename(&temporary, &destination)?;
         let artifact_bytes = fs::metadata(&destination)?.len();
         let artifact_sha256 = digest_file(&destination)?;
-        Ok(ArtifactReceipt { manifest, artifact_path: destination.to_string_lossy().into_owned(), artifact_bytes, artifact_sha256 })
+        Ok(ArtifactReceipt {
+            manifest,
+            artifact_path: destination.to_string_lossy().into_owned(),
+            artifact_bytes,
+            artifact_sha256,
+        })
     })();
-    if result.is_err() { let _ = fs::remove_file(&temporary); }
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
     result
 }
 
 pub fn validate(path: &Path, expected_model_id: Option<&str>) -> Result<NeuralArtifactManifest> {
-    let size = fs::metadata(path).with_context(|| format!("Cannot stat artifact {}", path.display()))?.len();
-    if size == 0 || size > MAX_ARTIFACT_BYTES { return Err(anyhow!("Safetensors artifact size is outside the permitted range.")); }
-    let bytes = fs::read(path).with_context(|| format!("Cannot read artifact {}", path.display()))?;
+    let size = fs::metadata(path)
+        .with_context(|| format!("Cannot stat artifact {}", path.display()))?
+        .len();
+    if size == 0 || size > MAX_ARTIFACT_BYTES {
+        return Err(anyhow!(
+            "Safetensors artifact size is outside the permitted range."
+        ));
+    }
+    let bytes =
+        fs::read(path).with_context(|| format!("Cannot read artifact {}", path.display()))?;
     let (_, header) = SafeTensors::read_metadata(&bytes).context("Invalid Safetensors header")?;
-    let metadata = header.metadata().as_ref()
+    let metadata = header
+        .metadata()
+        .as_ref()
         .and_then(|values| values.get(MANIFEST_KEY))
-        .ok_or_else(|| anyhow!("Safetensors metadata does not contain the Transformer manifest."))?;
+        .ok_or_else(|| {
+            anyhow!("Safetensors metadata does not contain the Transformer manifest.")
+        })?;
     let manifest: NeuralArtifactManifest = serde_json::from_str(metadata)?;
     // The ID comes from an untrusted file and callers build file names from it.
-    if !safe_id(&manifest.model_id) { return Err(anyhow!("Safetensors manifest has an unusable model ID.")); }
+    if !safe_id(&manifest.model_id) {
+        return Err(anyhow!("Safetensors manifest has an unusable model ID."));
+    }
     let tensors = SafeTensors::deserialize(&bytes).context("Invalid Safetensors tensor payload")?;
-    if manifest.format != "safetensors" || manifest.format_version != FORMAT_VERSION
+    if manifest.format != "safetensors"
+        || manifest.format_version != FORMAT_VERSION
         || manifest.architecture_id != crate::generator_architecture::ARCHITECTURE_ID
-        || manifest.codec_id != crate::codec_runtime::CODEC_ID || manifest.codec_format_version != 1
-        || manifest.tensor_dtype != "F32" || manifest.tensor_name != TENSOR_NAME
-        || manifest.parameter_count == 0 || manifest.parameter_count > MAX_PARAMETERS
+        || manifest.codec_id != crate::codec_runtime::CODEC_ID
+        || manifest.codec_format_version != 1
+        || manifest.tensor_dtype != "F32"
+        || manifest.tensor_name != TENSOR_NAME
+        || manifest.parameter_count == 0
+        || manifest.parameter_count > MAX_PARAMETERS
         || manifest.tensor_shape != vec![manifest.parameter_count]
         || manifest.payload_bytes != manifest.parameter_count * 4
         || manifest.config.parameter_count()? != manifest.parameter_count
         || manifest.config.precision != Precision::Float32
-        || expected_model_id.is_some_and(|id| id != manifest.model_id) {
-        return Err(anyhow!("Safetensors manifest is incompatible with the supported Transformer architecture."));
+        || expected_model_id.is_some_and(|id| id != manifest.model_id)
+    {
+        return Err(anyhow!(
+            "Safetensors manifest is incompatible with the supported Transformer architecture."
+        ));
     }
     if tensors.len() != 1 || !tensors.names().contains(&TENSOR_NAME) {
-        return Err(anyhow!("Safetensors must contain exactly the expected Transformer parameter tensor."));
+        return Err(anyhow!(
+            "Safetensors must contain exactly the expected Transformer parameter tensor."
+        ));
     }
     let tensor = tensors.tensor(TENSOR_NAME)?;
-    if tensor.dtype() != Dtype::F32 || tensor.shape() != [usize::try_from(manifest.parameter_count)?] {
-        return Err(anyhow!("Safetensors tensor dtype or shape does not match the manifest."));
+    if tensor.dtype() != Dtype::F32
+        || tensor.shape() != [usize::try_from(manifest.parameter_count)?]
+    {
+        return Err(anyhow!(
+            "Safetensors tensor dtype or shape does not match the manifest."
+        ));
     }
     if digest(tensor.data()) != manifest.payload_sha256 {
         return Err(anyhow!("Safetensors parameter tensor SHA-256 mismatch."));
@@ -172,13 +259,21 @@ mod tests {
     use super::*;
     use crate::generator_architecture::ARCHITECTURE_ID;
     fn small_config() -> GeneratorConfig {
-        GeneratorConfig { layers: 2, hidden_size: 128, attention_heads: 8,
-            feed_forward_size: 256, context_frames: 300, chunk_frames: 300,
-            memory_tokens: 8, ..GeneratorConfig::default() }
+        GeneratorConfig {
+            layers: 2,
+            hidden_size: 128,
+            attention_heads: 8,
+            feed_forward_size: 256,
+            context_frames: 300,
+            chunk_frames: 300,
+            memory_tokens: 8,
+            ..GeneratorConfig::default()
+        }
     }
     #[test]
     fn seeded_initialization_is_reproducible_and_validates() {
-        let root = std::env::temp_dir().join(format!("transformer-artifact-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("transformer-artifact-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let first = initialize(&root, "seeded-test", small_config(), 42).unwrap();
         let checked = validate(Path::new(&first.artifact_path), Some("seeded-test")).unwrap();
@@ -190,12 +285,16 @@ mod tests {
     }
     #[test]
     fn rejects_a_model_id_that_would_leave_its_folder() {
-        let root = std::env::temp_dir().join(format!("transformer-artifact-path-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("transformer-artifact-path-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let receipt = initialize(&root, "path-test", small_config(), 7).unwrap();
         let original = fs::read(&receipt.artifact_path).unwrap();
         // The header keeps its length, so only the ID changes.
-        let at = original.windows(9).position(|window| window == b"path-test").unwrap();
+        let at = original
+            .windows(9)
+            .position(|window| window == b"path-test")
+            .unwrap();
         let mut crafted = original.clone();
         crafted[at..at + 9].copy_from_slice(b"../x-test");
         fs::write(&receipt.artifact_path, crafted).unwrap();
@@ -205,7 +304,10 @@ mod tests {
     }
     #[test]
     fn rejects_wrong_identity_and_corrupt_payload() {
-        let root = std::env::temp_dir().join(format!("transformer-artifact-corrupt-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "transformer-artifact-corrupt-{}",
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&root);
         let receipt = initialize(&root, "corrupt-test", small_config(), 7).unwrap();
         assert!(validate(Path::new(&receipt.artifact_path), Some("other-id")).is_err());

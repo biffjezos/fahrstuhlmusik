@@ -3,15 +3,12 @@
 use crate::{
     api_error, authorized,
     capabilities::{self, Work},
-    codec_runtime, codec_training_data, dataset_ingest, training,
+    codec_runtime, codec_training_data, dataset_ingest,
     dataset_manifest::DatasetManifest,
     generator_architecture::GeneratorConfig,
     neural_artifact::{self, safe_id},
-    AppState,
+    training, AppState,
 };
-use hmmly_compute_cuda::CudaRuntime;
-use hmmly_ml_audio::train::{self, Data, RunEnd, TrainEngine};
-use hmmly_ml_audio_cuda::CudaTrainer;
 use anyhow::{anyhow, Context, Result};
 use axum::{
     body::Body,
@@ -21,6 +18,9 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use hmmly_compute_cuda::CudaRuntime;
+use hmmly_ml_audio::train::{self, Data, RunEnd, TrainEngine};
+use hmmly_ml_audio_cuda::CudaTrainer;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -36,33 +36,53 @@ static JOB_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub(crate) struct GpuLease;
 impl GpuLease {
     pub(crate) fn acquire() -> Option<Self> {
-        GPU_BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).ok().map(|_| Self)
+        GPU_BUSY
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| Self)
     }
 }
 impl Drop for GpuLease {
-    fn drop(&mut self) { GPU_BUSY.store(false, Ordering::Release); }
+    fn drop(&mut self) {
+        GPU_BUSY.store(false, Ordering::Release);
+    }
 }
 
 /// The lease is one per process, so tests that take it run one at a time.
 #[cfg(test)]
 pub(crate) static GPU_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-pub fn gpu_busy() -> bool { GPU_BUSY.load(Ordering::Acquire) }
+pub fn gpu_busy() -> bool {
+    GPU_BUSY.load(Ordering::Acquire)
+}
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/capabilities", get(capabilities_report))
         .route("/models/transformer/initialize", post(initialize))
         .route("/models/transformer/train", post(start_training))
-        .route("/models/transformer/training-jobs/:job_id", get(training_status).post(cancel_training))
-        .route("/models/transformer/training-jobs/:job_id/settings", post(update_training_settings))
-        .route("/models/transformer/training-jobs/:job_id/checkpoint", get(download_checkpoint))
+        .route(
+            "/models/transformer/training-jobs/:job_id",
+            get(training_status).post(cancel_training),
+        )
+        .route(
+            "/models/transformer/training-jobs/:job_id/settings",
+            post(update_training_settings),
+        )
+        .route(
+            "/models/transformer/training-jobs/:job_id/checkpoint",
+            get(download_checkpoint),
+        )
 }
 
 macro_rules! require_token {
     ($state:expr, $headers:expr) => {
         if !authorized(&$headers, &$state.token) {
-            return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
+            return api_error(
+                StatusCode::UNAUTHORIZED,
+                "UNAUTHORIZED",
+                "Missing or invalid bearer token",
+            );
         }
     };
 }
@@ -72,26 +92,45 @@ macro_rules! json_body {
     ($payload:expr) => {
         match $payload {
             Ok(Json(value)) => value,
-            Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}")),
+            Err(error) => {
+                return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}"))
+            }
         }
     };
 }
 
 pub(crate) fn invalid_id() -> Response {
-    api_error(StatusCode::BAD_REQUEST, "INVALID_ID", "IDs use letters, digits, '-' and '_' only.")
+    api_error(
+        StatusCode::BAD_REQUEST,
+        "INVALID_ID",
+        "IDs use letters, digits, '-' and '_' only.",
+    )
 }
 
 pub(crate) fn gpu_busy_response() -> Response {
-    api_error(StatusCode::CONFLICT, "GPU_BUSY", "The GPU is busy with another training job. Cancel it or wait.")
+    api_error(
+        StatusCode::CONFLICT,
+        "GPU_BUSY",
+        "The GPU is busy with another training job. Cancel it or wait.",
+    )
 }
 
 pub(crate) fn new_id(prefix: &str) -> String {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
-    format!("{prefix}-{now}-{}", JOB_COUNTER.fetch_add(1, Ordering::Relaxed))
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!(
+        "{prefix}-{now}-{}",
+        JOB_COUNTER.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 pub(crate) fn write_json(path: &FsPath, value: &impl Serialize) -> Result<()> {
-    let temporary = path.with_extension(format!("tmp{}", JOB_COUNTER.fetch_add(1, Ordering::Relaxed)));
+    let temporary = path.with_extension(format!(
+        "tmp{}",
+        JOB_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
     fs::write(&temporary, serde_json::to_vec(value)?)?;
     fs::rename(&temporary, path)?;
     Ok(())
@@ -105,7 +144,10 @@ fn read_json(path: &FsPath) -> Option<Value> {
 /// was left behind by a server restart.
 pub(crate) fn job_status(directory: &FsPath) -> Option<Value> {
     let mut status = read_json(&directory.join("status.json"))?;
-    let active = matches!(status["state"].as_str(), Some("queued" | "preparing" | "running" | "validating" | "checkpointing"));
+    let active = matches!(
+        status["state"].as_str(),
+        Some("queued" | "preparing" | "running" | "validating" | "checkpointing")
+    );
     if active && !gpu_busy() {
         status["state"] = json!("interrupted");
     }
@@ -121,7 +163,11 @@ pub(crate) async fn file_response(path: PathBuf, content_type: &'static str) -> 
             headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
             response
         }
-        Err(_) => api_error(StatusCode::NOT_FOUND, "FILE_NOT_FOUND", "That file does not exist (yet)."),
+        Err(_) => api_error(
+            StatusCode::NOT_FOUND,
+            "FILE_NOT_FOUND",
+            "That file does not exist (yet).",
+        ),
     }
 }
 
@@ -129,8 +175,16 @@ async fn capabilities_report(State(s): State<AppState>, headers: HeaderMap) -> R
     require_token!(s, headers);
     match tokio::task::spawn_blocking(capabilities::report).await {
         Ok(Ok(report)) => Json(report).into_response(),
-        Ok(Err(error)) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "CAPABILITIES_FAILED", format!("{error:#}")),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "CAPABILITIES_FAILED", format!("{error:#}")),
+        Ok(Err(error)) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "CAPABILITIES_FAILED",
+            format!("{error:#}"),
+        ),
+        Err(error) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "CAPABILITIES_FAILED",
+            format!("{error:#}"),
+        ),
     }
 }
 
@@ -145,7 +199,8 @@ struct InitializeRequest {
 }
 
 async fn initialize(
-    State(s): State<AppState>, headers: HeaderMap,
+    State(s): State<AppState>,
+    headers: HeaderMap,
     payload: std::result::Result<Json<InitializeRequest>, JsonRejection>,
 ) -> Response {
     require_token!(s, headers);
@@ -161,11 +216,20 @@ async fn initialize(
         config.validate()?;
         capabilities::check_fits(capabilities::detect_gpu().as_ref(), &config, Work::Train)?;
         neural_artifact::initialize(&root, &request.model_id, config, request.seed)
-    }).await;
+    })
+    .await;
     match result {
         Ok(Ok(receipt)) => (StatusCode::CREATED, Json(receipt)).into_response(),
-        Ok(Err(error)) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "TRANSFORMER_INITIALIZATION_FAILED", format!("{error:#}")),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRANSFORMER_INITIALIZATION_TASK_FAILED", format!("{error:#}")),
+        Ok(Err(error)) => api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "TRANSFORMER_INITIALIZATION_FAILED",
+            format!("{error:#}"),
+        ),
+        Err(error) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "TRANSFORMER_INITIALIZATION_TASK_FAILED",
+            format!("{error:#}"),
+        ),
     }
 }
 
@@ -180,14 +244,20 @@ struct TrainingSettings {
 
 impl Default for TrainingSettings {
     fn default() -> Self {
-        Self { epochs: 1, learning_rate: 1e-4, checkpoint_every: 200 }
+        Self {
+            epochs: 1,
+            learning_rate: 1e-4,
+            checkpoint_every: 200,
+        }
     }
 }
 
 impl TrainingSettings {
     fn validate(&self) -> Result<()> {
-        if !(1..=100).contains(&self.epochs) || !(1e-7..=1e-2).contains(&self.learning_rate)
-            || !(1..=100_000).contains(&self.checkpoint_every) {
+        if !(1..=100).contains(&self.epochs)
+            || !(1e-7..=1e-2).contains(&self.learning_rate)
+            || !(1..=100_000).contains(&self.checkpoint_every)
+        {
             return Err(anyhow!("Allowed: epochs 1-100, learning rate 1e-7 to 1e-2, checkpoint every 1-100000 steps."));
         }
         Ok(())
@@ -218,7 +288,10 @@ struct TrainingJob {
 
 impl TrainingJob {
     fn model_dir(&self) -> PathBuf {
-        self.root.join("models").join("transformer").join(&self.model_id)
+        self.root
+            .join("models")
+            .join("transformer")
+            .join(&self.model_id)
     }
 
     fn status(&self, state: &str, extra: Value) {
@@ -240,7 +313,10 @@ impl TrainingJob {
     fn prepare(&self) -> Result<Vec<codec_training_data::TrainingExample>> {
         let total = self.manifest.items.len();
         let items = codec_runtime::tokenize_dataset(&self.root, &self.manifest, |done| {
-            self.status("preparing", json!({"items_done": done, "items_total": total}));
+            self.status(
+                "preparing",
+                json!({"items_done": done, "items_total": total}),
+            );
             !self.cancelled()
         })?;
         let request = codec_training_data::PrepareRequest { items };
@@ -249,7 +325,8 @@ impl TrainingJob {
 
     /// The settings as they are on disk now.
     fn settings_now(&self) -> Option<train::Settings> {
-        let settings: TrainingSettings = serde_json::from_value(read_json(&self.directory.join("settings.json"))?).ok()?;
+        let settings: TrainingSettings =
+            serde_json::from_value(read_json(&self.directory.join("settings.json"))?).ok()?;
         Some(train::Settings {
             epochs: settings.epochs,
             learning_rate: settings.learning_rate as f32,
@@ -261,18 +338,26 @@ impl TrainingJob {
         let train_split = training::examples(prepared, "train")?;
         let validation = training::examples(prepared, "validation")?;
         let (mut model, optimizer) = training::starting_point(
-            &self.model_dir().join("weights.safetensors"), &self.directory, self.resume,
+            &self.model_dir().join("weights.safetensors"),
+            &self.directory,
+            self.resume,
             |model, source| Ok(train::load_optimizer(model, source)?),
         )?;
         if model.model_id() != self.model_id {
-            return Err(anyhow!("The checkpoint of this job belongs to the model '{}'.", model.model_id()));
+            return Err(anyhow!(
+                "The checkpoint of this job belongs to the model '{}'.",
+                model.model_id()
+            ));
         }
         model.set_decode_scale(training::decode_scale(prepared))?;
         let runtime = CudaRuntime::new(0).context("Cannot use the GPU.")?;
         let mut engine = CudaTrainer::new(&runtime, model, optimizer)?;
         let end = training::run(
             &mut engine,
-            Data { train: &train_split, validation: &validation },
+            Data {
+                train: &train_split,
+                validation: &validation,
+            },
             &self.directory,
             || self.settings_now(),
             |state, progress| self.status(state, progress),
@@ -281,13 +366,20 @@ impl TrainingJob {
             RunEnd::Cancelled => Ok(()),
             RunEnd::Completed { validation_loss } => {
                 let steps = engine.steps();
-                self.publish(engine.snapshot()?.0, json!({"completed_steps": steps, "validation_loss": validation_loss}))
+                self.publish(
+                    engine.snapshot()?.0,
+                    json!({"completed_steps": steps, "validation_loss": validation_loss}),
+                )
             }
         }
     }
 
     /// Publish the finished weights as a revision and as the model's latest.
-    fn publish(&self, model: &hmmly_ml_audio::artifact::MusicTransformer, mut outcome: Value) -> Result<()> {
+    fn publish(
+        &self,
+        model: &hmmly_ml_audio::artifact::MusicTransformer,
+        mut outcome: Value,
+    ) -> Result<()> {
         let revision = self.model_dir().join("revisions").join(&self.job_id);
         fs::create_dir_all(&revision)?;
         let destination = revision.join("weights.safetensors");
@@ -297,7 +389,10 @@ impl TrainingJob {
         neural_artifact::validate(&destination, Some(&self.model_id))?;
         fs::copy(&destination, &pending)?;
         fs::rename(&pending, &latest)?;
-        outcome["source_audio_cleanup"] = match dataset_ingest::cleanup_trained_dataset_sources(&self.root, &self.manifest.dataset_id) {
+        outcome["source_audio_cleanup"] = match dataset_ingest::cleanup_trained_dataset_sources(
+            &self.root,
+            &self.manifest.dataset_id,
+        ) {
             Ok(removed) => json!({"completed": true, "removed_objects": removed}),
             Err(error) => json!({"completed": false, "error": format!("{error:#}")}),
         };
@@ -307,7 +402,9 @@ impl TrainingJob {
 
     fn run(&self) {
         let result = self.prepare().and_then(|prepared| {
-            if self.cancelled() { return Ok(()); }
+            if self.cancelled() {
+                return Ok(());
+            }
             self.train(&prepared)
         });
         if self.cancelled() && self.read_state().as_deref() != Some("cancelled") {
@@ -318,30 +415,54 @@ impl TrainingJob {
     }
 
     fn read_state(&self) -> Option<String> {
-        read_json(&self.directory.join("status.json"))?["state"].as_str().map(str::to_owned)
+        read_json(&self.directory.join("status.json"))?["state"]
+            .as_str()
+            .map(str::to_owned)
     }
 }
 
 async fn start_training(
-    State(s): State<AppState>, headers: HeaderMap,
+    State(s): State<AppState>,
+    headers: HeaderMap,
     payload: std::result::Result<Json<TrainingRequest>, JsonRejection>,
 ) -> Response {
     require_token!(s, headers);
     let request = json_body!(payload);
     let guard = s.dataset_lock.clone().read_owned().await;
     if let Err(error) = request.settings.validate() {
-        return api_error(StatusCode::BAD_REQUEST, "INVALID_TRAINING_CONFIG", error.to_string());
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_TRAINING_CONFIG",
+            error.to_string(),
+        );
     }
-    let job_id = request.job_id.filter(|id| !id.is_empty()).unwrap_or_else(|| new_id("job"));
-    if !safe_id(&job_id) || !safe_id(&request.model_id) { return invalid_id(); }
+    let job_id = request
+        .job_id
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| new_id("job"));
+    if !safe_id(&job_id) || !safe_id(&request.model_id) {
+        return invalid_id();
+    }
     let manifest = match dataset_ingest::load_manifest(&s.dataset_dir, &request.dataset_id).await {
         Ok(value) => value,
-        Err(error) => return api_error(StatusCode::NOT_FOUND, "DATASET_MANIFEST_NOT_FOUND", format!("{error:#}")),
+        Err(error) => {
+            return api_error(
+                StatusCode::NOT_FOUND,
+                "DATASET_MANIFEST_NOT_FOUND",
+                format!("{error:#}"),
+            )
+        }
     };
     if let Err(error) = manifest.validate_for_training() {
-        return api_error(StatusCode::UNPROCESSABLE_ENTITY, "DATASET_NOT_READY_FOR_TRAINING", error.to_string());
+        return api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "DATASET_NOT_READY_FOR_TRAINING",
+            error.to_string(),
+        );
     }
-    let Some(lease) = GpuLease::acquire() else { return gpu_busy_response() };
+    let Some(lease) = GpuLease::acquire() else {
+        return gpu_busy_response();
+    };
     let job = TrainingJob {
         root: s.dataset_dir.clone(),
         directory: s.dataset_dir.join("training-jobs").join(&job_id),
@@ -363,20 +484,45 @@ async fn start_training(
     }).await;
     match checked {
         Ok(Ok(())) => {}
-        Ok(Err(error)) => return api_error(StatusCode::UNPROCESSABLE_ENTITY, "TRANSFORMER_MODEL_NOT_TRAINABLE", format!("{error:#}")),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRAINING_CHECK_FAILED", format!("{error:#}")),
+        Ok(Err(error)) => {
+            return api_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "TRANSFORMER_MODEL_NOT_TRAINABLE",
+                format!("{error:#}"),
+            )
+        }
+        Err(error) => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "TRAINING_CHECK_FAILED",
+                format!("{error:#}"),
+            )
+        }
     }
     if job.directory.exists() && !job.resume {
-        return api_error(StatusCode::CONFLICT, "TRAINING_JOB_EXISTS", "Tick resume to continue this job, or leave the job ID empty.");
+        return api_error(
+            StatusCode::CONFLICT,
+            "TRAINING_JOB_EXISTS",
+            "Tick resume to continue this job, or leave the job ID empty.",
+        );
     }
     if job.resume && !training::can_resume(&job.directory) {
-        return api_error(StatusCode::CONFLICT, "TRAINING_CHECKPOINT_NOT_FOUND", "No checkpoint exists for this job ID.");
+        return api_error(
+            StatusCode::CONFLICT,
+            "TRAINING_CHECKPOINT_NOT_FOUND",
+            "No checkpoint exists for this job ID.",
+        );
     }
     let _ = fs::remove_file(job.directory.join("cancel"));
     if let Err(error) = fs::create_dir_all(&job.directory)
         .map_err(anyhow::Error::from)
-        .and_then(|()| write_json(&job.directory.join("settings.json"), &job.settings)) {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRAINING_JOB_CREATE_FAILED", format!("{error:#}"));
+        .and_then(|()| write_json(&job.directory.join("settings.json"), &job.settings))
+    {
+        return api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "TRAINING_JOB_CREATE_FAILED",
+            format!("{error:#}"),
+        );
     }
     job.status("queued", json!({}));
     tokio::task::spawn_blocking(move || {
@@ -385,38 +531,73 @@ async fn start_training(
         let _guard = guard;
         job.run();
     });
-    (StatusCode::ACCEPTED, Json(json!({"job_id": job_id, "state": "queued"}))).into_response()
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({"job_id": job_id, "state": "queued"})),
+    )
+        .into_response()
 }
 
 fn training_dir(state: &AppState, job_id: &str) -> Option<PathBuf> {
     safe_id(job_id).then(|| state.dataset_dir.join("training-jobs").join(job_id))
 }
 
-async fn training_status(State(s): State<AppState>, headers: HeaderMap, Path(job_id): Path<String>) -> Response {
+async fn training_status(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(job_id): Path<String>,
+) -> Response {
     require_token!(s, headers);
-    let Some(directory) = training_dir(&s, &job_id) else { return invalid_id() };
+    let Some(directory) = training_dir(&s, &job_id) else {
+        return invalid_id();
+    };
     match job_status(&directory) {
         Some(status) => Json(status).into_response(),
-        None => api_error(StatusCode::NOT_FOUND, "TRAINING_JOB_NOT_FOUND", "Training job does not exist."),
+        None => api_error(
+            StatusCode::NOT_FOUND,
+            "TRAINING_JOB_NOT_FOUND",
+            "Training job does not exist.",
+        ),
     }
 }
 
 pub(crate) fn request_cancel(directory: &FsPath) -> Response {
     let Some(status) = job_status(directory) else {
-        return api_error(StatusCode::NOT_FOUND, "JOB_NOT_FOUND", "Job does not exist.");
+        return api_error(
+            StatusCode::NOT_FOUND,
+            "JOB_NOT_FOUND",
+            "Job does not exist.",
+        );
     };
-    if matches!(status["state"].as_str(), Some("completed" | "failed" | "cancelled" | "interrupted")) {
-        return api_error(StatusCode::CONFLICT, "JOB_NOT_ACTIVE", "The job has already ended.");
+    if matches!(
+        status["state"].as_str(),
+        Some("completed" | "failed" | "cancelled" | "interrupted")
+    ) {
+        return api_error(
+            StatusCode::CONFLICT,
+            "JOB_NOT_ACTIVE",
+            "The job has already ended.",
+        );
     }
     match fs::write(directory.join("cancel"), b"cancel") {
         Ok(()) => Json(json!({"cancel_requested": true})).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "CANCEL_FAILED", error.to_string()),
+        Err(error) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "CANCEL_FAILED",
+            error.to_string(),
+        ),
     }
 }
 
-async fn cancel_training(State(s): State<AppState>, headers: HeaderMap, Path(job_id): Path<String>) -> Response {
+async fn cancel_training(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(job_id): Path<String>,
+) -> Response {
     require_token!(s, headers);
-    let Some(directory) = training_dir(&s, &job_id) else { return invalid_id() };
+    let Some(directory) = training_dir(&s, &job_id) else {
+        return invalid_id();
+    };
     request_cancel(&directory)
 }
 
@@ -430,38 +611,72 @@ struct SettingsUpdate {
 
 impl SettingsUpdate {
     fn apply(&self, settings: &mut TrainingSettings) {
-        if let Some(value) = self.epochs { settings.epochs = value; }
-        if let Some(value) = self.learning_rate { settings.learning_rate = value; }
-        if let Some(value) = self.checkpoint_every { settings.checkpoint_every = value; }
+        if let Some(value) = self.epochs {
+            settings.epochs = value;
+        }
+        if let Some(value) = self.learning_rate {
+            settings.learning_rate = value;
+        }
+        if let Some(value) = self.checkpoint_every {
+            settings.checkpoint_every = value;
+        }
     }
 }
 
 async fn update_training_settings(
-    State(s): State<AppState>, headers: HeaderMap, Path(job_id): Path<String>,
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(job_id): Path<String>,
     payload: std::result::Result<Json<SettingsUpdate>, JsonRejection>,
 ) -> Response {
     require_token!(s, headers);
     let update = json_body!(payload);
-    let Some(directory) = training_dir(&s, &job_id) else { return invalid_id() };
+    let Some(directory) = training_dir(&s, &job_id) else {
+        return invalid_id();
+    };
     let path = directory.join("settings.json");
-    let Some(mut settings) = read_json(&path).and_then(|v| serde_json::from_value::<TrainingSettings>(v).ok()) else {
-        return api_error(StatusCode::NOT_FOUND, "TRAINING_JOB_NOT_FOUND", "Training job does not exist.");
+    let Some(mut settings) =
+        read_json(&path).and_then(|v| serde_json::from_value::<TrainingSettings>(v).ok())
+    else {
+        return api_error(
+            StatusCode::NOT_FOUND,
+            "TRAINING_JOB_NOT_FOUND",
+            "Training job does not exist.",
+        );
     };
     update.apply(&mut settings);
     if let Err(error) = settings.validate() {
-        return api_error(StatusCode::BAD_REQUEST, "INVALID_TRAINING_CONFIG", error.to_string());
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_TRAINING_CONFIG",
+            error.to_string(),
+        );
     }
     match write_json(&path, &settings) {
         Ok(()) => Json(settings).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "SETTINGS_STORE_FAILED", format!("{error:#}")),
+        Err(error) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "SETTINGS_STORE_FAILED",
+            format!("{error:#}"),
+        ),
     }
 }
 
-async fn download_checkpoint(State(s): State<AppState>, headers: HeaderMap, Path(job_id): Path<String>) -> Response {
+async fn download_checkpoint(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(job_id): Path<String>,
+) -> Response {
     require_token!(s, headers);
-    let Some(directory) = training_dir(&s, &job_id) else { return invalid_id() };
+    let Some(directory) = training_dir(&s, &job_id) else {
+        return invalid_id();
+    };
     let Some(path) = training::checkpoint_path(&directory) else {
-        return api_error(StatusCode::NOT_FOUND, "CHECKPOINT_NOT_FOUND", "This job has no checkpoint yet.");
+        return api_error(
+            StatusCode::NOT_FOUND,
+            "CHECKPOINT_NOT_FOUND",
+            "This job has no checkpoint yet.",
+        );
     };
     file_response(path, "application/octet-stream").await
 }
@@ -473,15 +688,28 @@ mod tests {
     #[test]
     fn settings_change_only_what_is_sent_and_stay_in_range() {
         let mut settings = TrainingSettings::default();
-        let update: SettingsUpdate = serde_json::from_value(json!({"checkpoint_every": 25})).unwrap();
+        let update: SettingsUpdate =
+            serde_json::from_value(json!({"checkpoint_every": 25})).unwrap();
         update.apply(&mut settings);
-        assert_eq!(settings, TrainingSettings { checkpoint_every: 25, ..TrainingSettings::default() });
+        assert_eq!(
+            settings,
+            TrainingSettings {
+                checkpoint_every: 25,
+                ..TrainingSettings::default()
+            }
+        );
         assert!(settings.validate().is_ok());
         settings.checkpoint_every = 0;
         assert!(settings.validate().is_err());
         assert!(serde_json::from_value::<SettingsUpdate>(json!({"hidden_size": 2})).is_err());
-        let request: TrainingRequest = serde_json::from_value(json!({"model_id": "m", "dataset_id": "d", "checkpoint_every": 5})).unwrap();
-        assert_eq!((request.settings.checkpoint_every, request.settings.epochs), (5, 1));
+        let request: TrainingRequest = serde_json::from_value(
+            json!({"model_id": "m", "dataset_id": "d", "checkpoint_every": 5}),
+        )
+        .unwrap();
+        assert_eq!(
+            (request.settings.checkpoint_every, request.settings.epochs),
+            (5, 1)
+        );
     }
 
     #[test]

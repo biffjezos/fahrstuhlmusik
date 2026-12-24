@@ -1,12 +1,22 @@
 //! Manifest-bound streaming WAV ingestion with SHA-256 verification.
-use crate::{audio_decode::decode_to_float_wav, dataset_manifest::{DatasetItem, DatasetManifest}};
+use crate::{
+    audio_decode::decode_to_float_wav,
+    dataset_manifest::{DatasetItem, DatasetManifest},
+};
 use anyhow::{anyhow, Result};
 use axum::body::{Body, Bytes};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}, time::{SystemTime, UNIX_EPOCH}};
-use tokio::{fs, io::{AsyncReadExt, AsyncWriteExt}};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
+use tokio::{
+    fs,
+    io::{AsyncReadExt, AsyncWriteExt},
+};
 
 pub const MAX_AUDIO_BYTES: u64 = 512 * 1024 * 1024;
 pub const UPLOAD_CHUNK_BYTES: usize = 4 * 1024 * 1024;
@@ -35,14 +45,22 @@ pub struct UploadProgress {
 
 struct UploadLock(PathBuf);
 impl Drop for UploadLock {
-    fn drop(&mut self) { let _ = std::fs::remove_file(&self.0); }
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 async fn lock_upload(dir: &Path) -> Result<UploadLock> {
     let path = dir.join(".lock");
-    match fs::OpenOptions::new().write(true).create_new(true).open(&path).await {
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .await
+    {
         Ok(mut file) => {
-            file.write_all(std::process::id().to_string().as_bytes()).await?;
+            file.write_all(std::process::id().to_string().as_bytes())
+                .await?;
             file.sync_all().await?;
             Ok(UploadLock(path))
         }
@@ -53,8 +71,13 @@ async fn lock_upload(dir: &Path) -> Result<UploadLock> {
                 if let Ok(pid) = owner.parse::<u32>() {
                     if !Path::new("/proc").join(pid.to_string()).exists() {
                         let _ = fs::remove_file(&path).await;
-                        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&path).await?;
-                        file.write_all(std::process::id().to_string().as_bytes()).await?;
+                        let mut file = fs::OpenOptions::new()
+                            .write(true)
+                            .create_new(true)
+                            .open(&path)
+                            .await?;
+                        file.write_all(std::process::id().to_string().as_bytes())
+                            .await?;
                         file.sync_all().await?;
                         return Ok(UploadLock(path));
                     }
@@ -70,15 +93,24 @@ fn upload_dir(root: &Path, dataset_id: &str, item_id: &str, upload_id: &str) -> 
     if !valid_id(dataset_id) || !valid_id(item_id) || !valid_id(upload_id) {
         return Err(anyhow!("Invalid upload session identifier."));
     }
-    Ok(root.join("uploads").join(dataset_id).join(item_id).join(upload_id))
+    Ok(root
+        .join("uploads")
+        .join(dataset_id)
+        .join(item_id)
+        .join(upload_id))
 }
 
 async fn read_upload_session(dir: &Path) -> Result<UploadSession> {
     let bytes = fs::read(dir.join("session.json")).await?;
     let session: UploadSession = serde_json::from_slice(&bytes)?;
-    if session.upload_version != UPLOAD_PROTOCOL_VERSION || session.chunk_size != UPLOAD_CHUNK_BYTES
-        || session.offset > session.max_bytes || session.max_bytes > MAX_AUDIO_BYTES {
-        return Err(anyhow!("Stored upload session metadata is invalid or unsupported."));
+    if session.upload_version != UPLOAD_PROTOCOL_VERSION
+        || session.chunk_size != UPLOAD_CHUNK_BYTES
+        || session.offset > session.max_bytes
+        || session.max_bytes > MAX_AUDIO_BYTES
+    {
+        return Err(anyhow!(
+            "Stored upload session metadata is invalid or unsupported."
+        ));
     }
     Ok(session)
 }
@@ -91,21 +123,33 @@ async fn write_upload_session(dir: &Path, session: &UploadSession) -> Result<()>
 }
 
 /// Create a durable, versioned upload session bound to a validated manifest item.
-pub async fn create_upload_session(root: &Path, dataset_id: &str, item: &DatasetItem) -> Result<UploadSession> {
+pub async fn create_upload_session(
+    root: &Path,
+    dataset_id: &str,
+    item: &DatasetItem,
+) -> Result<UploadSession> {
     if !valid_id(dataset_id) || !valid_id(&item.item_id) || !valid_sha256(&item.audio_sha256) {
         return Err(anyhow!("Invalid dataset item identity or digest."));
     }
     let dir_parent = root.join("uploads").join(dataset_id).join(&item.item_id);
     fs::create_dir_all(&dir_parent).await?;
-    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
     let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let upload_id = format!("upload-{}-{nonce}-{counter}", std::process::id());
     let dir = upload_dir(root, dataset_id, &item.item_id, &upload_id)?;
     fs::create_dir(&dir).await?;
     let session = UploadSession {
-        upload_version: UPLOAD_PROTOCOL_VERSION, upload_id, dataset_id: dataset_id.to_owned(),
-        item_id: item.item_id.clone(), expected_sha256: item.audio_sha256.to_ascii_lowercase(),
-        chunk_size: UPLOAD_CHUNK_BYTES, offset: 0, max_bytes: MAX_AUDIO_BYTES,
+        upload_version: UPLOAD_PROTOCOL_VERSION,
+        upload_id,
+        dataset_id: dataset_id.to_owned(),
+        item_id: item.item_id.clone(),
+        expected_sha256: item.audio_sha256.to_ascii_lowercase(),
+        chunk_size: UPLOAD_CHUNK_BYTES,
+        offset: 0,
+        max_bytes: MAX_AUDIO_BYTES,
     };
     if let Err(error) = write_upload_session(&dir, &session).await {
         let _ = fs::remove_dir_all(&dir).await;
@@ -114,73 +158,134 @@ pub async fn create_upload_session(root: &Path, dataset_id: &str, item: &Dataset
     Ok(session)
 }
 
-pub async fn upload_progress(root: &Path, dataset_id: &str, item_id: &str, upload_id: &str) -> Result<UploadProgress> {
+pub async fn upload_progress(
+    root: &Path,
+    dataset_id: &str,
+    item_id: &str,
+    upload_id: &str,
+) -> Result<UploadProgress> {
     let dir = upload_dir(root, dataset_id, item_id, upload_id)?;
     let _lock = lock_upload(&dir).await?;
     let session = read_upload_session(&dir).await?;
-    if session.dataset_id != dataset_id || session.item_id != item_id || session.upload_id != upload_id {
+    if session.dataset_id != dataset_id
+        || session.item_id != item_id
+        || session.upload_id != upload_id
+    {
         return Err(anyhow!("Upload session identity does not match request."));
     }
     let part = dir.join("payload.part");
     let actual = fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
     if actual < session.offset {
-        return Err(anyhow!("Upload staging file is shorter than its committed offset."));
+        return Err(anyhow!(
+            "Upload staging file is shorter than its committed offset."
+        ));
     }
-    Ok(UploadProgress { upload_id: upload_id.to_owned(), offset: session.offset,
-        chunk_size: session.chunk_size, max_bytes: session.max_bytes })
+    Ok(UploadProgress {
+        upload_id: upload_id.to_owned(),
+        offset: session.offset,
+        chunk_size: session.chunk_size,
+        max_bytes: session.max_bytes,
+    })
 }
 
 /// Append exactly the next chunk. The persisted offset is the resume cursor.
-pub async fn append_upload_chunk(root: &Path, dataset_id: &str, item_id: &str, upload_id: &str, offset: u64, bytes: Bytes) -> Result<UploadProgress> {
+pub async fn append_upload_chunk(
+    root: &Path,
+    dataset_id: &str,
+    item_id: &str,
+    upload_id: &str,
+    offset: u64,
+    bytes: Bytes,
+) -> Result<UploadProgress> {
     if bytes.is_empty() || bytes.len() > UPLOAD_CHUNK_BYTES {
-        return Err(anyhow!("Chunk must contain 1..{} bytes.", UPLOAD_CHUNK_BYTES));
+        return Err(anyhow!(
+            "Chunk must contain 1..{} bytes.",
+            UPLOAD_CHUNK_BYTES
+        ));
     }
     let dir = upload_dir(root, dataset_id, item_id, upload_id)?;
     let _lock = lock_upload(&dir).await?;
     let mut session = read_upload_session(&dir).await?;
-    if session.dataset_id != dataset_id || session.item_id != item_id || session.upload_id != upload_id {
+    if session.dataset_id != dataset_id
+        || session.item_id != item_id
+        || session.upload_id != upload_id
+    {
         return Err(anyhow!("Upload session identity does not match request."));
     }
     if offset != session.offset {
-        return Err(anyhow!("Upload offset conflict: server expects byte {}.", session.offset));
+        return Err(anyhow!(
+            "Upload offset conflict: server expects byte {}.",
+            session.offset
+        ));
     }
-    let next = session.offset.checked_add(bytes.len() as u64)
+    let next = session
+        .offset
+        .checked_add(bytes.len() as u64)
         .ok_or_else(|| anyhow!("Upload size overflow."))?;
-    if next > session.max_bytes { return Err(anyhow!("Upload exceeds the 512 MiB per-item limit.")); }
+    if next > session.max_bytes {
+        return Err(anyhow!("Upload exceeds the 512 MiB per-item limit."));
+    }
     let part = dir.join("payload.part");
     let existing = fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
     if existing < session.offset {
-        return Err(anyhow!("Upload staging file is shorter than its committed offset; session requires recovery."));
+        return Err(anyhow!(
+            "Upload staging file is shorter than its committed offset; session requires recovery."
+        ));
     }
     if existing > session.offset {
         let file = fs::OpenOptions::new().write(true).open(&part).await?;
         file.set_len(session.offset).await?;
     }
-    let mut file = fs::OpenOptions::new().create(true).append(true).open(&part).await?;
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&part)
+        .await?;
     file.write_all(&bytes).await?;
     file.flush().await?;
     file.sync_all().await?;
     session.offset = next;
     write_upload_session(&dir, &session).await?;
-    Ok(UploadProgress { upload_id: upload_id.to_owned(), offset: session.offset,
-        chunk_size: session.chunk_size, max_bytes: session.max_bytes })
+    Ok(UploadProgress {
+        upload_id: upload_id.to_owned(),
+        offset: session.offset,
+        chunk_size: session.chunk_size,
+        max_bytes: session.max_bytes,
+    })
 }
 
 /// Finalize by streaming the staged bytes through the exact same digest/WAV
 /// validation and atomic content-addressed publication path as one-shot uploads.
-pub async fn finalize_upload(root: &Path, dataset_id: &str, item_id: &str, upload_id: &str, item: &DatasetItem) -> Result<IngestReceipt> {
+pub async fn finalize_upload(
+    root: &Path,
+    dataset_id: &str,
+    item_id: &str,
+    upload_id: &str,
+    item: &DatasetItem,
+) -> Result<IngestReceipt> {
     let dir = upload_dir(root, dataset_id, item_id, upload_id)?;
     let _lock = lock_upload(&dir).await?;
     let session = read_upload_session(&dir).await?;
-    if session.dataset_id != dataset_id || session.item_id != item_id || session.upload_id != upload_id
-        || !session.expected_sha256.eq_ignore_ascii_case(&item.audio_sha256) {
-        return Err(anyhow!("Upload session does not match the registered manifest item."));
+    if session.dataset_id != dataset_id
+        || session.item_id != item_id
+        || session.upload_id != upload_id
+        || !session
+            .expected_sha256
+            .eq_ignore_ascii_case(&item.audio_sha256)
+    {
+        return Err(anyhow!(
+            "Upload session does not match the registered manifest item."
+        ));
     }
-    if session.offset == 0 { return Err(anyhow!("Cannot finalize an empty upload session.")); }
+    if session.offset == 0 {
+        return Err(anyhow!("Cannot finalize an empty upload session."));
+    }
     let part = dir.join("payload.part");
     let staged_bytes = fs::metadata(&part).await?.len();
     if staged_bytes < session.offset {
-        return Err(anyhow!("Upload staging file is shorter than its committed offset."));
+        return Err(anyhow!(
+            "Upload staging file is shorter than its committed offset."
+        ));
     }
     if staged_bytes > session.offset {
         let repair = fs::OpenOptions::new().write(true).open(&part).await?;
@@ -190,8 +295,12 @@ pub async fn finalize_upload(root: &Path, dataset_id: &str, item_id: &str, uploa
     let stream = futures_util::stream::try_unfold(file, |mut file| async move {
         let mut buffer = vec![0u8; 64 * 1024];
         let read = file.read(&mut buffer).await?;
-        if read == 0 { Ok::<Option<(Bytes, fs::File)>, std::io::Error>(None) }
-        else { buffer.truncate(read); Ok::<Option<(Bytes, fs::File)>, std::io::Error>(Some((Bytes::from(buffer), file))) }
+        if read == 0 {
+            Ok::<Option<(Bytes, fs::File)>, std::io::Error>(None)
+        } else {
+            buffer.truncate(read);
+            Ok::<Option<(Bytes, fs::File)>, std::io::Error>(Some((Bytes::from(buffer), file)))
+        }
     });
     let receipt = ingest(Body::from_stream(stream), root, dataset_id, item).await?;
     fs::remove_dir_all(&dir).await?;
@@ -210,17 +319,30 @@ pub struct IngestReceipt {
     pub duration_ms: u64,
 }
 fn valid_id(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 128 && value != "." && value != ".."
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    !value.is_empty()
+        && value.len() <= 128
+        && value != "."
+        && value != ".."
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
 fn valid_sha256(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
-fn hex_digest(bytes: &[u8]) -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() }
+fn hex_digest(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
 fn temporary_path(parent: &Path) -> PathBuf {
-    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
     let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    parent.join(format!(".upload-{}-{nonce}-{counter}.tmp", std::process::id()))
+    parent.join(format!(
+        ".upload-{}-{nonce}-{counter}.tmp",
+        std::process::id()
+    ))
 }
 
 /// Validate and persist a manifest for later upload association.
@@ -239,20 +361,34 @@ pub async fn load_manifest(root: &Path, dataset_id: &str) -> Result<DatasetManif
         return Err(anyhow!("Invalid dataset identifier."));
     }
     let path = root.join("manifests").join(format!("{dataset_id}.json"));
-    let bytes = fs::read(path).await.map_err(|e| anyhow!("Dataset manifest not found; submit it to POST /datasets/validate first: {e}"))?;
+    let bytes = fs::read(path).await.map_err(|e| {
+        anyhow!("Dataset manifest not found; submit it to POST /datasets/validate first: {e}")
+    })?;
     let manifest: DatasetManifest = serde_json::from_slice(&bytes)?;
-    manifest.validate().map_err(|e| anyhow!("Stored dataset manifest is invalid: {e}"))?;
+    manifest
+        .validate()
+        .map_err(|e| anyhow!("Stored dataset manifest is invalid: {e}"))?;
     if manifest.dataset_id != dataset_id {
-        return Err(anyhow!("Stored manifest dataset ID does not match request."));
+        return Err(anyhow!(
+            "Stored manifest dataset ID does not match request."
+        ));
     }
     Ok(manifest)
 }
 
-pub async fn load_manifest_item(root: &Path, dataset_id: &str, item_id: &str) -> Result<DatasetItem> {
+pub async fn load_manifest_item(
+    root: &Path,
+    dataset_id: &str,
+    item_id: &str,
+) -> Result<DatasetItem> {
     if !valid_id(item_id) {
         return Err(anyhow!("Invalid dataset item identifier."));
     }
-    load_manifest(root, dataset_id).await?.items.into_iter().find(|item| item.item_id == item_id)
+    load_manifest(root, dataset_id)
+        .await?
+        .items
+        .into_iter()
+        .find(|item| item.item_id == item_id)
         .ok_or_else(|| anyhow!("Item '{item_id}' is not declared in the dataset manifest."))
 }
 
@@ -262,7 +398,9 @@ async fn object_matches_digest(path: &Path, expected: &str) -> Result<bool> {
     let mut buffer = [0u8; 64 * 1024];
     loop {
         let read = file.read(&mut buffer).await?;
-        if read == 0 { break; }
+        if read == 0 {
+            break;
+        }
         hasher.update(&buffer[..read]);
     }
     Ok(hex_digest(&hasher.finalize()).eq_ignore_ascii_case(expected))
@@ -270,25 +408,42 @@ async fn object_matches_digest(path: &Path, expected: &str) -> Result<bool> {
 
 /// Reuse a previously ingested content-addressed object for another dataset item.
 /// The source digest and declared audio metadata are rechecked before a dataset receipt is written.
-pub async fn reuse_existing_object(root: &Path, dataset_id: &str, item: &DatasetItem) -> Result<Option<IngestReceipt>> {
+pub async fn reuse_existing_object(
+    root: &Path,
+    dataset_id: &str,
+    item: &DatasetItem,
+) -> Result<Option<IngestReceipt>> {
     if !valid_id(dataset_id) || !valid_id(&item.item_id) || !valid_sha256(&item.audio_sha256) {
         return Err(anyhow!("Invalid dataset or item identity."));
     }
     let digest = item.audio_sha256.to_ascii_lowercase();
     let object_key = format!("objects/{}/{}", &digest[..2], digest);
     let object_path = root.join(&object_key);
-    if !fs::try_exists(&object_path).await? { return Ok(None); }
+    if !fs::try_exists(&object_path).await? {
+        return Ok(None);
+    }
     if !object_matches_digest(&object_path, &digest).await? {
-        return Err(anyhow!("Existing content-addressed audio object failed SHA-256 verification."));
+        return Err(anyhow!(
+            "Existing content-addressed audio object failed SHA-256 verification."
+        ));
     }
     let path_for_validation = object_path.clone();
     let item_for_validation = item.clone();
-    let duration_ms = tokio::task::spawn_blocking(move || validate_audio(&path_for_validation, &item_for_validation))
-        .await??;
+    let duration_ms = tokio::task::spawn_blocking(move || {
+        validate_audio(&path_for_validation, &item_for_validation)
+    })
+    .await??;
     let bytes = fs::metadata(&object_path).await?.len();
-    let receipt = IngestReceipt { dataset_id: dataset_id.to_owned(), item_id: item.item_id.clone(),
-        audio_sha256: digest, bytes, object_key, sample_rate: item.sample_rate,
-        channels: item.channels, duration_ms };
+    let receipt = IngestReceipt {
+        dataset_id: dataset_id.to_owned(),
+        item_id: item.item_id.clone(),
+        audio_sha256: digest,
+        bytes,
+        object_key,
+        sample_rate: item.sample_rate,
+        channels: item.channels,
+        duration_ms,
+    };
     let records_dir = root.join("records").join(dataset_id);
     fs::create_dir_all(&records_dir).await?;
     let temp = temporary_path(&records_dir);
@@ -303,12 +458,16 @@ pub fn cleanup_trained_dataset_sources(root: &Path, dataset_id: &str) -> Result<
 }
 
 fn read_manifest_file(root: &Path, dataset_id: &str) -> Result<DatasetManifest> {
-    if !valid_id(dataset_id) { return Err(anyhow!("Invalid dataset identifier.")); }
+    if !valid_id(dataset_id) {
+        return Err(anyhow!("Invalid dataset identifier."));
+    }
     let path = root.join("manifests").join(format!("{dataset_id}.json"));
     let manifest: DatasetManifest = serde_json::from_slice(&std::fs::read(path)?)?;
     manifest.validate().map_err(|e| anyhow!(e))?;
     if manifest.dataset_id != dataset_id {
-        return Err(anyhow!("Stored manifest dataset ID does not match request."));
+        return Err(anyhow!(
+            "Stored manifest dataset ID does not match request."
+        ));
     }
     Ok(manifest)
 }
@@ -319,21 +478,32 @@ fn remove_unshared_sources(root: &Path, manifest: &DatasetManifest) -> Result<us
     let mut shared = std::collections::HashSet::new();
     for entry in std::fs::read_dir(root.join("manifests"))? {
         let entry = entry?;
-        if !entry.file_type()?.is_file() || entry.file_name().to_string_lossy() == own_file { continue; }
+        if !entry.file_type()?.is_file() || entry.file_name().to_string_lossy() == own_file {
+            continue;
+        }
         // A manifest that cannot be read may share audio, so nothing is removed.
         let other: DatasetManifest = std::fs::read(entry.path())
             .map_err(anyhow::Error::from)
             .and_then(|bytes| Ok(serde_json::from_slice(&bytes)?))
-            .map_err(|error| anyhow!("Cannot read {}; no audio was removed: {error}", entry.path().display()))?;
-        for item in other.items { shared.insert(item.audio_sha256.to_ascii_lowercase()); }
+            .map_err(|error| {
+                anyhow!(
+                    "Cannot read {}; no audio was removed: {error}",
+                    entry.path().display()
+                )
+            })?;
+        for item in other.items {
+            shared.insert(item.audio_sha256.to_ascii_lowercase());
+        }
     }
     let mut removed = 0usize;
     for item in &manifest.items {
         let digest = item.audio_sha256.to_ascii_lowercase();
-        if shared.contains(&digest) { continue; }
+        if shared.contains(&digest) {
+            continue;
+        }
         match std::fs::remove_file(root.join("objects").join(&digest[..2]).join(&digest)) {
             Ok(()) => removed += 1,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
     }
@@ -366,15 +536,25 @@ pub fn delete_dataset(root: &Path, dataset_id: &str) -> Result<DeletedDataset> {
         remove_dir_if_present(&root.join(directory).join(dataset_id))?;
     }
     std::fs::remove_file(root.join("manifests").join(format!("{dataset_id}.json")))?;
-    Ok(DeletedDataset { dataset_id: dataset_id.to_owned(), removed_source_objects })
+    Ok(DeletedDataset {
+        dataset_id: dataset_id.to_owned(),
+        removed_source_objects,
+    })
 }
 
 /// Remove data that belongs to no dataset, so that deleting datasets could
 /// never reach it: interrupted temporary files and the shared audio copies,
 /// window indexes and token objects. Call only before serving requests.
 pub fn purge_unowned_data(root: &Path) -> Result<()> {
-    for directory in ["canonical", "examples", "codecs", "staging", "codec-staging",
-        "codec-input-staging", "preprocessing-staging"] {
+    for directory in [
+        "canonical",
+        "examples",
+        "codecs",
+        "staging",
+        "codec-staging",
+        "codec-input-staging",
+        "preprocessing-staging",
+    ] {
         remove_dir_if_present(&root.join(directory))?;
     }
     Ok(())
@@ -404,7 +584,8 @@ fn validate_wav(path: &Path, item: &DatasetItem) -> Result<u64> {
         hound::SampleFormat::Float if spec.bits_per_sample == 32 => {
             let mut count = 0u64;
             for sample in reader.samples::<f32>() {
-                let value = sample.map_err(|e| anyhow!("WAV contains invalid floating-point sample data: {e}"))?;
+                let value = sample
+                    .map_err(|e| anyhow!("WAV contains invalid floating-point sample data: {e}"))?;
                 if !value.is_finite() {
                     return Err(anyhow!("WAV contains a non-finite floating-point sample."));
                 }
@@ -412,10 +593,16 @@ fn validate_wav(path: &Path, item: &DatasetItem) -> Result<u64> {
             }
             count
         }
-        _ => return Err(anyhow!("Unsupported WAV encoding: expected 8/16/24/32-bit PCM or 32-bit IEEE float.")),
+        _ => {
+            return Err(anyhow!(
+                "Unsupported WAV encoding: expected 8/16/24/32-bit PCM or 32-bit IEEE float."
+            ))
+        }
     };
     if sample_count == 0 || sample_count % spec.channels as u64 != 0 {
-        return Err(anyhow!("WAV sample payload is empty or does not contain complete channel frames."));
+        return Err(anyhow!(
+            "WAV sample payload is empty or does not contain complete channel frames."
+        ));
     }
     let frame_count = sample_count / spec.channels as u64;
     let duration_ms = frame_count.saturating_mul(1000) / spec.sample_rate as u64;
@@ -465,28 +652,48 @@ pub struct DatasetStatus {
 /// Report ingestion state from the validated manifest and durable receipts.
 /// Receipt paths and object keys are checked rather than trusted from disk.
 pub async fn dataset_status(root: &Path, dataset_id: &str) -> Result<DatasetStatus> {
-    if !valid_id(dataset_id) { return Err(anyhow!("Invalid dataset identifier.")); }
+    if !valid_id(dataset_id) {
+        return Err(anyhow!("Invalid dataset identifier."));
+    }
     let manifest_path = root.join("manifests").join(format!("{dataset_id}.json"));
-    let bytes = fs::read(manifest_path).await
+    let bytes = fs::read(manifest_path)
+        .await
         .map_err(|e| anyhow!("Dataset manifest not found: {e}"))?;
     let manifest: DatasetManifest = serde_json::from_slice(&bytes)?;
-    manifest.validate().map_err(|e| anyhow!("Stored dataset manifest is invalid: {e}"))?;
-    if manifest.dataset_id != dataset_id { return Err(anyhow!("Stored manifest dataset ID does not match request.")); }
+    manifest
+        .validate()
+        .map_err(|e| anyhow!("Stored dataset manifest is invalid: {e}"))?;
+    if manifest.dataset_id != dataset_id {
+        return Err(anyhow!(
+            "Stored manifest dataset ID does not match request."
+        ));
+    }
 
     let mut items = Vec::with_capacity(manifest.items.len());
     let mut ingested_count = 0usize;
     for item in manifest.items {
-        let receipt_path = root.join("records").join(dataset_id).join(format!("{}.json", item.item_id));
+        let receipt_path = root
+            .join("records")
+            .join(dataset_id)
+            .join(format!("{}.json", item.item_id));
         let status = match fs::read(&receipt_path).await {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => "missing",
             Err(_) => "receipt_unreadable",
             Ok(data) => match serde_json::from_slice::<IngestReceipt>(&data) {
                 Err(_) => "receipt_invalid",
                 Ok(receipt) => {
-                    let expected_key = format!("objects/{}/{}", &item.audio_sha256[..2], item.audio_sha256.to_ascii_lowercase());
-                    if receipt.dataset_id != dataset_id || receipt.item_id != item.item_id
-                        || !receipt.audio_sha256.eq_ignore_ascii_case(&item.audio_sha256)
-                        || receipt.object_key != expected_key {
+                    let expected_key = format!(
+                        "objects/{}/{}",
+                        &item.audio_sha256[..2],
+                        item.audio_sha256.to_ascii_lowercase()
+                    );
+                    if receipt.dataset_id != dataset_id
+                        || receipt.item_id != item.item_id
+                        || !receipt
+                            .audio_sha256
+                            .eq_ignore_ascii_case(&item.audio_sha256)
+                        || receipt.object_key != expected_key
+                    {
                         "receipt_mismatch"
                     } else {
                         let object_path = root.join(&expected_key);
@@ -504,12 +711,14 @@ pub async fn dataset_status(root: &Path, dataset_id: &str) -> Result<DatasetStat
                         }
                     }
                 }
-            }
+            },
         };
         let (bytes, object_key) = if status == "ingested" {
             let receipt: IngestReceipt = serde_json::from_slice(&fs::read(&receipt_path).await?)?;
             (Some(receipt.bytes), Some(receipt.object_key))
-        } else { (None, None) };
+        } else {
+            (None, None)
+        };
         items.push(DatasetItemStatus {
             item_id: item.item_id,
             split: format!("{:?}", item.split).to_lowercase(),
@@ -531,13 +740,26 @@ pub async fn dataset_status(root: &Path, dataset_id: &str) -> Result<DatasetStat
 
 /// Stream bytes to a temporary file, verify manifest digest and WAV metadata,
 /// decode/validate its audio stream, then atomically publish the object and receipt.
-pub async fn ingest(body: Body, root: &Path, dataset_id: &str, item: &DatasetItem) -> Result<IngestReceipt> {
-    if !valid_id(dataset_id) || !valid_id(&item.item_id) { return Err(anyhow!("Invalid dataset or item ID.")); }
-    if !valid_sha256(&item.audio_sha256) { return Err(anyhow!("Manifest item has an invalid SHA-256 digest.")); }
+pub async fn ingest(
+    body: Body,
+    root: &Path,
+    dataset_id: &str,
+    item: &DatasetItem,
+) -> Result<IngestReceipt> {
+    if !valid_id(dataset_id) || !valid_id(&item.item_id) {
+        return Err(anyhow!("Invalid dataset or item ID."));
+    }
+    if !valid_sha256(&item.audio_sha256) {
+        return Err(anyhow!("Manifest item has an invalid SHA-256 digest."));
+    }
     let staging = root.join("staging");
     fs::create_dir_all(&staging).await?;
     let temp = temporary_path(&staging);
-    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temp).await?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)
+        .await?;
     let mut stream = body.into_data_stream();
     let mut hasher = Sha256::new();
     let mut total = 0u64;
@@ -545,23 +767,27 @@ pub async fn ingest(body: Body, root: &Path, dataset_id: &str, item: &DatasetIte
         let chunk = match chunk {
             Ok(bytes) => bytes,
             Err(error) => {
-                drop(file); let _ = fs::remove_file(&temp).await;
+                drop(file);
+                let _ = fs::remove_file(&temp).await;
                 return Err(anyhow!("Upload stream failed: {error}"));
             }
         };
         total = total.saturating_add(chunk.len() as u64);
         if total > MAX_AUDIO_BYTES {
-            drop(file); let _ = fs::remove_file(&temp).await;
+            drop(file);
+            let _ = fs::remove_file(&temp).await;
             return Err(anyhow!("Audio upload exceeds the 512 MiB per-item limit."));
         }
         hasher.update(&chunk);
         if let Err(error) = file.write_all(&chunk).await {
-            drop(file); let _ = fs::remove_file(&temp).await;
+            drop(file);
+            let _ = fs::remove_file(&temp).await;
             return Err(error.into());
         }
     }
     if total == 0 {
-        drop(file); let _ = fs::remove_file(&temp).await;
+        drop(file);
+        let _ = fs::remove_file(&temp).await;
         return Err(anyhow!("Audio upload is empty."));
     }
     file.flush().await?;
@@ -570,22 +796,37 @@ pub async fn ingest(body: Body, root: &Path, dataset_id: &str, item: &DatasetIte
     let digest = hex_digest(&hasher.finalize());
     if !digest.eq_ignore_ascii_case(&item.audio_sha256) {
         let _ = fs::remove_file(&temp).await;
-        return Err(anyhow!("SHA-256 mismatch with the registered manifest item (received {digest})."));
+        return Err(anyhow!(
+            "SHA-256 mismatch with the registered manifest item (received {digest})."
+        ));
     }
     let duration_ms = match validate_audio(&temp, item) {
         Ok(value) => value,
-        Err(error) => { let _ = fs::remove_file(&temp).await; return Err(error); }
+        Err(error) => {
+            let _ = fs::remove_file(&temp).await;
+            return Err(error);
+        }
     };
     let object_key = format!("objects/{}/{}", &digest[..2], digest);
     let object_path = root.join(&object_key);
-    if let Some(parent) = object_path.parent() { fs::create_dir_all(parent).await?; }
-    if fs::try_exists(&object_path).await? { fs::remove_file(&temp).await?; }
-    else if let Err(error) = fs::rename(&temp, &object_path).await {
-        let _ = fs::remove_file(&temp).await; return Err(error.into());
+    if let Some(parent) = object_path.parent() {
+        fs::create_dir_all(parent).await?;
+    }
+    if fs::try_exists(&object_path).await? {
+        fs::remove_file(&temp).await?;
+    } else if let Err(error) = fs::rename(&temp, &object_path).await {
+        let _ = fs::remove_file(&temp).await;
+        return Err(error.into());
     }
     let receipt = IngestReceipt {
-        dataset_id: dataset_id.to_owned(), item_id: item.item_id.clone(), audio_sha256: digest,
-        bytes: total, object_key, sample_rate: item.sample_rate, channels: item.channels, duration_ms,
+        dataset_id: dataset_id.to_owned(),
+        item_id: item.item_id.clone(),
+        audio_sha256: digest,
+        bytes: total,
+        object_key,
+        sample_rate: item.sample_rate,
+        channels: item.channels,
+        duration_ms,
     };
 
     // Persist the dataset-to-object association atomically. The object itself is
@@ -594,12 +835,22 @@ pub async fn ingest(body: Body, root: &Path, dataset_id: &str, item: &DatasetIte
     fs::create_dir_all(&records_dir).await?;
     let receipt_temp = temporary_path(&records_dir);
     let mut receipt_file = fs::OpenOptions::new()
-        .write(true).create_new(true).open(&receipt_temp).await?;
-    receipt_file.write_all(&serde_json::to_vec_pretty(&receipt)?).await?;
+        .write(true)
+        .create_new(true)
+        .open(&receipt_temp)
+        .await?;
+    receipt_file
+        .write_all(&serde_json::to_vec_pretty(&receipt)?)
+        .await?;
     receipt_file.flush().await?;
     receipt_file.sync_all().await?;
     drop(receipt_file);
-    if let Err(error) = fs::rename(&receipt_temp, records_dir.join(format!("{}.json", item.item_id))).await {
+    if let Err(error) = fs::rename(
+        &receipt_temp,
+        records_dir.join(format!("{}.json", item.item_id)),
+    )
+    .await
+    {
         let _ = fs::remove_file(&receipt_temp).await;
         return Err(error.into());
     }
@@ -613,98 +864,230 @@ mod tests {
     use std::collections::HashMap;
 
     fn fixture_item(digest: String) -> DatasetItem {
-        DatasetItem { item_id:"wav-fixture".into(), audio_sha256:digest, duration_ms:1000,
-            sample_rate:8000, channels:1, split:DatasetSplit::Train,
-            provenance:"Test fixture".into(), rights_basis:"Synthetic test audio".into(), metadata:HashMap::new() }
+        DatasetItem {
+            item_id: "wav-fixture".into(),
+            audio_sha256: digest,
+            duration_ms: 1000,
+            sample_rate: 8000,
+            channels: 1,
+            split: DatasetSplit::Train,
+            provenance: "Test fixture".into(),
+            rights_basis: "Synthetic test audio".into(),
+            metadata: HashMap::new(),
+        }
     }
-    #[test] fn rejects_path_like_ids() {
-        assert!(!valid_id("../outside")); assert!(!valid_id("..")); assert!(!valid_id(""));
+    #[test]
+    fn rejects_path_like_ids() {
+        assert!(!valid_id("../outside"));
+        assert!(!valid_id(".."));
+        assert!(!valid_id(""));
         assert!(valid_id("fahrstuhlmusik_01.recording"));
     }
-    #[test] fn rejects_non_finite_float_wav_samples() {
-        let root = std::env::temp_dir().join(format!("fahrstuhlmusik-invalid-wav-{}-{}",std::process::id(),TEMP_COUNTER.fetch_add(1,Ordering::Relaxed)));
+    #[test]
+    fn rejects_non_finite_float_wav_samples() {
+        let root = std::env::temp_dir().join(format!(
+            "fahrstuhlmusik-invalid-wav-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("non-finite.wav");
-        let spec = hound::WavSpec { channels:1, sample_rate:8000, bits_per_sample:32, sample_format:hound::SampleFormat::Float };
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 8000,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
         let mut writer = hound::WavWriter::create(&path, spec).unwrap();
         for index in 0..8000 {
-            writer.write_sample(if index == 17 { f32::NAN } else { 0.0 }).unwrap();
+            writer
+                .write_sample(if index == 17 { f32::NAN } else { 0.0 })
+                .unwrap();
         }
         writer.finalize().unwrap();
         let item = fixture_item("a".repeat(64));
-        assert!(validate_wav(&path, &item).unwrap_err().to_string().contains("non-finite"));
+        assert!(validate_wav(&path, &item)
+            .unwrap_err()
+            .to_string()
+            .contains("non-finite"));
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    #[tokio::test] async fn resumable_upload_appends_at_offsets_and_finalizes_through_ingest() {
-        let root = std::env::temp_dir().join(format!("fahrstuhlmusik-resume-{}-{}",std::process::id(),TEMP_COUNTER.fetch_add(1,Ordering::Relaxed)));
+    #[tokio::test]
+    async fn resumable_upload_appends_at_offsets_and_finalizes_through_ingest() {
+        let root = std::env::temp_dir().join(format!(
+            "fahrstuhlmusik-resume-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
         fs::create_dir_all(&root).await.unwrap();
         let wav_path = root.join("source.wav");
-        let spec = hound::WavSpec { channels:1, sample_rate:8000, bits_per_sample:16, sample_format:hound::SampleFormat::Int };
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 8000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
         let mut writer = hound::WavWriter::create(&wav_path, spec).unwrap();
-        for index in 0..8000 { writer.write_sample((index % 127) as i16).unwrap(); }
+        for index in 0..8000 {
+            writer.write_sample((index % 127) as i16).unwrap();
+        }
         writer.finalize().unwrap();
         let source = fs::read(&wav_path).await.unwrap();
         let digest = hex_digest(&Sha256::digest(&source));
         let item = fixture_item(digest.clone());
-        let session = create_upload_session(&root, "fixture-set", &item).await.unwrap();
+        let session = create_upload_session(&root, "fixture-set", &item)
+            .await
+            .unwrap();
         let first = Bytes::copy_from_slice(&source[..128]);
-        let progress = append_upload_chunk(&root, "fixture-set", &item.item_id, &session.upload_id, 0, first).await.unwrap();
+        let progress = append_upload_chunk(
+            &root,
+            "fixture-set",
+            &item.item_id,
+            &session.upload_id,
+            0,
+            first,
+        )
+        .await
+        .unwrap();
         assert_eq!(progress.offset, 128);
-        assert!(append_upload_chunk(&root, "fixture-set", &item.item_id, &session.upload_id, 0, Bytes::from_static(b"wrong offset")).await.is_err());
-        let progress = upload_progress(&root, "fixture-set", &item.item_id, &session.upload_id).await.unwrap();
+        assert!(append_upload_chunk(
+            &root,
+            "fixture-set",
+            &item.item_id,
+            &session.upload_id,
+            0,
+            Bytes::from_static(b"wrong offset")
+        )
+        .await
+        .is_err());
+        let progress = upload_progress(&root, "fixture-set", &item.item_id, &session.upload_id)
+            .await
+            .unwrap();
         assert_eq!(progress.offset, 128);
         let rest = Bytes::copy_from_slice(&source[128..]);
-        let progress = append_upload_chunk(&root, "fixture-set", &item.item_id, &session.upload_id, 128, rest).await.unwrap();
+        let progress = append_upload_chunk(
+            &root,
+            "fixture-set",
+            &item.item_id,
+            &session.upload_id,
+            128,
+            rest,
+        )
+        .await
+        .unwrap();
         assert_eq!(progress.offset, source.len() as u64);
-        let receipt = finalize_upload(&root, "fixture-set", &item.item_id, &session.upload_id, &item).await.unwrap();
+        let receipt = finalize_upload(
+            &root,
+            "fixture-set",
+            &item.item_id,
+            &session.upload_id,
+            &item,
+        )
+        .await
+        .unwrap();
         assert_eq!(receipt.bytes, source.len() as u64);
         assert_eq!(receipt.audio_sha256, digest);
-        assert!(upload_progress(&root, "fixture-set", &item.item_id, &session.upload_id).await.is_err());
+        assert!(
+            upload_progress(&root, "fixture-set", &item.item_id, &session.upload_id)
+                .await
+                .is_err()
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    #[test] fn validates_sha256_header() {
-        assert!(valid_sha256(&"a".repeat(64))); assert!(!valid_sha256("abc"));
+    #[test]
+    fn validates_sha256_header() {
+        assert!(valid_sha256(&"a".repeat(64)));
+        assert!(!valid_sha256("abc"));
         assert!(!valid_sha256(&"g".repeat(64)));
     }
-    #[tokio::test] async fn requires_manifest_item_and_checks_digest_and_wav_metadata() {
-        let root = std::env::temp_dir().join(format!("fahrstuhlmusik-ingest-{}-{}",std::process::id(),TEMP_COUNTER.fetch_add(1,Ordering::Relaxed)));
+    #[tokio::test]
+    async fn requires_manifest_item_and_checks_digest_and_wav_metadata() {
+        let root = std::env::temp_dir().join(format!(
+            "fahrstuhlmusik-ingest-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
         fs::create_dir_all(&root).await.unwrap();
-        let wav_path=root.join("fixture.wav");
-        let spec=hound::WavSpec { channels:1, sample_rate:8000, bits_per_sample:16, sample_format:hound::SampleFormat::Int };
-        let mut writer=hound::WavWriter::create(&wav_path,spec).unwrap();
-        for _ in 0..8000 { writer.write_sample(0i16).unwrap(); }
+        let wav_path = root.join("fixture.wav");
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 8000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(&wav_path, spec).unwrap();
+        for _ in 0..8000 {
+            writer.write_sample(0i16).unwrap();
+        }
         writer.finalize().unwrap();
-        let bytes=fs::read(&wav_path).await.unwrap();
-        let digest=hex_digest(&Sha256::digest(&bytes));
-        let item=fixture_item(digest);
-        let manifest=DatasetManifest { manifest_version:DATASET_MANIFEST_VERSION,dataset_id:"fixture-set".into(),
-            description:"synthetic WAV ingestion test".into(),items:vec![
+        let bytes = fs::read(&wav_path).await.unwrap();
+        let digest = hex_digest(&Sha256::digest(&bytes));
+        let item = fixture_item(digest);
+        let manifest = DatasetManifest {
+            manifest_version: DATASET_MANIFEST_VERSION,
+            dataset_id: "fixture-set".into(),
+            description: "synthetic WAV ingestion test".into(),
+            items: vec![
                 item.clone(),
-                DatasetItem { item_id:"validation".into(),audio_sha256:"b".repeat(64),split:DatasetSplit::Validation,..item.clone() },
-                DatasetItem { item_id:"test".into(),audio_sha256:"c".repeat(64),split:DatasetSplit::Test,..item.clone() }
-            ] };
+                DatasetItem {
+                    item_id: "validation".into(),
+                    audio_sha256: "b".repeat(64),
+                    split: DatasetSplit::Validation,
+                    ..item.clone()
+                },
+                DatasetItem {
+                    item_id: "test".into(),
+                    audio_sha256: "c".repeat(64),
+                    split: DatasetSplit::Test,
+                    ..item.clone()
+                },
+            ],
+        };
         // Upload and status APIs require a previously validated, persisted manifest.
-        save_manifest(&root,&manifest).await.unwrap();
-        let declared=load_manifest_item(&root,"fixture-set","wav-fixture").await.unwrap();
-        let receipt=ingest(Body::from(bytes.clone()),&root,"fixture-set",&declared).await.unwrap();
-        assert_eq!(receipt.bytes,bytes.len() as u64);
+        save_manifest(&root, &manifest).await.unwrap();
+        let declared = load_manifest_item(&root, "fixture-set", "wav-fixture")
+            .await
+            .unwrap();
+        let receipt = ingest(Body::from(bytes.clone()), &root, "fixture-set", &declared)
+            .await
+            .unwrap();
+        assert_eq!(receipt.bytes, bytes.len() as u64);
         assert!(root.join(&receipt.object_key).exists());
-        let receipt_path=root.join("records/fixture-set/wav-fixture.json");
-        let stored: IngestReceipt=serde_json::from_slice(&fs::read(receipt_path).await.unwrap()).unwrap();
-        assert_eq!(stored.audio_sha256,receipt.audio_sha256);
-        assert_eq!(stored.object_key,receipt.object_key);
-        let status=dataset_status(&root,"fixture-set").await.unwrap();
-        assert_eq!(status.ingested_count,1);
-        assert_eq!(status.missing_count,2);
-        assert_eq!(status.items.iter().find(|x|x.item_id=="wav-fixture").unwrap().status,"ingested");
-        let bad=DatasetItem { audio_sha256:"0".repeat(64), ..item.clone() };
-        assert!(ingest(Body::from(bytes),&root,"fixture-set",&bad).await.is_err());
-        let _=fs::remove_dir_all(root).await;
+        let receipt_path = root.join("records/fixture-set/wav-fixture.json");
+        let stored: IngestReceipt =
+            serde_json::from_slice(&fs::read(receipt_path).await.unwrap()).unwrap();
+        assert_eq!(stored.audio_sha256, receipt.audio_sha256);
+        assert_eq!(stored.object_key, receipt.object_key);
+        let status = dataset_status(&root, "fixture-set").await.unwrap();
+        assert_eq!(status.ingested_count, 1);
+        assert_eq!(status.missing_count, 2);
+        assert_eq!(
+            status
+                .items
+                .iter()
+                .find(|x| x.item_id == "wav-fixture")
+                .unwrap()
+                .status,
+            "ingested"
+        );
+        let bad = DatasetItem {
+            audio_sha256: "0".repeat(64),
+            ..item.clone()
+        };
+        assert!(ingest(Body::from(bytes), &root, "fixture-set", &bad)
+            .await
+            .is_err());
+        let _ = fs::remove_dir_all(root).await;
     }
-    #[tokio::test] async fn object_integrity_check_detects_corruption() {
-        let root = std::env::temp_dir().join(format!("fahrstuhlmusik-object-check-{}-{}",std::process::id(),TEMP_COUNTER.fetch_add(1,Ordering::Relaxed)));
+    #[tokio::test]
+    async fn object_integrity_check_detects_corruption() {
+        let root = std::env::temp_dir().join(format!(
+            "fahrstuhlmusik-object-check-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
         fs::create_dir_all(&root).await.unwrap();
         let path = root.join("object.wav");
         fs::write(&path, b"verified audio bytes").await.unwrap();
@@ -715,28 +1098,57 @@ mod tests {
         let _ = fs::remove_dir_all(root).await;
     }
 
-    #[tokio::test] async fn persists_and_loads_manifest_items() {
-        let root=std::env::temp_dir().join(format!("fahrstuhlmusik-manifest-{}-{}",std::process::id(),TEMP_COUNTER.fetch_add(1,Ordering::Relaxed)));
-        let item=fixture_item("a".repeat(64));
-        let manifest=DatasetManifest { manifest_version:DATASET_MANIFEST_VERSION,dataset_id:"fixture-set".into(),
-            description:"fixture".into(),items:vec![
+    #[tokio::test]
+    async fn persists_and_loads_manifest_items() {
+        let root = std::env::temp_dir().join(format!(
+            "fahrstuhlmusik-manifest-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let item = fixture_item("a".repeat(64));
+        let manifest = DatasetManifest {
+            manifest_version: DATASET_MANIFEST_VERSION,
+            dataset_id: "fixture-set".into(),
+            description: "fixture".into(),
+            items: vec![
                 item.clone(),
-                DatasetItem { item_id:"validation".into(),audio_sha256:"b".repeat(64),split:DatasetSplit::Validation,..item.clone() },
-                DatasetItem { item_id:"test".into(),audio_sha256:"c".repeat(64),split:DatasetSplit::Test,..item.clone() }
-            ] };
-        save_manifest(&root,&manifest).await.unwrap();
-        let loaded=load_manifest_item(&root,"fixture-set","wav-fixture").await.unwrap();
-        assert_eq!(loaded,item);
-        assert!(load_manifest_item(&root,"fixture-set","unknown").await.is_err());
-        let _=fs::remove_dir_all(root).await;
+                DatasetItem {
+                    item_id: "validation".into(),
+                    audio_sha256: "b".repeat(64),
+                    split: DatasetSplit::Validation,
+                    ..item.clone()
+                },
+                DatasetItem {
+                    item_id: "test".into(),
+                    audio_sha256: "c".repeat(64),
+                    split: DatasetSplit::Test,
+                    ..item.clone()
+                },
+            ],
+        };
+        save_manifest(&root, &manifest).await.unwrap();
+        let loaded = load_manifest_item(&root, "fixture-set", "wav-fixture")
+            .await
+            .unwrap();
+        assert_eq!(loaded, item);
+        assert!(load_manifest_item(&root, "fixture-set", "unknown")
+            .await
+            .is_err());
+        let _ = fs::remove_dir_all(root).await;
     }
 
     fn test_manifest(dataset_id: &str, digests: &[&str]) -> serde_json::Value {
-        let items: Vec<_> = digests.iter().enumerate().map(|(index, digest)| serde_json::json!({
-            "item_id": format!("item-{index}"), "audio_path": format!("item-{index}.wav"),
-            "audio_sha256": digest, "split": "train", "sample_rate": 48000, "channels": 2,
-            "duration_ms": 1000, "provenance": "test", "rights_basis": "test"
-        })).collect();
+        let items: Vec<_> = digests
+            .iter()
+            .enumerate()
+            .map(|(index, digest)| {
+                serde_json::json!({
+                    "item_id": format!("item-{index}"), "audio_path": format!("item-{index}.wav"),
+                    "audio_sha256": digest, "split": "train", "sample_rate": 48000, "channels": 2,
+                    "duration_ms": 1000, "provenance": "test", "rights_basis": "test"
+                })
+            })
+            .collect();
         serde_json::json!({"manifest_version": 1, "dataset_id": dataset_id, "description": "test", "items": items})
     }
 
@@ -751,8 +1163,15 @@ mod tests {
         let root = std::env::temp_dir().join(format!("delete-dataset-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (shared, own) = ("a".repeat(64), "b".repeat(64));
-        for (id, digests) in [("first", vec![shared.as_str(), own.as_str()]), ("second", vec![shared.as_str()])] {
-            write_file(&root, &format!("manifests/{id}.json"), test_manifest(id, &digests).to_string().as_bytes());
+        for (id, digests) in [
+            ("first", vec![shared.as_str(), own.as_str()]),
+            ("second", vec![shared.as_str()]),
+        ] {
+            write_file(
+                &root,
+                &format!("manifests/{id}.json"),
+                test_manifest(id, &digests).to_string().as_bytes(),
+            );
             for directory in PER_DATASET_DIRS {
                 write_file(&root, &format!("{directory}/{id}/file"), b"x");
             }
@@ -781,7 +1200,13 @@ mod tests {
         let root = std::env::temp_dir().join(format!("delete-unreadable-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let digest = "a".repeat(64);
-        write_file(&root, "manifests/first.json", test_manifest("first", &[digest.as_str()]).to_string().as_bytes());
+        write_file(
+            &root,
+            "manifests/first.json",
+            test_manifest("first", &[digest.as_str()])
+                .to_string()
+                .as_bytes(),
+        );
         write_file(&root, "manifests/damaged.json", b"{");
         write_file(&root, &format!("objects/aa/{digest}"), b"x");
         assert!(delete_dataset(&root, "first").is_err());
@@ -795,13 +1220,25 @@ mod tests {
     fn purge_removes_unowned_data_only() {
         let root = std::env::temp_dir().join(format!("purge-unowned-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        for file in ["canonical/v/objects/aa/x.wav", "codecs/c/objects/aa/x.fsc", "preprocessing-staging/x.wav",
-            "objects/aa/x", "codec-tokens/first/x.fsc", "training-examples/first/x.jsonl"] {
+        for file in [
+            "canonical/v/objects/aa/x.wav",
+            "codecs/c/objects/aa/x.fsc",
+            "preprocessing-staging/x.wav",
+            "objects/aa/x",
+            "codec-tokens/first/x.fsc",
+            "training-examples/first/x.jsonl",
+        ] {
             write_file(&root, file, b"x");
         }
         purge_unowned_data(&root).unwrap();
-        for gone in ["canonical", "codecs", "preprocessing-staging"] { assert!(!root.join(gone).exists()); }
-        for kept in ["objects/aa/x", "codec-tokens/first/x.fsc", "training-examples/first/x.jsonl"] {
+        for gone in ["canonical", "codecs", "preprocessing-staging"] {
+            assert!(!root.join(gone).exists());
+        }
+        for kept in [
+            "objects/aa/x",
+            "codec-tokens/first/x.fsc",
+            "training-examples/first/x.jsonl",
+        ] {
             assert!(root.join(kept).exists());
         }
         std::fs::remove_dir_all(root).unwrap();
