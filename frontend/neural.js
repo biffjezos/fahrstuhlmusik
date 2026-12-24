@@ -1,6 +1,6 @@
 // Panels for the Full-Song model: machine limits, live training settings and the
 // model library. Loaded by studio.js, so the pages do not repeat this markup.
-import { blobRequest, save } from "./http.js?v=20261223-shared";
+import { blobRequest, save } from "./http.js?v=dev";
 
 export const DEFAULT_LIBRARY = "https://raw.githubusercontent.com/biffjezos/fahrstuhlmusik/main/models/index.json";
 

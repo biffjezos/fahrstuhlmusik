@@ -31,6 +31,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+      - name: No hand-written versions
+        run: |
+          if grep -nE '\?v=|BUILD · ' frontend/*.html frontend/*.js | grep -vE '\?v=dev|BUILD · dev'; then exit 1; fi
       - name: Check JavaScript syntax
         run: |
           node --check frontend/app.js

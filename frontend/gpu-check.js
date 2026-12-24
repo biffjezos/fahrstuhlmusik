@@ -1,5 +1,5 @@
 // Settings: check the installed GPUs on the server and show the log to copy.
-import { request } from "./http.js?v=20261223-shared";
+import { request } from "./http.js?v=dev";
 
 const element = (id) => document.getElementById(id);
 const status = element("gpuCheckStatus");

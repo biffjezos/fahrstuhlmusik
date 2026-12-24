@@ -4,6 +4,7 @@
 # CLOUDFLARE_TUNNEL=quick also opens an https address through a Cloudflare
 # quick tunnel and prints it as "Server address: https://...". A tunnel that
 # fails does not stop the server; restart the instance to ask again.
+echo "Build: ${BUILD_NUMBER:-dev}"
 if [ -z "$API_TOKEN" ]; then
   echo 'API_TOKEN is not set' >&2
   exit 1

@@ -1,7 +1,7 @@
 
-import { initNeural, modelPreset, onTrainingJob, trainingDetail, trainingSettings } from "./neural.js?v=20261223-shared";
+import { initNeural, modelPreset, onTrainingJob, trainingDetail, trainingSettings } from "./neural.js?v=dev";
 
-import { blobRequest, connection as studioConnection, request as studioRequest, save } from "./http.js?v=20261223-shared";
+import { blobRequest, connection as studioConnection, request as studioRequest, save } from "./http.js?v=dev";
 
 const studio$ = (id) => document.getElementById(id);
 let studioManifest = null;
