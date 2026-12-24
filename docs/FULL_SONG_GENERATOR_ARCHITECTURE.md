@@ -1,7 +1,5 @@
 # Full-Song Generator Architecture v1
 
-> The Python workers this document mentions are gone: tokenizing and training run in Rust with `hmmly-ml`. Passages about them are history.
-
 Status: **architecture specified; initial PyTorch training runtime implemented and CPU-tested; CUDA deployment validation and inference/decoding remain outstanding**.
 
 This document defines the first generator architecture against the selected EnCodec token contract. It is intentionally device-independent: dimensions and precision are configuration values, and the report endpoint exposes estimates without claiming a particular machine can run them.

@@ -8,7 +8,6 @@ mod codec_evaluation;
 mod codec_runtime;
 mod generator_architecture;
 mod sequence_packing;
-mod training;
 mod codec_training_data;
 mod neural_artifact;
 mod model_publish;

@@ -30,7 +30,6 @@ struct ContainerHeader {
 struct Segment { frame_count: usize, scale: f64 }
 
 #[derive(Debug, Clone, Serialize)]
-#[cfg_attr(test, derive(Default))]
 pub struct TrainingExample {
     pub schema_version: u32,
     pub architecture_id: &'static str,

@@ -1,7 +1,5 @@
 # Model Development Plan
 
-> The Python workers this document mentions are gone: tokenizing and training run in Rust with `hmmly-ml`. Passages about them are history.
-
 This is the milestone-oriented execution plan for the neural full-song model. The detailed implementation history and technical acceptance criteria remain in [MODEL_DEVELOPMENT_ROADMAP.md](MODEL_DEVELOPMENT_ROADMAP.md); both documents must be updated as implementation changes.
 
 ## Goal
@@ -46,7 +44,7 @@ The Full-Song model, its training and generation, and EnCodec run on `hmmly-ml`'
 - **Milestone 2:** not started; inference and generation remain blocked on the native training/runtime foundation.
 - **Milestone 3:** not started.
 - **Active engineering tasks:** 9 original tasks, plus the Rust-native migration work tracked below.
-- **Current task:** generation with `hmmly-ml`, and one model selection in the UI. The app requires a CUDA-capable host.
+- **Current task:** make the existing GPU deployment workflow runnable, then adopt `hmmly-ml` as its pieces arrive. The Docker image now packages the transitional Python training worker and its PyTorch dependencies at the paths expected by the backend; the new image build has been queued for CI validation. The app still requires a CUDA-capable host for its Spectral Analysis runtime. Model, training, generation and EnCodec in Rust come from `hmmly-ml`.
 
 ### Milestone 1, Task 1 progress — complete: learned codec selected and integrated
 
@@ -91,7 +89,7 @@ Task 3 is complete as a validated codec-specific example format and packer. The 
 - [x] Change Rust initialization/import/validation paths and model revision/checkpoint filenames to `.safetensors`.
 - [x] Change the transitional Python worker to read/write the same Safetensors artifact and add the Python package to its temporary dependency set.
 - [ ] Replace the transitional flat parameter tensor with named per-layer tensors when the native Rust model parameter mapping is introduced.
-- [x] Remove the Python Safetensors bridge after the native Rust trainer owns checkpoint serialization.
+- [ ] Remove the Python Safetensors bridge after the native Rust trainer owns checkpoint serialization.
 
 The first Safetensors slice is implemented on this branch. Endpoints remain `POST /models/full-song/initialize`, `POST /models/full-song/import/:model_id` (raw Safetensors bytes), and `GET /models/full-song/:model_id/artifact`. The current file contains one named tensor (`flat_parameters_v1`) plus a metadata manifest; it is a standard Safetensors container, but it is not yet the final named-per-layer model schema. The old FSTENSOR1 format is no longer written or accepted by the new Rust validator. Existing FSTENSOR1 files need explicit migration/reinitialization; no implicit compatibility conversion is provided.
 
@@ -111,8 +109,8 @@ The previous image contained the Rust binary but omitted the Python scripts and 
 - [x] Prototype CUDA/CPU selection, CUDA memory preflight, single-GPU-job ownership, persistent job states, cancellation, checkpointing, and resume.
 - [x] Add CPU integration coverage for loss reduction, checkpoint/resume across worker processes, and cancellation.
 - [x] Begin replacing the custom model artifact format with Safetensors, shared by Rust and the transitional Python worker.
-- [x] Replace the Python trainer with `hmmly-ml`'s.
-- [x] Replace the Python EnCodec worker with `hmmly-ml`'s.
+- [ ] Replace the Python trainer with `hmmly-ml`'s.
+- [ ] Replace the Python EnCodec worker with `hmmly-ml`'s.
 
 The current PyTorch implementation is a working prototype, not the target architecture for deployment. Safetensors migration is the first completed slice of the rewrite; Python remains in the repository until the Rust-native replacement passes equivalent correctness and lifecycle tests. Do not mark the Python-removal objective complete yet.
 
