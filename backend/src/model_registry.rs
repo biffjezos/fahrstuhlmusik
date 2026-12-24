@@ -13,15 +13,15 @@ pub const CURRENT_FORMAT_VERSION: u32 = 1;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelType {
-    SpectralAnalysis,
-    FullSong,
+    Spectral,
+    Transformer,
 }
 
 impl ModelType {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::SpectralAnalysis => "spectral_analysis",
-            Self::FullSong => "full_song",
+            Self::Spectral => "spectral",
+            Self::Transformer => "transformer",
         }
     }
 }
@@ -118,8 +118,8 @@ impl Default for ModelRegistry {
         // Safetensors lifecycle are dispatched through the dedicated neural worker.
         let transformer = ModelImplementation {
             info: ModelTypeInfo {
-                id: "full_song",
-                display_name: "Full-Song Transformer",
+                id: "transformer",
+                display_name: "Transformer",
                 available: true,
                 training_supported: true,
                 generation_supported: true,
@@ -130,8 +130,8 @@ impl Default for ModelRegistry {
         };
         let spectral = ModelImplementation {
             info: ModelTypeInfo {
-                id: "spectral_analysis",
-                display_name: "Spectral Analysis",
+                id: "spectral",
+                display_name: "Spectral model",
                 available: true,
                 training_supported: true,
                 generation_supported: true,
@@ -181,7 +181,7 @@ mod tests {
         ModelArtifact {
             format_version: CURRENT_FORMAT_VERSION,
             model_id: "spectral-test-001".into(),
-            model_type: ModelType::SpectralAnalysis,
+            model_type: ModelType::Spectral,
             name: "Test Spectral Model".into(),
             created_at: None,
             training: TrainingMetadata::default(),
@@ -193,7 +193,7 @@ mod tests {
     fn spectral_artifact_round_trips_with_explicit_type() {
         let artifact = spectral_artifact();
         let encoded = serde_json::to_string(&artifact).unwrap();
-        assert!(encoded.contains("\"type\":\"spectral_analysis\""));
+        assert!(encoded.contains("\"type\":\"spectral\""));
         let decoded: ModelArtifact = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, artifact);
         ModelRegistry::default().validate_artifact(&decoded).unwrap();
@@ -220,10 +220,10 @@ mod tests {
     #[test]
     fn both_trainers_are_listed() {
         let registry = ModelRegistry::default();
-        assert!(registry.resolve(ModelType::FullSong).is_ok());
+        assert!(registry.resolve(ModelType::Transformer).is_ok());
         let types = registry.list();
         assert_eq!(types.len(), 2);
-        let transformer = types.iter().find(|item| item.id == "full_song").unwrap();
+        let transformer = types.iter().find(|item| item.id == "transformer").unwrap();
         assert!(transformer.available && transformer.training_supported);
         assert!(transformer.generation_supported);
         assert_eq!(transformer.input_representation, "EnCodec 48 kHz four-codebook frame tokens");

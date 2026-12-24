@@ -1,4 +1,4 @@
-//! Full-Song weights stored in the interoperable Hugging Face Safetensors format.
+//! Transformer weights stored in the interoperable Hugging Face Safetensors format.
 //! Architecture metadata is stored in Safetensors' string metadata map; tensor
 //! payloads are validated against the Rust architecture contract before use.
 use crate::generator_architecture::{GeneratorConfig, Precision};
@@ -91,12 +91,12 @@ fn initialized_payload(config: &GeneratorConfig, parameters: u64, seed: u64) -> 
 pub fn initialize(root: &Path, model_id: &str, config: GeneratorConfig, seed: u64) -> Result<ArtifactReceipt> {
     if !safe_id(model_id) { return Err(anyhow!("Model ID must contain only ASCII letters, digits, '-' or '_' and be at most 96 characters.")); }
     config.validate()?;
-    if config.precision != Precision::Float32 { return Err(anyhow!("Safetensors Full-Song initialization currently stores float32 weights only.")); }
+    if config.precision != Precision::Float32 { return Err(anyhow!("Safetensors Transformer initialization currently stores float32 weights only.")); }
     let parameter_count = config.parameter_count()?;
     if parameter_count == 0 || parameter_count > MAX_PARAMETERS { return Err(anyhow!("Parameter count exceeds the bounded Safetensors artifact limit.")); }
     let payload = initialized_payload(&config, parameter_count, seed)?;
     let payload_sha256 = digest(&payload);
-    let directory = root.join("models").join("full-song").join(model_id);
+    let directory = root.join("models").join("transformer").join(model_id);
     fs::create_dir_all(&directory)?;
     let nonce = COUNTER.fetch_add(1, Ordering::Relaxed);
     let temporary = directory.join(format!(".artifact-{}-{nonce}.safetensors.tmp", std::process::id()));
@@ -137,7 +137,7 @@ pub fn validate(path: &Path, expected_model_id: Option<&str>) -> Result<NeuralAr
     let (_, header) = SafeTensors::read_metadata(&bytes).context("Invalid Safetensors header")?;
     let metadata = header.metadata().as_ref()
         .and_then(|values| values.get(MANIFEST_KEY))
-        .ok_or_else(|| anyhow!("Safetensors metadata does not contain the Full-Song manifest."))?;
+        .ok_or_else(|| anyhow!("Safetensors metadata does not contain the Transformer manifest."))?;
     let manifest: NeuralArtifactManifest = serde_json::from_str(metadata)?;
     // The ID comes from an untrusted file and callers build file names from it.
     if !safe_id(&manifest.model_id) { return Err(anyhow!("Safetensors manifest has an unusable model ID.")); }
@@ -152,10 +152,10 @@ pub fn validate(path: &Path, expected_model_id: Option<&str>) -> Result<NeuralAr
         || manifest.config.parameter_count()? != manifest.parameter_count
         || manifest.config.precision != Precision::Float32
         || expected_model_id.is_some_and(|id| id != manifest.model_id) {
-        return Err(anyhow!("Safetensors manifest is incompatible with the supported Full-Song architecture."));
+        return Err(anyhow!("Safetensors manifest is incompatible with the supported Transformer architecture."));
     }
     if tensors.len() != 1 || !tensors.names().contains(&TENSOR_NAME) {
-        return Err(anyhow!("Safetensors must contain exactly the expected Full-Song parameter tensor."));
+        return Err(anyhow!("Safetensors must contain exactly the expected Transformer parameter tensor."));
     }
     let tensor = tensors.tensor(TENSOR_NAME)?;
     if tensor.dtype() != Dtype::F32 || tensor.shape() != [usize::try_from(manifest.parameter_count)?] {
@@ -178,7 +178,7 @@ mod tests {
     }
     #[test]
     fn seeded_initialization_is_reproducible_and_validates() {
-        let root = std::env::temp_dir().join(format!("full-song-artifact-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("transformer-artifact-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let first = initialize(&root, "seeded-test", small_config(), 42).unwrap();
         let checked = validate(Path::new(&first.artifact_path), Some("seeded-test")).unwrap();
@@ -190,7 +190,7 @@ mod tests {
     }
     #[test]
     fn rejects_a_model_id_that_would_leave_its_folder() {
-        let root = std::env::temp_dir().join(format!("full-song-artifact-path-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("transformer-artifact-path-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let receipt = initialize(&root, "path-test", small_config(), 7).unwrap();
         let original = fs::read(&receipt.artifact_path).unwrap();
@@ -205,7 +205,7 @@ mod tests {
     }
     #[test]
     fn rejects_wrong_identity_and_corrupt_payload() {
-        let root = std::env::temp_dir().join(format!("full-song-artifact-corrupt-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("transformer-artifact-corrupt-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let receipt = initialize(&root, "corrupt-test", small_config(), 7).unwrap();
         assert!(validate(Path::new(&receipt.artifact_path), Some("other-id")).is_err());

@@ -126,7 +126,7 @@ mod tests {
     use serde_json::json;
 
     fn artifact(id: &str) -> ModelArtifact {
-        ModelArtifact { format_version: CURRENT_FORMAT_VERSION, model_id:id.into(), model_type:ModelType::SpectralAnalysis,
+        ModelArtifact { format_version: CURRENT_FORMAT_VERSION, model_id:id.into(), model_type:ModelType::Spectral,
             name:format!("Model {id}"), created_at:None, training:TrainingMetadata::default(),
             weights:json!({"version":1,"bins":2,"mean":[0.0,0.0],"transitions":[],"frames_learned":2}) }
     }

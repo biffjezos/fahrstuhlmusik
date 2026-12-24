@@ -3,10 +3,10 @@
 // shows and saves only what the selected trainer has.
 window.Trainers = (() => {
   const list = [
-    { id: "full_song", name: "Full-Song Transformer", settings: [], check: () => "" },
+    { id: "transformer", name: "Transformer", settings: [], check: () => "" },
     {
-      id: "spectral_analysis",
-      name: "Spectral Analysis",
+      id: "spectral",
+      name: "Spectral model",
       settings: [
         { group: "Training", key: "batchSize", label: "Frames per training request", value: 128, min: 2, max: 50000, step: 1 },
         { group: "Training", key: "sampleRate", label: "Sample rate (Hz)", value: 22050, options: [22050] },
@@ -14,7 +14,7 @@ window.Trainers = (() => {
         { group: "Training", key: "hopSize", label: "Hop size (samples)", value: 256, min: 64, max: 2048, step: 1, help: "One quarter of the FFT size." },
         { group: "Training", key: "maxFrequency", label: "Maximum analysis frequency (Hz)", value: 4000, min: 1000, max: 11025, step: 1 },
         { group: "Generation", key: "generationSeconds", label: "Duration (seconds)", value: 12, min: 2, max: 600, step: 1 },
-        { group: "Generation", key: "temperature", label: "Variation / temperature", value: 0.8, min: 0.1, max: 2, step: 0.1 },
+        { group: "Generation", key: "temperature", label: "Temperature", value: 0.8, min: 0.1, max: 2, step: 0.1 },
       ],
       check: (values) => values.hopSize === values.fftSize / 4 ? "" : "The hop size must be one quarter of the FFT size.",
     },

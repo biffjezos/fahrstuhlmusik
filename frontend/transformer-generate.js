@@ -1,4 +1,4 @@
-// Full-Song generation: start a job, play its segments as they appear and save
+// Transformer generation: start a job, play its segments as they appear and save
 // the song as one WAV file.
 import { request, blobRequest, save } from "./http.js?v=dev";
 
@@ -7,28 +7,28 @@ const element = (id) => document.getElementById(id);
 // The panel is built here, so the pages do not repeat this markup.
 const panel = document.createElement("div");
 panel.className = "panel neural-panel";
-panel.dataset.trainer = "full_song";
-panel.hidden = window.Trainers.selected().id !== "full_song";
+panel.dataset.trainer = "transformer";
+panel.hidden = window.Trainers.selected().id !== "transformer";
 panel.innerHTML = `
-<h3>Full-Song generation</h3>
+<h3>Transformer generation</h3>
   <div class="form-grid">
-    <div><label class="field-label" for="fullSongGenerateModel">Model</label><select id="fullSongGenerateModel" class="form-select dark-input"><option value="">Select a model</option></select></div>
-    <div><label class="field-label" for="fullSongSeconds">Length in seconds</label><input id="fullSongSeconds" class="form-control dark-input" type="number" min="1" max="3600" value="30"></div>
-    <div><label class="field-label" for="fullSongTemperature">Variation</label><input id="fullSongTemperature" class="form-control dark-input" type="number" min="0.05" max="2" step="0.05" value="1"></div>
-    <div><label class="field-label" for="fullSongGenerationSeed">Seed (optional)</label><input id="fullSongGenerationSeed" class="form-control dark-input" type="number" min="0"></div>
+    <div><label class="field-label" for="transformerGenerateModel">Model</label><select id="transformerGenerateModel" class="form-select dark-input"><option value="">Select a model</option></select></div>
+    <div><label class="field-label" for="transformerSeconds">Length in seconds</label><input id="transformerSeconds" class="form-control dark-input" type="number" min="1" max="3600" value="30"></div>
+    <div><label class="field-label" for="transformerTemperature">Temperature</label><input id="transformerTemperature" class="form-control dark-input" type="number" min="0.05" max="2" step="0.05" value="1"></div>
+    <div><label class="field-label" for="transformerGenerationSeed">Seed (optional)</label><input id="transformerGenerationSeed" class="form-control dark-input" type="number" min="0"></div>
   </div>
   <div class="button-row secondary-row">
-    <label class="check-line"><input id="fullSongContinuous" type="checkbox"> Continuous (until you stop it)</label>
-    <button id="fullSongGenerate" class="btn-primary-custom" type="button">Generate song</button>
-    <button id="fullSongStop" class="btn-danger-quiet" type="button" disabled>Stop</button>
-    <button id="fullSongSave" class="btn-outline-custom" type="button" disabled>Save song</button>
+    <label class="check-line"><input id="transformerContinuous" type="checkbox"> Continuous (until you stop it)</label>
+    <button id="transformerGenerate" class="btn-primary-custom" type="button">Generate song</button>
+    <button id="transformerStop" class="btn-danger-quiet" type="button" disabled>Stop</button>
+    <button id="transformerSave" class="btn-outline-custom" type="button" disabled>Save song</button>
   </div>
-  <div id="fullSongGenerateStatus" class="inline-status" role="status">Generate with a trained or initialized Full-Song model.</div>
+  <div id="transformerGenerateStatus" class="inline-status" role="status">Generate with a Transformer model.</div>
 
 `;
 element("generation").append(panel);
 
-const status = element("fullSongGenerateStatus");
+const status = element("transformerGenerateStatus");
 // Every segment is a 16-bit stereo WAV with this header length.
 const HEADER_BYTES = 44;
 // A continuous song is fetched this many seconds ahead of what plays, and
@@ -45,8 +45,8 @@ let playAt = 0;
 let timer = null;
 
 function busy(running) {
-  element("fullSongGenerate").disabled = running;
-  element("fullSongStop").disabled = !running;
+  element("transformerGenerate").disabled = running;
+  element("transformerStop").disabled = !running;
 }
 
 async function play(blob) {
@@ -73,15 +73,15 @@ async function song() {
 async function follow(id) {
   if (id !== job) return;
   try {
-    const report = await request(`/models/full-song/generation-jobs/${id}`);
+    const report = await request(`/models/transformer/generation-jobs/${id}`);
     const due = () => !continuous || report.state !== "running" || playAt - audio.currentTime < LEAD_SECONDS;
     while (fetched < report.segments && id === job && due()) {
-      const blob = await blobRequest(`/models/full-song/generation-jobs/${id}/segments/${fetched}`);
+      const blob = await blobRequest(`/models/transformer/generation-jobs/${id}/segments/${fetched}`);
       if (id !== job) return;
       fetched += 1;
       segments.push(blob);
       if (segments.length > KEPT_SEGMENTS) segments.shift();
-      element("fullSongSave").disabled = false;
+      element("transformerSave").disabled = false;
       await play(blob);
     }
     if (id !== job) return;
@@ -102,38 +102,38 @@ async function follow(id) {
 }
 
 document.addEventListener("modelsloaded", (event) => {
-  const select = element("fullSongGenerateModel");
+  const select = element("transformerGenerateModel");
   const previous = select.value;
-  const models = event.detail.filter((model) => model.type === "full_song");
+  const models = event.detail.filter((model) => model.type === "transformer");
   select.replaceChildren(...models.map((model) =>
     new Option(`${model.model_id} · ${model.trained ? "trained" : "initialized"}`, model.model_id)));
-  if (!models.length) select.append(new Option("Initialize a model first", ""));
+  if (!models.length) select.append(new Option("Create a model first", ""));
   if (models.some((model) => model.model_id === previous)) select.value = previous;
 });
 
-element("fullSongContinuous").addEventListener("change", (event) => {
-  element("fullSongSeconds").disabled = event.target.checked;
+element("transformerContinuous").addEventListener("change", (event) => {
+  element("transformerSeconds").disabled = event.target.checked;
 });
 
-element("fullSongGenerate").addEventListener("click", async () => {
+element("transformerGenerate").addEventListener("click", async () => {
   clearTimeout(timer);
   job = null;
   segments = [];
   fetched = 0;
-  continuous = element("fullSongContinuous").checked;
+  continuous = element("transformerContinuous").checked;
   await audio?.close();
   // Opened on the click, so that the browser allows sound.
   audio = new AudioContext({ sampleRate: 48000 });
   playAt = 0;
-  element("fullSongSave").disabled = true;
+  element("transformerSave").disabled = true;
   busy(true);
   status.textContent = "Starting…";
   try {
-    const seed = element("fullSongGenerationSeed").value.trim();
-    const started = await request("/models/full-song/generate", { method: "POST", json: {
-      model_id: element("fullSongGenerateModel").value.trim(),
-      seconds: continuous ? 0 : Number(element("fullSongSeconds").value),
-      temperature: Number(element("fullSongTemperature").value),
+    const seed = element("transformerGenerationSeed").value.trim();
+    const started = await request("/models/transformer/generate", { method: "POST", json: {
+      model_id: element("transformerGenerateModel").value.trim(),
+      seconds: continuous ? 0 : Number(element("transformerSeconds").value),
+      temperature: Number(element("transformerTemperature").value),
       ...(seed ? { seed: Number(seed) } : {}),
     } });
     job = started.job_id;
@@ -144,15 +144,15 @@ element("fullSongGenerate").addEventListener("click", async () => {
   }
 });
 
-element("fullSongStop").addEventListener("click", async () => {
+element("transformerStop").addEventListener("click", async () => {
   await audio?.suspend();
   try {
-    await request(`/models/full-song/generation-jobs/${job}`, { method: "POST" });
+    await request(`/models/transformer/generation-jobs/${job}`, { method: "POST" });
   } catch (error) {
     status.textContent = error.message;
   }
 });
 
-element("fullSongSave").addEventListener("click", async () => {
+element("transformerSave").addEventListener("click", async () => {
   save(await song(), `${job}.wav`);
 });

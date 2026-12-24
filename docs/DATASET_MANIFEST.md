@@ -27,7 +27,7 @@ evidence outside the manifest and complete a human rights review before training
       "rights_basis": "Documented direct license; see internal rights record.",
       "metadata": {
         "artist_id": "artist-catalog-001",
-        "genre": "trip-hop",
+        "genre": "fahrstuhlmusik",
         "mood": "nocturnal"
       }
     },
@@ -283,7 +283,7 @@ written by earlier versions.
 
 The initial learned audio representation is **Meta EnCodec 48 kHz stereo at 6 kbps** (\`facebook/encodec_48khz\`). The versioned token layout uses four residual codebooks, 1,024 entries per codebook, a 150 Hz code-frame rate, one-second codec segments, 1% segment overlap, and a per-segment normalization scale. This is a fixed representation contract; choosing CPU or CUDA is a deployment setting, not a reason to change token layout.
 
-A training job (`POST /models/full-song/train`) tokenizes every item that has no stored tokens. It decodes each verified source while preserving mono/stereo channel layout, resamples it to 48 kHz stereo (`hmmly-audio`, which also cuts the segments), encodes each segment with `hmmly-ml`'s EnCodec encoder on the CPU, and stores versioned \`FSCODEC1\` token containers under
+A training job (`POST /models/transformer/train`) tokenizes every item that has no stored tokens. It decodes each verified source while preserving mono/stereo channel layout, resamples it to 48 kHz stereo (`hmmly-audio`, which also cuts the segments), encodes each segment with `hmmly-ml`'s EnCodec encoder on the CPU, and stores versioned \`FSCODEC1\` token containers under
 \`DATA_DIR/datasets/codec-tokens/<dataset-id>/encodec-48khz-6kbps-v1/<digest-prefix>/<digest>.fsc\`.
 Each container has a validated JSON header and little-endian 16-bit codebook indices; per-segment normalization scales and segment frame counts are retained for decoding.
 
@@ -319,7 +319,7 @@ baselines, not neural audio codecs, learned tokenizers, or suitable production
 music representations. They establish a reproducible lower-level reference
 for bitrate/distortion/throughput; they do not measure GPU codec performance,
 long-context token efficiency, perceptual music quality, or decode quality of a
-learned codec. Do not select a production codec or train a Full-Song model from
+learned codec. Do not select a production codec or train a Transformer model from
 these results. A learned codec comparison still requires a pinned candidate,
 its decoder, target-GPU measurements, and an evaluation corpus approved for
 that use. Human corpus review and rights clearance remain on hold as directed.
@@ -333,7 +333,7 @@ add model-specific BOS/EOS tokens, padding, attention masks, cross-window
 concatenation, or persist token arrays. These packing metrics are context-length
 planning measurements only, not a training-ready dataset.
 
-## EnCodec Full-Song training examples v1
+## EnCodec Transformer training examples v1
 
 The training job packs model-ready frame examples from the tokens of every item
 in the manifest. Token receipts are stored per item, so tracks added later are

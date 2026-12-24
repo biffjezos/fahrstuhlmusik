@@ -1,4 +1,4 @@
-// Panels for the Full-Song model: machine limits, live training settings and the
+// Panels for the Transformer model: machine limits, live training settings and the
 // model library. Loaded by studio.js, so the pages do not repeat this markup.
 import { blobRequest, save } from "./http.js?v=dev";
 
@@ -31,8 +31,8 @@ function button(id, text, className = "btn-quiet") {
 export function trainingSettings() {
   const value = (id) => Number($(id).value);
   return {
-    epochs: value("fullSongEpochs"),
-    learning_rate: value("fullSongLearningRate"),
+    epochs: value("transformerEpochs"),
+    learning_rate: value("transformerLearningRate"),
     checkpoint_every: value("checkpointEvery")
   };
 }
@@ -62,10 +62,10 @@ async function loadCapabilities() {
 }
 
 async function applySettings() {
-  const jobId = $("fullSongJobId").value.trim();
+  const jobId = $("transformerJobId").value.trim();
   if (!jobId) throw new Error("No job to change. New settings are used when you start training.");
-  await api.request(`/models/full-song/training-jobs/${encodeURIComponent(jobId)}/settings`, {method: "POST", json: trainingSettings()});
-  api.status("fullSongStatus", "Settings sent. The running job picks them up at its next step.");
+  await api.request(`/models/transformer/training-jobs/${encodeURIComponent(jobId)}/settings`, {method: "POST", json: trainingSettings()});
+  api.status("transformerStatus", "Settings sent. The running job picks them up at its next step.");
 }
 
 // Called for every job status update.
@@ -77,7 +77,7 @@ export async function onTrainingJob(job) {
     checkpointsSeen += 1;
     const every = Number($("downloadEvery")?.value || 0);
     if (every > 0 && checkpointsSeen % every === 0) {
-      const blob = await blobRequest(`/models/full-song/training-jobs/${encodeURIComponent(job.job_id)}/checkpoint`);
+      const blob = await blobRequest(`/models/transformer/training-jobs/${encodeURIComponent(job.job_id)}/checkpoint`);
       save(blob, `${job.model_id}-${job.job_id}-step${checkpoint}.safetensors`);
     }
   }
@@ -94,24 +94,24 @@ export function trainingDetail(job) {
 }
 
 function trainingPanel() {
-  const anchor = $("fullSongStatus");
+  const anchor = $("transformerStatus");
   if (!anchor) return;
   const apply = button("applyTrainingSettings", "Apply settings to running job");
   const checkpoint = button("downloadCheckpoint", "Download latest checkpoint");
   anchor.before(element("div", {className: "form-grid"}, [
-    field("Model size (used by Initialize)", element("select", {id: "modelPreset", className: "form-control dark-input"}, [
+    field("Model size (used by Create model)", element("select", {id: "modelPreset", className: "form-control dark-input"}, [
       element("option", {value: "base", textContent: "base"})
     ])),
     field("Save a checkpoint every N steps", numberInput("checkpointEvery", 200, 1, 100000)),
     field("Download every Nth checkpoint (0 = off)", numberInput("downloadEvery", 0, 0, 1000))
   ]), element("p", {id: "machineStatus", className: "panel-description"}), element("div", {className: "button-row secondary-row"}, [apply, checkpoint]));
-  apply.addEventListener("click", () => applySettings().catch(error => api.status("fullSongStatus", error.message, true)));
+  apply.addEventListener("click", () => applySettings().catch(error => api.status("transformerStatus", error.message, true)));
   checkpoint.addEventListener("click", async () => {
     try {
-      const jobId = $("fullSongJobId").value.trim();
+      const jobId = $("transformerJobId").value.trim();
       if (!jobId) throw new Error("Enter a job ID first.");
-      save(await blobRequest(`/models/full-song/training-jobs/${encodeURIComponent(jobId)}/checkpoint`), `${jobId}-checkpoint.safetensors`);
-    } catch (error) { api.status("fullSongStatus", error.message, true); }
+      save(await blobRequest(`/models/transformer/training-jobs/${encodeURIComponent(jobId)}/checkpoint`), `${jobId}-checkpoint.safetensors`);
+    } catch (error) { api.status("transformerStatus", error.message, true); }
   });
   loadCapabilities();
 }
@@ -164,7 +164,7 @@ function libraryPanel() {
     list.replaceChildren(...models.map(entry => {
       const load = button("", "Load onto server", "btn-outline-custom");
       const keep = button("", "Download to computer");
-      const file = `${entry.id}.${trainer === "full_song" ? "safetensors" : "json"}`;
+      const file = `${entry.id}.${trainer === "transformer" ? "safetensors" : "json"}`;
       const run = (control, action) => control.addEventListener("click", async () => {
         control.disabled = true;
         try { await action(); } catch (error) { say(error.message, true); }
@@ -173,8 +173,8 @@ function libraryPanel() {
       run(load, async () => {
         const model = await downloadLibraryModel(entry, library.url, say);
         say(`Uploading ${entry.name} to the server…`);
-        await api.request(trainer === "full_song" ? `/models/full-song/import/${encodeURIComponent(entry.id)}` : "/models",
-          {method: "POST", headers: {"Content-Type": trainer === "full_song" ? "application/octet-stream" : "application/json"}, body: model});
+        await api.request(trainer === "transformer" ? `/models/transformer/import/${encodeURIComponent(entry.id)}` : "/models",
+          {method: "POST", headers: {"Content-Type": trainer === "transformer" ? "application/octet-stream" : "application/json"}, body: model});
         say(`${entry.name} is on the server as model "${entry.id}".`);
       });
       run(keep, async () => {

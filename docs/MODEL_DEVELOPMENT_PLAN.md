@@ -2,11 +2,11 @@
 
 > The Python workers this document mentions are gone: tokenizing and training run in Rust with `hmmly-ml`. Passages about them are history.
 
-This is the milestone-oriented execution plan for the neural full-song model. The detailed implementation history and technical acceptance criteria remain in [MODEL_DEVELOPMENT_ROADMAP.md](MODEL_DEVELOPMENT_ROADMAP.md); both documents must be updated as implementation changes.
+This is the milestone-oriented execution plan for the neural transformer model. The detailed implementation history and technical acceptance criteria remain in [MODEL_DEVELOPMENT_ROADMAP.md](MODEL_DEVELOPMENT_ROADMAP.md); both documents must be updated as implementation changes.
 
 ## Goal
 
-Build a genuinely trainable neural music-generation model capable of producing coherent long-form tracks, while preserving the existing Spectral Analysis workflow. Model quality is an evaluation target, not a guarantee.
+Build a genuinely trainable neural music-generation model capable of producing coherent long-form tracks, while preserving the existing Spectral model workflow. Model quality is an evaluation target, not a guarantee.
 
 ## Milestones
 
@@ -22,9 +22,9 @@ These are the model-critical tasks. Complete them in order where dependencies re
 
 ### Milestone 1.a — Replace transitional Python with Rust
 
-The Full-Song model, its training and generation, and EnCodec run on `hmmly-ml`'s own compute backends; the app imports them and keeps no ML framework of its own. The architecture is specified in `FULL_SONG_SPEC.md`. Each Python piece is removed as soon as its Rust replacement exists.
+The Transformer model, its training and generation, and EnCodec run on `hmmly-ml`'s own compute backends; the app imports them and keeps no ML framework of its own. The architecture is specified in `TRANSFORMER_SPEC.md`. Each Python piece is removed as soon as its Rust replacement exists.
 
-**Milestone 1 exit criteria:** a small Full-Song neural configuration can be initialized, supplied with codec-specific training examples, execute real optimizer steps that reduce loss on a controlled fixture, checkpoint, resume, and reload on a supported deployment. The existing Spectral Analysis runtime remains unaffected.
+**Milestone 1 exit criteria:** a small Transformer neural configuration can be initialized, supplied with codec-specific training examples, execute real optimizer steps that reduce loss on a controlled fixture, checkpoint, resume, and reload on a supported deployment. The existing Spectral model runtime remains unaffected.
 
 ### Milestone 2 — Make the model usable and validate it
 
@@ -36,7 +36,7 @@ The Full-Song model, its training and generation, and EnCodec run on `hmmly-ml`'
 ### Milestone 3 — Production operations and app integration
 
 8. **Complete scalable preprocessing orchestration.** Add resumable/chunked processing, bounded queues/backpressure, caching, per-item processing status, and safe expiry/garbage collection for abandoned uploads and temporary data.
-9. **Integrate the neural lifecycle into the UI.** Support initialization/import, dataset preparation, training/resume/cancel, revision selection, generation, playback/download, and clear resource/error states while preserving Spectral Analysis.
+9. **Integrate the neural lifecycle into the UI.** Support initialization/import, dataset preparation, training/resume/cancel, revision selection, generation, playback/download, and clear resource/error states while preserving Spectral model.
 
 **Milestone 3 exit criteria:** the full workflow is operational and maintainable through the app, with observable and recoverable preprocessing and model jobs.
 
@@ -67,7 +67,7 @@ Task 1 is complete: the selected codec, versioned token layout, decoder input po
 - [x] Specify 30-second rolling acoustic context, 2-second generation chunks, and 256 recurrent memory tokens with chunk-boundary memory updates.
 - [x] Define metadata/section conditioning and the codec-aligned long-form generation contract.
 - [x] Add a versioned Rust configuration contract with validation, parameter-count derivation, weight-size and K/V-cache estimates.
-- [x] Expose the architecture report at `GET /models/full-song/architecture`.
+- [x] Expose the architecture report at `GET /models/transformer/architecture`.
 - [x] Document the architecture, reference dimensions, estimate limitations, and what is not yet implemented.
 
 Task 2 is complete as an architecture/configuration specification. The architecture's training-example masks and conditioning alignment are now defined in Task 3; native artifacts are implemented in Task 4; PyTorch tensor operations, memory updates, optimizer, training loop, and runtime preflight are being implemented and validated in Task 5. The reference profile is device-independent and is not a hardware recommendation.
@@ -86,23 +86,23 @@ Task 3 is complete as a validated codec-specific example format and packer. The 
 ### Milestone 1, Task 4 progress — Safetensors migration started
 
 - [x] Add the official Rust `safetensors` crate and replace the custom FSTENSOR1 container with the standard Safetensors file format.
-- [x] Store the Full-Song architecture/config manifest in Safetensors string metadata and store the float32 parameter buffer as a tensor.
+- [x] Store the Transformer architecture/config manifest in Safetensors string metadata and store the float32 parameter buffer as a tensor.
 - [x] Validate Safetensors structure, tensor name/dtype/shape, architecture and codec compatibility, model identity, bounded file size, and SHA-256 of the tensor payload.
 - [x] Change Rust initialization/import/validation paths and model revision/checkpoint filenames to `.safetensors`.
 - [x] Change the transitional Python worker to read/write the same Safetensors artifact and add the Python package to its temporary dependency set.
 - [ ] Replace the transitional flat parameter tensor with named per-layer tensors when the native Rust model parameter mapping is introduced.
 - [x] Remove the Python Safetensors bridge after the native Rust trainer owns checkpoint serialization.
 
-The first Safetensors slice is implemented on this branch. Endpoints remain `POST /models/full-song/initialize`, `POST /models/full-song/import/:model_id` (raw Safetensors bytes), and `GET /models/full-song/:model_id/artifact`. The current file contains one named tensor (`flat_parameters_v1`) plus a metadata manifest; it is a standard Safetensors container, but it is not yet the final named-per-layer model schema. The old FSTENSOR1 format is no longer written or accepted by the new Rust validator. Existing FSTENSOR1 files need explicit migration/reinitialization; no implicit compatibility conversion is provided.
+The first Safetensors slice is implemented on this branch. Endpoints remain `POST /models/transformer/initialize`, `POST /models/transformer/import/:model_id` (raw Safetensors bytes), and `GET /models/transformer/:model_id/artifact`. The current file contains one named tensor (`flat_parameters_v1`) plus a metadata manifest; it is a standard Safetensors container, but it is not yet the final named-per-layer model schema. The old FSTENSOR1 format is no longer written or accepted by the new Rust validator. Existing FSTENSOR1 files need explicit migration/reinitialization; no implicit compatibility conversion is provided.
 
 ### Deployment readiness — worker packaging
 
 - [x] Copy both transitional Python worker scripts into the runtime image at the same `/src/python` path embedded by `CARGO_MANIFEST_DIR`.
 - [x] Install an isolated Python environment in the CUDA runtime image with PyTorch, torchaudio, EnCodec, Safetensors, and their Python dependencies.
 - [x] Add image-build smoke checks that import the worker dependencies and compile both worker scripts.
-- [ ] Validate the complete CUDA image build and start the backend on a supported NVIDIA host; confirm `GET /health`, codec tokenization, and the Full-Song worker launch.
+- [ ] Validate the complete CUDA image build and start the backend on a supported NVIDIA host; confirm `GET /health`, codec tokenization, and the Transformer worker launch.
 
-The previous image contained the Rust binary but omitted the Python scripts and runtime packages still invoked by the dataset codec and Full-Song training endpoints. The packaging fix restores those transitional workflows without claiming Python has been removed. The backend remains GPU-only at startup; CPU-only service startup is not yet supported.
+The previous image contained the Rust binary but omitted the Python scripts and runtime packages still invoked by the dataset codec and Transformer training endpoints. The packaging fix restores those transitional workflows without claiming Python has been removed. The backend remains GPU-only at startup; CPU-only service startup is not yet supported.
 
 ### Milestone 1, Task 5 — Python trainer is transitional; Rust-native rewrite pending
 
@@ -122,11 +122,11 @@ The current PyTorch implementation is a working prototype, not the target archit
 - Leakage checks and deterministic group-aware split assignment; filename-derived descriptive artist/track/album metadata.
 - A bounded order-preserving token sequence packer.
 - EnCodec 48 kHz discrete tokenization worker and Rust API adapter, with content-addressed FSCODEC1 token artifacts, source-stereo preservation, CPU/CUDA device selection, and live encode/decode runtime/resource telemetry.
-- Versioned Full-Song causal frame-Transformer architecture contract, configuration validation, parameter/resource estimates, and read-only architecture report API.
-- Safetensors Full-Song float32 artifact format (single flat parameter tensor in this migration slice), deterministic seeded initialization, SHA-256/compatibility validation, and authenticated initialize/import/validate APIs.
+- Versioned Transformer causal frame-Transformer architecture contract, configuration validation, parameter/resource estimates, and read-only architecture report API.
+- Safetensors Transformer float32 artifact format (single flat parameter tensor in this migration slice), deterministic seeded initialization, SHA-256/compatibility validation, and authenticated initialize/import/validate APIs.
 - EnCodec-specific FSCODEC1 validation and persisted 2-second, four-codebook training examples with BOS/EOS, masks, split isolation, conditioning, segment metadata, and recurrent-memory boundary markers.
 - Optional authenticated PCM8/μ-law8 reference evaluation.
-- Spectral Analysis remains the only model registered in the generic runtime/library UI. Full-Song still has a transitional experimental PyTorch training worker; its artifact format has begun migrating to Safetensors. The target is a Rust-native training/autodiff/optimizer stack and a Rust EnCodec port. It is not integrated into the generic model registry or frontend, and neural inference/decoding is not implemented.
+- Spectral model remains the only model registered in the generic runtime/library UI. Transformer still has a transitional experimental PyTorch training worker; its artifact format has begun migrating to Safetensors. The target is a Rust-native training/autodiff/optimizer stack and a Rust EnCodec port. It is not integrated into the generic model registry or frontend, and neural inference/decoding is not implemented.
 
 ## Explicitly on hold
 
@@ -140,16 +140,16 @@ These remain deferred by project decision and are not counted as active engineer
 
 - Do not require hardware benchmarks to select or implement the codec/token representation; keep device choice configurable.
 - Do not choose model parameter count before architecture, context, data, and deployment resource requirements are specified.
-- Treat the dedicated Full-Song training API as experimental until the Rust-native runtime, CUDA deployment validation, and frontend lifecycle integration are complete; do not advertise Full-Song as generative until inference and codec decoding are implemented.
-- Preserve Spectral Analysis compatibility and independent usability.
+- Treat the dedicated Transformer training API as experimental until the Rust-native runtime, CUDA deployment validation, and frontend lifecycle integration are complete; do not advertise Transformer as generative until inference and codec decoding are implemented.
+- Preserve Spectral model compatibility and independent usability.
 - Keep pretrained import limited to an explicitly supported architecture, tensor format, codec, and validation contract.
 
 
 ### Deployment readiness — worker packaging
 
-- [x] Include the Python codec and Full-Song training worker scripts in the backend runtime image at the compile-time worker path (/src/python).
+- [x] Include the Python codec and Transformer training worker scripts in the backend runtime image at the compile-time worker path (/src/python).
 - [x] Install the pinned EnCodec/Safetensors worker requirements in the backend image so the existing Python-backed dataset and training endpoints can start their workers.
-- [ ] Build and boot the published CUDA backend image on a supported GPU host; verify /health, authenticated dataset validation, EnCodec tokenization, and a minimal Full-Song training job end to end.
+- [ ] Build and boot the published CUDA backend image on a supported GPU host; verify /health, authenticated dataset validation, EnCodec tokenization, and a minimal Transformer training job end to end.
 - [ ] Add a deployment smoke test to CI or the image workflow so missing runtime files/dependencies are caught before publishing.
 
-The runtime image previously copied only the Rust executable, although codec_runtime.rs and the Full-Song job handler resolve Python scripts from CARGO_MANIFEST_DIR/python. The image now copies that directory into /src/python, installs Python 3/pip and the worker requirements, and preserves the existing operator-selected CUDA/PyTorch deployment model. This packaging change has not yet been validated by a Docker build or GPU-host smoke test. The backend still requires CUDA device 0 at startup; CPU-only server startup is not supported by this branch.
+The runtime image previously copied only the Rust executable, although codec_runtime.rs and the Transformer job handler resolve Python scripts from CARGO_MANIFEST_DIR/python. The image now copies that directory into /src/python, installs Python 3/pip and the worker requirements, and preserves the existing operator-selected CUDA/PyTorch deployment model. This packaging change has not yet been validated by a Docker build or GPU-host smoke test. The backend still requires CUDA device 0 at startup; CPU-only server startup is not supported by this branch.

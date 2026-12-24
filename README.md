@@ -13,7 +13,7 @@ Fahrstuhlmusik is an experimental, GPU-only music-model training workspace.
 2. Build and publish the backend image from `backend/Dockerfile`. Use the tag `build-<short commit ID>` of the successful "Build and publish" run; the app and `/health` show the same ID.
 3. Create a Vast.ai template using that image. Copy the variables from `vast/template.env`.
 4. Attach persistent storage mounted at `/app/data`.
-5. Select an NVIDIA CUDA-capable GPU. The server, EnCodec worker and Full-Song training worker require CUDA; CPU-only operation is not supported.
+5. Select an NVIDIA CUDA-capable GPU. The server, EnCodec worker and Transformer training worker require CUDA; CPU-only operation is not supported.
 6. Start the instance. With `CLOUDFLARE_TUNNEL=quick`, copy the temporary HTTPS URL printed in the instance log.
 7. Open the frontend, enter that URL and the configured `API_TOKEN`, save the connection and check it.
 
@@ -23,9 +23,9 @@ The template's `ALLOWED_ORIGIN` must exactly match the frontend origin, without 
 
 **Settings → Check GPUs** tests every NVIDIA card in the server with `hmmly-ml`'s CUDA check and shows a log to copy. It holds the GPU while it runs, so training and generation are refused until it ends or is cancelled. The API is `POST`/`GET /diagnostics/gpu-check` and `POST /diagnostics/gpu-check/cancel`, with the same bearer token as every other call.
 
-## Full-Song generation
+## Transformer generation
 
-The Full-Song panel generates from the model named there: a fixed length of at most one hour, or continuously until stopped. A continuous song is made about a minute ahead of what plays, **Save song** holds its last hour, and it stops by itself if the page has fetched nothing for ten minutes. The GPU samples the frames with `hmmly-ml`; its EnCodec decoder turns them into 48 kHz stereo audio on the CPU, one WAV segment at a time, so a slow CPU delays playback. The server keeps only the newest song: use **Save song**. API: `POST /models/full-song/generate`, `GET`/`POST` (cancel) `/models/full-song/generation-jobs/<job>`, `GET …/segments/<n>`. The image holds the `facebook/encodec_48khz` weights (`ENCODEC_WEIGHTS`), which carry their publisher's licence.
+The Transformer panel generates from the model named there: a fixed length of at most one hour, or continuously until stopped. A continuous song is made about a minute ahead of what plays, **Save song** holds its last hour, and it stops by itself if the page has fetched nothing for ten minutes. The GPU samples the frames with `hmmly-ml`; its EnCodec decoder turns them into 48 kHz stereo audio on the CPU, one WAV segment at a time, so a slow CPU delays playback. The server keeps only the newest song: use **Save song**. API: `POST /models/transformer/generate`, `GET`/`POST` (cancel) `/models/transformer/generation-jobs/<job>`, `GET …/segments/<n>`. The image holds the `facebook/encodec_48khz` weights (`ENCODEC_WEIGHTS`), which carry their publisher's licence.
 
 ## Trainers
 
@@ -45,7 +45,7 @@ You do not need to create a manifest file manually. The app generates it from th
 ## Current implementation status
 
 - The backend starts only when its CUDA runtime initializes successfully.
-- Tokenizing (EnCodec, on the CPU) and Full-Song training (on the GPU) run in the server with `hmmly-ml`.
-- Full-Song training has not been run on a real card yet; validate with **Settings → Check GPUs** and a short run before a long experiment.
+- Tokenizing (EnCodec, on the CPU) and Transformer training (on the GPU) run in the server with `hmmly-ml`.
+- Transformer training has not been run on a real card yet; validate with **Settings → Check GPUs** and a short run before a long experiment.
 - Browser support for MP3/M4A/MP4/M4V decoding depends on the browser's media decoder and the codecs inside the container. Unsupported media will fail during local conversion.
 - Published models live in `models/` and are listed by the app; change the library address in Settings.

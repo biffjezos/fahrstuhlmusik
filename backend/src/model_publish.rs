@@ -1,4 +1,4 @@
-//! `add-model`: puts a downloaded Full-Song model into the model library folder.
+//! `add-model`: puts a downloaded Transformer model into the model library folder.
 //! A file above GitHub's 100 MB limit is split into parts; the app lists the
 //! folder and joins them again.
 use crate::neural_artifact;

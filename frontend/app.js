@@ -124,7 +124,7 @@ function downloadModelFile(model) {
   const link = document.createElement("a");
 
   link.href = url;
-  link.download = "trip-hop-model.json";
+  link.download = "spectral-model.json";
   document.body.appendChild(link);
   link.click();
   link.remove();
@@ -257,7 +257,7 @@ function estimateMetadata(buffer, file, sampleRate) {
     rms: Math.sqrt(energy / n),
     zero_crossing_rate: crossings / n,
     spectral_change_proxy: centroidProxy / n,
-    genre_profile: "trip-hop/dub/downtempo"
+    genre_profile: "fahrstuhlmusik/dub/downtempo"
   };
 }
 
@@ -421,7 +421,7 @@ $("train").onclick = async () => {
     return status("trainStatus", "Configure the backend first.", true);
   }
 
-  const selectedModelType = "spectral_analysis";
+  const selectedModelType = "spectral";
   const selectedTrainingModelId = $("trainingModelSelect")?.value || "";
   const settings = getSettings();
   let trainingSessionId;
@@ -594,7 +594,7 @@ $("saveModel").onclick = async () => {
       method: "GET",
       headers: headers(false)
     });
-    if (!response.ok) throw await responseError(response, "Backend artifact request failed");
+    if (!response.ok) throw await responseError(response, "Backend model file request failed");
 
     const artifact = await response.json();
     updatedModel = artifact.weights || artifact;
@@ -603,12 +603,12 @@ $("saveModel").onclick = async () => {
 
     status(
       "modelStatus",
-      `Received model artifact · version ${version} · ${frames} frames. Preparing file...`
+      `Received model file · version ${version} · ${frames} frames. Preparing file...`
     );
     downloadModelFile(artifact);
     status(
       "modelStatus",
-      `Model artifact saved to trip-hop-model.json · version ${version} · ${frames} frames.`
+      `Model file saved to spectral-model.json · version ${version} · ${frames} frames.`
     );
   } catch (error) {
     status(
@@ -681,7 +681,7 @@ $("loadModel").onclick = async () => {
   } catch (error) {
     status(
       "modelStatus",
-      `Model upload failed: ${error.message}${/HTTP 400/.test(error.message) ? " · This endpoint accepts Spectral Analysis JSON models only. Import Full-Song .safetensors files with the Full-Song artifact importer on the Training page." : ""}`,
+      `Model upload failed: ${error.message}${/HTTP 400/.test(error.message) ? " · This only takes Spectral model JSON files. Import Transformer .safetensors files on the Train page." : ""}`,
       true
     );
   } finally {
@@ -719,7 +719,7 @@ async function refreshModelLibrary() {
     if ($("workflowModelInfo")) $("workflowModelInfo").textContent = dashboardModel
       ? dashboardModel.model_id + " · " + (dashboardModel.trained ? "trained" : "initialized")
       : "No model yet.";
-    const spectral = all.filter(model => model.type === "spectral_analysis");
+    const spectral = all.filter(model => model.type === "spectral");
     const label = model => `${model.name} · ${model.model_id}`;
     const trainingSelect = $("trainingModelSelect");
     const previousTrainingSelection = trainingSelect.value;
@@ -740,7 +740,7 @@ async function refreshModelLibrary() {
     if (!models.length) {
       const empty = document.createElement("div");
       empty.className = "small text-secondary py-2";
-      empty.textContent = "No models stored yet. Train a model or import a model artifact.";
+      empty.textContent = "No models stored yet. Train a model or import a model file.";
       host.appendChild(empty);
     }
     for (const model of models) {
@@ -764,7 +764,7 @@ async function refreshModelLibrary() {
         model.parameter_count ? Number(model.parameter_count).toLocaleString() + " parameters" : ""
       ].filter(Boolean).join(" · ");
       meta.textContent = trainer.name + " · ID: " + model.model_id + " · " +
-        (model.trained ? "Trained" : "Initialized") + (config ? " · " + config : "");
+        (model.trained ? "Trained" : "Untrained") + (config ? " · " + config : "");
       info.append(title, meta);
       const actions = document.createElement("div");
       actions.className = "d-flex gap-2 flex-wrap";
@@ -778,7 +778,7 @@ async function refreshModelLibrary() {
         };
         return button;
       };
-      if (model.type === "full_song") actions.appendChild(makeButton("Export Safetensors", "btn-outline-primary", async () => {
+      if (model.type === "transformer") actions.appendChild(makeButton("Export Safetensors", "btn-outline-primary", async () => {
         const response = await libraryRequest("/models/" + encodeURIComponent(model.model_id) + "/download");
         const blob = await response.blob();
         const url = URL.createObjectURL(blob);
@@ -798,7 +798,7 @@ async function refreshModelLibrary() {
 $("saveModelSnapshot").onclick = async () => {
   if (!backend) return libraryMessage("Save a backend URL first.", true);
   const name = $("snapshotModelName").value.trim();
-  if (!name) return libraryMessage("Enter a name for this model snapshot.", true);
+  if (!name) return libraryMessage("Enter a name for this copy.", true);
   $("saveModelSnapshot").disabled = true;
   try {
     const modelId = (globalThis.crypto?.randomUUID?.() || `model-${Date.now()}-${Math.random().toString(16).slice(2)}`);

@@ -1,4 +1,4 @@
-//! EnCodec-specific, split-isolated Full-Song training-example packing.
+//! EnCodec-specific, split-isolated Transformer training-example packing.
 //!
 //! FSCODEC1 stores segment-major codebook indices. This module validates the
 //! container before producing frame-major, four-codebook 2-second examples.
@@ -226,7 +226,7 @@ pub fn prepare(root: &Path, manifest: &crate::dataset_manifest::DatasetManifest,
     }
     if !refs.is_empty() { return Err(anyhow!("Token references contain items not present in the dataset manifest.")); }
     let prepared_items = examples.iter().map(|example| example.item_id.as_str()).collect::<std::collections::BTreeSet<_>>().len();
-    if prepared_items != manifest.items.len() { return Err(anyhow!("Token receipts must cover every manifest item before preparing the Full-Song training dataset.")); }
+    if prepared_items != manifest.items.len() { return Err(anyhow!("Token receipts must cover every manifest item before preparing the Transformer training dataset.")); }
     if seen_splits.is_empty() { return Err(anyhow!("No tokenized manifest items were supplied.")); }
     // Output is partitioned by split: no sequence can cross train/validation/test.
     let directory = root.join("training-examples").join(&manifest.dataset_id);

@@ -12,7 +12,7 @@
 
 <main class="container py-5" style="max-width:900px">
 <nav class="primary-menu" aria-label="Main navigation"><a href="./index.html">Dashboard</a><a href="./models.html">Model Library</a><a href="./settings.html">Settings</a><span class="menu-divider" role="separator"></span><a href="./datasets.html">Prepare</a><a href="./training.html">Train</a><a href="./generation.html">Generate</a><span class="menu-divider" role="separator"></span><a class="active" href="./quickguide.html">Quickguide</a></nav>
-  <a class="text-link" href="./index.html">← Back to studio</a>
+  <a class="text-link" href="./index.html">← Back</a>
   <div class="eyebrow mt-4">FAHRSTUHLMUSIK / HELP</div>
   <h1 class="display-5 mt-2">Training quickguide</h1>
   <p class="lead">From a folder of recordings to a trained model. This guide covers training only, not music generation.</p>
@@ -44,9 +44,9 @@
     <p class="small-muted">The dataset needs train, validation and test splits and at least three independent artist/audio groups. Keep an artist's recordings in one split. Unsupported browser codecs produce a local conversion error.</p>
   </div>
   <div class="panel mt-3">
-    <h2>4. Initialize and train</h2>
+    <h2>4. Create and train</h2>
     <ol>
-      <li>Pick a model size the server says fits, choose an ID and seed, then click <strong>Initialize Transformer</strong>.</li>
+      <li>Pick a model size the server says fits, choose an ID and seed, then click <strong>Create model</strong>.</li>
       <li>Set epochs, learning rate, and the checkpoint interval.</li>
       <li>Click <strong>Start training</strong>. Files are tokenized and packed as part of the job.</li>
       <li>Intervals, epochs and learning rate can be changed while the job runs.</li>
@@ -55,7 +55,7 @@
   </div>
   <div class="panel mt-3">
     <h2>Important limitations</h2>
-    <p>Full-Song training runs on the GPU and has not been run on a real card yet. A successful build does not prove that training works on a Vast.ai GPU. Start with a short GPU smoke run before committing to a long experiment. This guide does not cover music generation.</p>
+    <p>Transformer training runs on the GPU and has not been run on a real card yet. A successful build does not prove that training works on a Vast.ai GPU. Start with a short GPU smoke run before committing to a long experiment. This guide does not cover music generation.</p>
   </div>
 </main>
 </body>

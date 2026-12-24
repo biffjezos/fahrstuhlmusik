@@ -1,37 +1,37 @@
-# Neural Full-Song Model Implementation Roadmap
+# Neural Transformer Model Implementation Roadmap
 
 > The Python workers this document mentions are gone: tokenizing and training run in Rust with `hmmly-ml`. Passages about them are history.
 
 ## Goal
 
-Extend Fahrstuhlmusik beyond its working Spectral Analysis baseline with an executable neural music model that can be initialized, imported in a supported format, trained on the server GPU, saved, reloaded, and used to generate complete musical tracks.
+Extend Fahrstuhlmusik beyond its working Spectral model with an executable neural music model that can be initialized, imported in a supported format, trained on the server GPU, saved, reloaded, and used to generate complete musical tracks.
 
-Convincing, coherent long-form music is the quality target. “Studio quality” is an evaluation goal, not a guarantee implied by architecture size or parameter count. Existing Spectral Analysis artifacts and workflows must remain usable throughout.
+Convincing, coherent long-form music is the quality target. “Studio quality” is an evaluation goal, not a guarantee implied by architecture size or parameter count. Existing Spectral model artifacts and workflows must remain usable throughout.
 
 ## Current implementation constraints
 
-- Spectral Analysis remains the only model registered in the generic runtime/library UI. Full-Song has dedicated experimental training endpoints, but its PyTorch trainer is transitional and is not integrated into the generic registry or frontend; neural inference and codec decoding remain unavailable.
-- Full-Song model weights now use the standard Safetensors format through the Rust `safetensors` crate. The initial schema stores one flat float32 tensor plus a string-metadata manifest; named per-layer tensors are a follow-up to the native Rust model mapping.
-- Existing CUDA kernels remain Spectral Analysis-specific. Full-Song training still runs in a transitional PyTorch worker; the target is a Rust-native tensor/autodiff/optimizer stack and a Rust EnCodec 48 kHz stereo implementation.
+- Spectral model remains the only model registered in the generic runtime/library UI. Transformer has dedicated experimental training endpoints, but its PyTorch trainer is transitional and is not integrated into the generic registry or frontend; neural inference and codec decoding remain unavailable.
+- Transformer model weights now use the standard Safetensors format through the Rust `safetensors` crate. The initial schema stores one flat float32 tensor plus a string-metadata manifest; named per-layer tensors are a follow-up to the native Rust model mapping.
+- Existing CUDA kernels remain Spectral model-specific. Transformer training still runs in a transitional PyTorch worker; the target is a Rust-native tensor/autodiff/optimizer stack and a Rust EnCodec 48 kHz stereo implementation.
 - Arbitrary PyTorch/ONNX checkpoints are not supported. External pretrained models require an explicitly supported architecture, tensor format, codec dependencies, loader, and validation path.
 - No bundled pretrained foundation model has been selected.
 - Dataset rights and provenance are required for eventual release use. Rights clearance, reliable artist identity, and human corpus/benchmark review are explicitly on hold for the current engineering phase; this does not establish that any corpus is cleared for production use.
 
 ## Design constraints
 
-1. Preserve Spectral Analysis compatibility and independent usability.
+1. Preserve Spectral model compatibility and independent usability.
 2. Keep a music-planning interface in the architecture (tempo, meter, harmony, motifs, instrumentation, energy, sections, and duration). Start with deterministic/application-level planning or integrate planning into the generator; add a separately learned planner only if listening tests justify it.
 3. Select the audio representation, codec/tokenizer, and model architecture using measured dataset, GPU, VRAM, context-length, and quality constraints. Do not choose a parameter count before benchmarking.
 4. The first neural implementation must support random initialization and training from scratch. Pretrained import is a later capability, limited to explicitly supported formats.
 5. Keep artifact manifests human-readable and tensor weights in a safe, versioned binary format. Validate all uploads server-side.
 6. Treat training, checkpointing, validation, import, and generation as separate operations with progress, cancellation/error reporting where applicable, and durable recovery.
-7. Do not advertise Full-Song as trainable or generative until its complete path is implemented and tested.
+7. Do not advertise Transformer as trainable or generative until its complete path is implemented and tested.
 
 ## Implementation plan
 
 ### Step 1 — Select the neural representation, architecture, and data contract
 
-**Status: complete at the initial implementation level.** Meta EnCodec 48 kHz stereo 6 kbps is selected; FSCODEC1 tokens, validated model-ready examples, and the Full-Song architecture contract are implemented. The Python codec worker is transitional and must be replaced for the Rust-native deployment target. The dataset manifest, multi-format packet-streaming audio decoder (WAV/FLAC/MP3/Ogg-Vorbis), canonical WAV pipeline, scalar quantizer baselines, and a bounded 4,096-token packing prototype are implemented. The baseline packer measures token/sequence counts but does not persist training tokens. No production neural codec/tokenizer, decoder, generator architecture, or target-hardware benchmark has been selected.
+**Status: complete at the initial implementation level.** Meta EnCodec 48 kHz stereo 6 kbps is selected; FSCODEC1 tokens, validated model-ready examples, and the Transformer architecture contract are implemented. The Python codec worker is transitional and must be replaced for the Rust-native deployment target. The dataset manifest, multi-format packet-streaming audio decoder (WAV/FLAC/MP3/Ogg-Vorbis), canonical WAV pipeline, scalar quantizer baselines, and a bounded 4,096-token packing prototype are implemented. The baseline packer measures token/sequence counts but does not persist training tokens. No production neural codec/tokenizer, decoder, generator architecture, or target-hardware benchmark has been selected.
 
 Remaining work:
 
@@ -49,15 +49,15 @@ Acceptance criteria: a documented first neural model and representation are sele
 
 ### Step 2 — Implement neural artifacts and model initialization/import
 
-**Status: Safetensors implementation started.** The Rust `safetensors` crate now writes and validates standard Safetensors files with a Full-Song metadata manifest, a bounded float32 tensor, and SHA-256/architecture/codec/model checks. The current schema is a single flat parameter tensor; named per-layer tensors and Rust-only optimizer/checkpoint serialization remain follow-ups.
+**Status: Safetensors implementation started.** The Rust `safetensors` crate now writes and validates standard Safetensors files with a Transformer metadata manifest, a bounded float32 tensor, and SHA-256/architecture/codec/model checks. The current schema is a single flat parameter tensor; named per-layer tensors and Rust-only optimizer/checkpoint serialization remain follow-ups.
 
 - Extend the artifact contract with architecture ID/version/configuration, parameter count, tensor dtype, weight format/version, tokenizer/codec identity and version, conditioning schema, preprocessing version, initialization seed/scheme, provenance, and training state.
 - Store tensor weights in a safe binary checkpoint format. Define integrity checks, size limits, path safety, atomic writes, and compatibility/migration behavior.
 - Implement architecture-derived parameter counting and realistic storage/training/inference memory estimates. Backend validation must recompute critical values.
-- Add Full-Song initialization to the Initialize Model page only after the backend can create and validate that architecture. Support documented seeded random initialization; do not use all-zero initialization as the neural default.
+- Add Transformer initialization to the Initialize Model page only after the backend can create and validate that architecture. Support documented seeded random initialization; do not use all-zero initialization as the neural default.
 - Support upload/import only for the registered architecture and exact supported tensor/codec contract. Reject arbitrary or incompatible PyTorch/ONNX/model files with actionable errors.
 - Make large-model initialization and upload stream/chunk safely, show progress, handle cancellation/failure, and avoid constructing large tensors in browser memory.
-- Preserve the existing Spectral Analysis artifact format and import/export behavior.
+- Preserve the existing Spectral model artifact format and import/export behavior.
 
 Acceptance criteria: a neural model can be initialized reproducibly, downloaded, uploaded, validated, and reloaded with identical architecture/configuration/tensors. Invalid, corrupted, oversized, incompatible, and unsupported artifacts are rejected without damaging existing library entries.
 
@@ -65,16 +65,16 @@ Acceptance criteria: a neural model can be initialized reproducibly, downloaded,
 
 **Status: prototype exists; Rust-native rewrite pending.** A PyTorch reference trainer currently implements the frame Transformer, recurrent memory, AdamW, CUDA/CPU selection, job lifecycle, checkpoints, and resume. It is not the final deployment architecture. The replacement will be implemented in Rust without Burn, Candle, LibTorch, or another external autodiff/training framework.
 
-- Add a dedicated Full-Song runtime behind the existing runtime/registry abstraction. It owns architecture construction, tensor loading, training-input validation, training, checkpoint serialization, and training-state reporting.
-- Implement native Rust tensor operations and reverse-mode autodiff for the Full-Song forward/backward graph, with custom CUDA kernels using the existing Rust CUDA integration. Implement AdamW and optimizer-state checkpoints in Rust; retain a CPU reference backend for gradient and numerical validation.
+- Add a dedicated Transformer runtime behind the existing runtime/registry abstraction. It owns architecture construction, tensor loading, training-input validation, training, checkpoint serialization, and training-state reporting.
+- Implement native Rust tensor operations and reverse-mode autodiff for the Transformer forward/backward graph, with custom CUDA kernels using the existing Rust CUDA integration. Implement AdamW and optimizer-state checkpoints in Rust; retain a CPU reference backend for gradient and numerical validation.
 - Support hardware-appropriate mixed precision, gradient accumulation, memory-aware batching, gradient clipping, optimizer/scheduler configuration, reproducible seed handling where feasible, and validation intervals.
 - Implement job states (queued, running, validating, checkpointing, completed, failed, cancelled), progress counters, loss/validation metrics, structured errors, cancellation, and recovery after interruption.
 - Save periodic durable checkpoints atomically and resume from the latest valid checkpoint. Preserve the starting artifact and save training outputs as new revisions.
 - Add VRAM, disk, sequence-length, and batch-size preflight checks with actionable failures.
 - Keep long jobs off API request threads; use bounded queues and explicit GPU ownership/concurrency policy.
-- Keep Spectral Analysis training routed to its existing runtime and test it remains unaffected.
+- Keep Spectral model training routed to its existing runtime and test it remains unaffected.
 
-Acceptance criteria: on supported CUDA hardware, a small neural configuration completes a real optimizer step, reduces loss on a controlled fixture, validates, checkpoints, resumes, and reloads. Job progress/cancellation/failure states work, and Spectral Analysis regression tests pass.
+Acceptance criteria: on supported CUDA hardware, a small neural configuration completes a real optimizer step, reduces loss on a controlled fixture, validates, checkpoints, resumes, and reloads. Job progress/cancellation/failure states work, and Spectral model regression tests pass.
 
 ### Step 4 — Complete the production data ingestion and preprocessing pipeline
 
@@ -100,7 +100,7 @@ Acceptance criteria: a user can prepare a documented corpus through the applicat
 - Validate and map conditioning inputs for genre, mood, tempo, key, instrumentation, duration, and supported prompts.
 - Implement long-form generation with a tested context/continuation strategy, boundary handling, overlap/continuity, sampling controls, deterministic seeds, and graceful stop conditions.
 - Decode generated tokens through the selected neural codec into playable audio; validate sample rate, channels, duration, clipping, and file integrity.
-- Support generation progress, cancellation, structured errors, and resource preflight. Avoid holding unnecessary full-song intermediate tensors in GPU memory.
+- Support generation progress, cancellation, structured errors, and resource preflight. Avoid holding unnecessary transformer intermediate tensors in GPU memory.
 - Save generated audio and metadata (model ID/revision, seed, conditioning, settings, codec version) as downloadable outputs.
 - Prevent incompatible model/codec combinations and ensure generation uses the explicitly selected trained model.
 
@@ -110,13 +110,13 @@ Acceptance criteria: a trained neural artifact reloads after service restart and
 
 **Status: not started.**
 
-- Extend the initializer with Full-Song only when Steps 1–2 are executable. Expose supported architecture settings, derived parameter count, disk/VRAM estimates, initialization mode, and warnings.
+- Extend the initializer with Transformer only when Steps 1–2 are executable. Expose supported architecture settings, derived parameter count, disk/VRAM estimates, initialization mode, and warnings.
 - Extend model library cards/details with architecture, revision, parameter count, dtype, codec/tokenizer, training state, provenance, and compatibility status.
 - Add upload/preflight progress and clear errors for unsupported formats or insufficient resources.
 - Let users select an exact neural model revision, prepare a dataset, configure supported training options, and start/resume/cancel jobs.
 - Show job state, progress, training/validation metrics, checkpoint time, resource use when available, and failure/recovery actions.
 - Add generation controls tied to a specific trained model, with supported conditioning, duration, and sampling settings; show progress and generated-audio playback/download.
-- Keep Spectral Analysis controls separate and unchanged where possible. Clearly distinguish model type, artifact/revision, training session, and generated output.
+- Keep Spectral model controls separate and unchanged where possible. Clearly distinguish model type, artifact/revision, training session, and generated output.
 - Ensure keyboard accessibility, responsive layouts, useful empty states, and clear explanations of resource-intensive actions.
 
 Acceptance criteria: a user can complete initialize/import → upload → dataset preparation → train/resume → select trained revision → generate → play/download without undocumented API calls. Unsupported states are clearly communicated.
@@ -126,7 +126,7 @@ Acceptance criteria: a user can complete initialize/import → upload → datase
 **Status: not started.**
 
 - Add unit/integration tests for architecture configuration, parameter counting, artifact integrity, tensor shape/dtype validation, codec compatibility, preprocessing, training sessions, checkpoints, resume, inference, and generation.
-- Add regression tests for existing Spectral Analysis artifacts, training, and generation.
+- Add regression tests for existing Spectral model artifacts, training, and generation.
 - Run Rust/backend tests, frontend checks, dependency/security checks, and build/container checks.
 - Run CUDA tests on documented supported hardware; record GPU model, VRAM, driver/runtime, precision, throughput, peak memory, and failure behavior.
 - Benchmark training throughput and inference latency across representative sequence lengths and batch sizes. Use measurements to set supported defaults and hardware warnings.
@@ -175,11 +175,11 @@ The milestone-oriented implementation plan has nine active tasks grouped into th
 
 **Milestone 3 — Production operations and app integration**
 8. **Complete scalable preprocessing orchestration.** Add resumable/chunked processing, bounded queues/backpressure, caching, per-item processing status, and safe expiry/garbage collection of abandoned uploads and temporary data.
-9. **Integrate the neural lifecycle into the UI.** Support initialization/import, dataset preparation, training/resume/cancel, model revision selection, generation, and playback/download while preserving Spectral Analysis.
+9. **Integrate the neural lifecycle into the UI.** Support initialization/import, dataset preparation, training/resume/cancel, model revision selection, generation, and playback/download while preserving Spectral model.
 
 Milestone 1 has an initial end-to-end prototype, but is not accepted as complete for the user's Rust-native deployment target. The current active foundation work is Safetensors migration, replacing the Python EnCodec worker, and replacing the PyTorch trainer with native Rust tensor/autodiff/optimizer code. Milestone 2 inference/generation should follow only after that foundation is implemented and validated. The EnCodec input path preserves stereo independently of the mono canonical-example derivative.
 
-Full-Song causal frame-Transformer architecture contract, versioned config validation, parameter and memory estimates, and architecture report endpoint.
+Transformer causal frame-Transformer architecture contract, versioned config validation, parameter and memory estimates, and architecture report endpoint.
 
 Completed foundation:
 - [x] Versioned dataset manifest, authenticated validation/persistence, source WAV ingestion, digest verification, receipts, and corpus integrity/status.
@@ -227,16 +227,16 @@ The versioned JSONL schema stores ordered 300-frame (2-second) chunks with four 
 
 ## Milestone 1, Task 5 — neural training runtime implementation
 
-The branch now includes `backend/python/neural_training_worker.py`, a PyTorch functional causal frame Transformer matching the configured flat parameter layout. It sums four codebook embeddings, applies RMSNorm/RoPE causal attention and SwiGLU blocks, predicts each of four codebooks with independent 1,024-way heads, and updates recurrent memory tokens at 2-second chunk boundaries. Training is sequential within each recording so memory state is carried across ordered chunks and reset between recordings. AdamW updates, gradient clipping, validation loss, periodic durable Safetensors weights and NumPy optimizer state (every 10 optimizer steps, at final completion, and when cancellation is observed), resume, progress/status, and cancellation are wired through authenticated job endpoints. A single-process GPU lease prevents concurrent Full-Song jobs from claiming the device.
+The branch now includes `backend/python/neural_training_worker.py`, a PyTorch functional causal frame Transformer matching the configured flat parameter layout. It sums four codebook embeddings, applies RMSNorm/RoPE causal attention and SwiGLU blocks, predicts each of four codebooks with independent 1,024-way heads, and updates recurrent memory tokens at 2-second chunk boundaries. Training is sequential within each recording so memory state is carried across ordered chunks and reset between recordings. AdamW updates, gradient clipping, validation loss, periodic durable Safetensors weights and NumPy optimizer state (every 10 optimizer steps, at final completion, and when cancellation is observed), resume, progress/status, and cancellation are wired through authenticated job endpoints. A single-process GPU lease prevents concurrent Transformer jobs from claiming the device.
 
 This implementation is still experimental: only float32 and one optimizer step per chunk are supported; there is no mixed precision, gradient accumulation, distributed execution, or robust multi-process GPU lease. CI runs a small CPU PyTorch integration fixture; it does not execute CUDA or production-size training. CUDA loss-reduction, resume/restart and cancellation acceptance tests must run on a supported deployment before Task 5 can be marked complete or the model described as production-ready.
 
-## Milestone 1, Task 4 — Safetensors Full-Song artifacts
+## Milestone 1, Task 4 — Safetensors Transformer artifacts
 
 The working branch now uses the official Rust `safetensors` crate and standard Safetensors containers. Architecture/config/codec/model identity and initialization metadata are carried in the Safetensors string metadata map. Rust validates container structure, tensor name, dtype, shape, bounded file size, and SHA-256 of the tensor payload. Rust initialization and authenticated import/validation endpoints write/read `.safetensors` files; the transitional Python worker reads and writes the same format. Current limitation: the first migration schema still stores one flat `flat_parameters_v1` float32 tensor; named per-layer tensors will be introduced with the native Rust parameter mapping. FSTENSOR1 files are not silently accepted by the new validator.
 
 
-Task 5 runtime API: `POST /models/full-song/train` starts an asynchronous job with a model ID, dataset ID, epoch count, learning rate, and optional resume job ID. `GET /models/full-song/training-jobs/<job-id>` reports durable status and progress; `POST` to the same URL requests cancellation. Completed weights are published under the model's `revisions/<job-id>/weights.safetensors`. Only train/validation examples are consumed; test examples remain held out. The generic model registry/frontend still does not expose this dedicated API; UI integration is Milestone 3, Task 9. The trainer is float32 and requires target CUDA validation before production use.
+Task 5 runtime API: `POST /models/transformer/train` starts an asynchronous job with a model ID, dataset ID, epoch count, learning rate, and optional resume job ID. `GET /models/transformer/training-jobs/<job-id>` reports durable status and progress; `POST` to the same URL requests cancellation. Completed weights are published under the model's `revisions/<job-id>/weights.safetensors`. Only train/validation examples are consumed; test examples remain held out. The generic model registry/frontend still does not expose this dedicated API; UI integration is Milestone 3, Task 9. The trainer is float32 and requires target CUDA validation before production use.
 
 
 ## Rust-native ML migration (current implementation direction)
@@ -250,11 +250,11 @@ For one experienced Rust/ML engineer, reusing the existing API, dataset formats,
 | Workstream | Estimate |
 |---|---:|
 | CPU tensor core, memory layout, operator primitives, reverse-mode autodiff | 4–7 engineer-weeks |
-| Full-Song forward/backward graph (embeddings, RMSNorm, RoPE, causal attention, SwiGLU, recurrent memory, four-head loss) | 6–10 engineer-weeks |
+| Transformer forward/backward graph (embeddings, RMSNorm, RoPE, causal attention, SwiGLU, recurrent memory, four-head loss) | 6–10 engineer-weeks |
 | AdamW, clipping, optimizer-state format, deterministic resume/job lifecycle | 3–5 engineer-weeks |
 | CUDA kernels, device memory planning, CPU/CUDA parity and target-device validation | 6–10 engineer-weeks |
 | Gradient checks, finite-difference tests, numerical parity, performance/failure testing | 4–7 engineer-weeks |
-| **Full-Song trainer subtotal** | **23–39 engineer-weeks** |
+| **Transformer trainer subtotal** | **23–39 engineer-weeks** |
 | Exact EnCodec 48 kHz stereo 6 kbps Rust port, pretrained weight mapping, encode/decode and parity tests | **14–24 engineer-weeks** |
 | **Total** | **37–63 engineer-weeks** |
 

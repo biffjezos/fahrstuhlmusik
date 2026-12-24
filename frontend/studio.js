@@ -5,7 +5,7 @@ import { blobRequest, connection as studioConnection, request as studioRequest, 
 
 const studio$ = (id) => document.getElementById(id);
 let studioManifest = null;
-let activeFullSongJob = null;
+let activeTransformerJob = null;
 let convertedDatasetItems = [];
 let datasetSplitSeed = "";
 let datasetUploadComplete = false;
@@ -35,7 +35,7 @@ function studioStatus(id, message, bad = false) {
   el.style.color = bad ? "#ff9b80" : "";
 }
 function safeDatasetId() {
-  const value = studioManifest?.dataset_id || studio$("fullSongDatasetId")?.value.trim();
+  const value = studioManifest?.dataset_id || studio$("transformerDatasetId")?.value.trim();
   if (!value) throw new Error("No dataset has been prepared yet. Open PREPARE / DATASET, choose audio/video files under Audio/video files, then select Preprocess listed files.");
   return value;
 }
@@ -195,7 +195,7 @@ function persistDatasetWorkspace() {
           uploadComplete: datasetWorkspaceLoaded ? datasetUploadComplete : !!previous.uploadComplete,
           uploadQueue: datasetUploadQueue ? (previous.uploadQueue || datasetUploadQueue) : null,
           manifest: studio$("datasetManifestEditor") ? studio$("datasetManifestEditor").value : (previous.manifest || ""),
-          datasetId: studio$("fullSongDatasetId") ? studio$("fullSongDatasetId").value : (previous.datasetId || ""),
+          datasetId: studio$("transformerDatasetId") ? studio$("transformerDatasetId").value : (previous.datasetId || ""),
           description: studio$("datasetDescription") ? studio$("datasetDescription").value : (previous.description || ""),
           rights: studio$("datasetRightsBasis") ? studio$("datasetRightsBasis").value : (previous.rights || ""),
           rightsConfirmed: studio$("datasetRightsConfirmed") ? studio$("datasetRightsConfirmed").checked : !!previous.rightsConfirmed,
@@ -230,7 +230,7 @@ async function restoreDatasetWorkspace() {
   datasetUploadQueue = state.uploadQueue || null;
   datasetWorkspaceLoaded = true;
   if (studio$("datasetManifestEditor")) studio$("datasetManifestEditor").value = state.manifest || "";
-  if (studio$("fullSongDatasetId")) studio$("fullSongDatasetId").value = state.datasetId || "";
+  if (studio$("transformerDatasetId")) studio$("transformerDatasetId").value = state.datasetId || "";
   if (studio$("datasetDescription")) studio$("datasetDescription").value = state.description || "User-imported music training dataset";
   if (studio$("datasetRightsBasis")) studio$("datasetRightsBasis").value = state.rights || "";
   if (studio$("datasetRightsConfirmed")) studio$("datasetRightsConfirmed").checked = !!state.rightsConfirmed;
@@ -245,8 +245,8 @@ async function restoreDatasetWorkspace() {
   if (datasetUploadQueue) startBackgroundDatasetUpload();
 }
 function renderDatasetManifest() {
-  const datasetId = studio$("fullSongDatasetId")?.value.trim() || `dataset-${crypto.randomUUID()}`;
-  if (studio$("fullSongDatasetId")) studio$("fullSongDatasetId").value = datasetId;
+  const datasetId = studio$("transformerDatasetId")?.value.trim() || `dataset-${crypto.randomUUID()}`;
+  if (studio$("transformerDatasetId")) studio$("transformerDatasetId").value = datasetId;
   datasetSplitSeed = datasetId;
   const rights = studio$("datasetRightsBasis")?.value.trim() || "";
   let previous = {};
@@ -294,11 +294,11 @@ async function validateAutoUploadPrerequisites() {
   const modelId = studio$("datasetModelId")?.value.trim();
   if (!trainer || !modelId) return false;
   try {
-    if (trainer === "spectral_analysis") {
+    if (trainer === "spectral") {
       const models = await studioRequest("/models");
-      return models.some(model => model.model_id === modelId && model.type === "spectral_analysis");
+      return models.some(model => model.model_id === modelId && model.type === "spectral");
     }
-    await studioRequest(`/models/full-song/${encodeURIComponent(modelId)}/artifact`);
+    await studioRequest(`/models/transformer/${encodeURIComponent(modelId)}/artifact`);
     return true;
   } catch { return false; }
 }
@@ -481,7 +481,7 @@ async function uploadPreparedDataset() {
   const autoSplits = studio$("datasetAutoSplits").checked;
   const splitsAssigned = autoSplits ? await assignInitialSplits(manifest.items, manifest.dataset_id) : false;
   studioManifest = manifest;
-  studio$("fullSongDatasetId").value = manifest.dataset_id;
+  studio$("transformerDatasetId").value = manifest.dataset_id;
   studio$("datasetManifestEditor").value = JSON.stringify(manifest, null, 2);
   studioStatus("datasetStatus", "Checking manifest fields, SHA-256 digest format, duplicate-content and artist split consistency, and required metadata…");
   const validation = await studioRequest("/datasets/validate", {method:"POST",json:manifest});
@@ -549,7 +549,7 @@ studio$("refreshDataset")?.addEventListener("click", async () => {
 });
 
 studio$("deleteDataset")?.addEventListener("click", async () => {
-  const current = studio$("fullSongDatasetId")?.value.trim() || studioManifest?.dataset_id || "";
+  const current = studio$("transformerDatasetId")?.value.trim() || studioManifest?.dataset_id || "";
   const id = prompt("Delete which dataset from the server? Its recordings, tokens and training examples are removed and cannot be restored. Trained models and files in this browser are kept. Dataset ID:", current)?.trim();
   if (!id) return;
   try {
@@ -572,45 +572,45 @@ studio$("evaluateDatasetCodec")?.addEventListener("click", async () => {
   } catch (error) { studioStatus("pipelineStatus", error.message, true); }
 });
 
-studio$("initializeFullSong")?.addEventListener("click", async () => {
-  const button = studio$("initializeFullSong"); button.disabled = true;
-  studioStatus("fullSongStatus", "Initializing Full-Song model…");
+studio$("initializeTransformer")?.addEventListener("click", async () => {
+  const button = studio$("initializeTransformer"); button.disabled = true;
+  studioStatus("transformerStatus", "Creating Transformer model…");
   try {
-    const modelId = studio$("fullSongModelId").value.trim();
-    const seed = Number(studio$("fullSongSeed").value);
+    const modelId = studio$("transformerModelId").value.trim();
+    const seed = Number(studio$("transformerSeed").value);
     if (!modelId || !/^[a-zA-Z0-9_-]{1,96}$/.test(modelId)) throw new Error("Model ID must use 1–96 letters, digits, hyphens, or underscores.");
     if (!Number.isSafeInteger(seed) || seed < 0) throw new Error("Seed must be a non-negative integer.");
-    const result = await studioRequest("/models/full-song/initialize", {method:"POST",json:{model_id:modelId,seed,preset:modelPreset()}});
-    studioStatus("fullSongStatus", `Initialized ${modelId} · ${Number(result?.manifest?.parameter_count || result?.parameter_count || 0).toLocaleString()} parameters · artifact ready.`);
-  } catch (error) { studioStatus("fullSongStatus", error.message, true); }
+    const result = await studioRequest("/models/transformer/initialize", {method:"POST",json:{model_id:modelId,seed,preset:modelPreset()}});
+    studioStatus("transformerStatus", `Created ${modelId} · ${Number(result?.manifest?.parameter_count || result?.parameter_count || 0).toLocaleString()} parameters · model file ready.`);
+  } catch (error) { studioStatus("transformerStatus", error.message, true); }
   finally { button.disabled = false; }
 });
 
 
-studio$("validateFullSongArtifact")?.addEventListener("click", async () => {
+studio$("validateTransformerArtifact")?.addEventListener("click", async () => {
   try {
-    const modelId=studio$("fullSongModelId").value.trim();
-    if(!modelId) throw new Error("Enter a Full-Song model ID.");
-    const result=await studioRequest(`/models/full-song/${encodeURIComponent(modelId)}/artifact`);
-    studioStatus("fullSongStatus",`Artifact valid · ${result.model_id || modelId} · ${result.parameter_count?.toLocaleString?.() || "parameter count recorded"} parameters.`);
-  } catch(error) { studioStatus("fullSongStatus",error.message,true); }
+    const modelId=studio$("transformerModelId").value.trim();
+    if(!modelId) throw new Error("Enter a Transformer model ID.");
+    const result=await studioRequest(`/models/transformer/${encodeURIComponent(modelId)}/artifact`);
+    studioStatus("transformerStatus",`Model file valid · ${result.model_id || modelId} · ${result.parameter_count?.toLocaleString?.() || "parameter count recorded"} parameters.`);
+  } catch(error) { studioStatus("transformerStatus",error.message,true); }
 });
-studio$("importFullSongArtifact")?.addEventListener("click", async () => {
-  const button=studio$("importFullSongArtifact"); button.disabled=true;
+studio$("importTransformerArtifact")?.addEventListener("click", async () => {
+  const button=studio$("importTransformerArtifact"); button.disabled=true;
   try {
-    const modelId=studio$("fullSongModelId").value.trim();
-    const file=studio$("fullSongArtifactFile").files?.[0];
-    if(!modelId || !/^[a-zA-Z0-9_-]{1,96}$/.test(modelId)) throw new Error("Enter a valid Full-Song model ID first.");
-    if(!file) throw new Error("Choose a .safetensors artifact to import.");
-    const result=await studioRequest(`/models/full-song/import/${encodeURIComponent(modelId)}`,{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:file});
-    studioStatus("fullSongStatus",`Imported and validated ${modelId} · ${Number(result?.manifest?.parameter_count || result?.parameter_count || 0).toLocaleString()} parameters.`);
-  } catch(error) { studioStatus("fullSongStatus",error.message,true); }
+    const modelId=studio$("transformerModelId").value.trim();
+    const file=studio$("transformerArtifactFile").files?.[0];
+    if(!modelId || !/^[a-zA-Z0-9_-]{1,96}$/.test(modelId)) throw new Error("Enter a valid Transformer model ID first.");
+    if(!file) throw new Error("Choose a .safetensors model file to import.");
+    const result=await studioRequest(`/models/transformer/import/${encodeURIComponent(modelId)}`,{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:file});
+    studioStatus("transformerStatus",`Imported and validated ${modelId} · ${Number(result?.manifest?.parameter_count || result?.parameter_count || 0).toLocaleString()} parameters.`);
+  } catch(error) { studioStatus("transformerStatus",error.message,true); }
   finally { button.disabled=false; }
 });
 
-function renderFullSongJob(job) {
-  activeFullSongJob = job.job_id || activeFullSongJob;
-  const metrics = studio$("fullSongJobMetrics");
+function renderTransformerJob(job) {
+  activeTransformerJob = job.job_id || activeTransformerJob;
+  const metrics = studio$("transformerJobMetrics");
   const values = [
     ["STATE", job.state || "—"],
     ["STEP", job.global_step ?? job.step ?? "—"],
@@ -620,82 +620,82 @@ function renderFullSongJob(job) {
     const node=document.createElement("div"), small=document.createElement("small"), strong=document.createElement("strong");
     small.textContent=label; strong.textContent=String(value); node.append(small,strong); return node;
   }));
-  studio$("cancelFullSongTraining").disabled = ["completed","failed","cancelled","interrupted"].includes(job.state);
-  const downloadButton = studio$("downloadFullSongRevision");
+  studio$("cancelTransformerTraining").disabled = ["completed","failed","cancelled","interrupted"].includes(job.state);
+  const downloadButton = studio$("downloadTransformerRevision");
   if (downloadButton) downloadButton.disabled = job.state !== "completed";
-  studioStatus("fullSongStatus", `Job ${job.job_id || activeFullSongJob || ""} · ${job.state || "status unavailable"}${trainingDetail(job)}`);
-  onTrainingJob(job).catch(error => studioStatus("fullSongStatus", `Checkpoint download failed: ${error.message}`, true));
+  studioStatus("transformerStatus", `Job ${job.job_id || activeTransformerJob || ""} · ${job.state || "status unavailable"}${trainingDetail(job)}`);
+  onTrainingJob(job).catch(error => studioStatus("transformerStatus", `Checkpoint download failed: ${error.message}`, true));
 }
-let fullSongPollTimer = null;
-async function refreshFullSongJob() {
-  const jobId = studio$("fullSongJobId").value.trim() || activeFullSongJob;
-  if (!jobId) throw new Error("Enter or start a Full-Song job ID first.");
-  const job = await studioRequest(`/models/full-song/training-jobs/${encodeURIComponent(jobId)}`);
-  renderFullSongJob(job); return job;
+let transformerPollTimer = null;
+async function refreshTransformerJob() {
+  const jobId = studio$("transformerJobId").value.trim() || activeTransformerJob;
+  if (!jobId) throw new Error("Enter or start a Transformer job ID first.");
+  const job = await studioRequest(`/models/transformer/training-jobs/${encodeURIComponent(jobId)}`);
+  renderTransformerJob(job); return job;
 }
-async function pollFullSongJob() {
+async function pollTransformerJob() {
   try {
-    const job = await refreshFullSongJob();
+    const job = await refreshTransformerJob();
     if (["completed","failed","cancelled","interrupted"].includes(job.state)) {
-      if (fullSongPollTimer) clearTimeout(fullSongPollTimer);
-      fullSongPollTimer = null;
+      if (transformerPollTimer) clearTimeout(transformerPollTimer);
+      transformerPollTimer = null;
       return;
     }
-    fullSongPollTimer = setTimeout(pollFullSongJob, 2500);
+    transformerPollTimer = setTimeout(pollTransformerJob, 2500);
   } catch (error) {
-    studioStatus("fullSongStatus", `Job status polling paused: ${error.message}`, true);
-    fullSongPollTimer = null;
+    studioStatus("transformerStatus", `Job status polling paused: ${error.message}`, true);
+    transformerPollTimer = null;
   }
 }
-studio$("refreshFullSongJob")?.addEventListener("click", async () => {
-  try { await refreshFullSongJob(); } catch(error) { studioStatus("fullSongStatus", error.message, true); }
+studio$("refreshTransformerJob")?.addEventListener("click", async () => {
+  try { await refreshTransformerJob(); } catch(error) { studioStatus("transformerStatus", error.message, true); }
 });
-studio$("startFullSongTraining")?.addEventListener("click", async () => {
-  const button=studio$("startFullSongTraining"); button.disabled=true;
+studio$("startTransformerTraining")?.addEventListener("click", async () => {
+  const button=studio$("startTransformerTraining"); button.disabled=true;
   try {
-    const modelId=studio$("fullSongModelId").value.trim(), datasetId=safeDatasetId();
-    const epochs=Number(studio$("fullSongEpochs").value), learningRate=Number(studio$("fullSongLearningRate").value);
-    if(!modelId) throw new Error("Initialize a Full-Song model first.");
+    const modelId=studio$("transformerModelId").value.trim(), datasetId=safeDatasetId();
+    const epochs=Number(studio$("transformerEpochs").value), learningRate=Number(studio$("transformerLearningRate").value);
+    if(!modelId) throw new Error("Create a Transformer model first.");
     if(!Number.isInteger(epochs)||epochs<1||epochs>100) throw new Error("Epochs must be between 1 and 100.");
     if(!Number.isFinite(learningRate)||learningRate<1e-7||learningRate>1e-2) throw new Error("Learning rate must be between 1e-7 and 1e-2.");
-    const jobId=studio$("fullSongJobId").value.trim() || undefined;
-    const resume=studio$("resumeFullSong").checked;
-    studioStatus("fullSongStatus","Checking dataset readiness. If needed, EnCodec tokenization and training-example packing will run automatically before the requested epochs begin…");
-    const started=await studioRequest("/models/full-song/train",{method:"POST",json:{...trainingSettings(),model_id:modelId,dataset_id:datasetId,resume,job_id:jobId}});
-    activeFullSongJob=started.job_id || jobId;
-    if(activeFullSongJob) studio$("fullSongJobId").value=activeFullSongJob;
-    studioStatus("fullSongStatus",`Training job accepted · ${activeFullSongJob || "job ID pending"}.`);
-    await refreshFullSongJob();
-    if (fullSongPollTimer) clearTimeout(fullSongPollTimer);
-    fullSongPollTimer = setTimeout(pollFullSongJob, 2500);
-  } catch(error) { studioStatus("fullSongStatus",error.message,true); }
+    const jobId=studio$("transformerJobId").value.trim() || undefined;
+    const resume=studio$("resumeTransformer").checked;
+    studioStatus("transformerStatus","Checking dataset readiness. If needed, EnCodec tokenization and training-example packing will run automatically before the requested epochs begin…");
+    const started=await studioRequest("/models/transformer/train",{method:"POST",json:{...trainingSettings(),model_id:modelId,dataset_id:datasetId,resume,job_id:jobId}});
+    activeTransformerJob=started.job_id || jobId;
+    if(activeTransformerJob) studio$("transformerJobId").value=activeTransformerJob;
+    studioStatus("transformerStatus",`Training job accepted · ${activeTransformerJob || "job ID pending"}.`);
+    await refreshTransformerJob();
+    if (transformerPollTimer) clearTimeout(transformerPollTimer);
+    transformerPollTimer = setTimeout(pollTransformerJob, 2500);
+  } catch(error) { studioStatus("transformerStatus",error.message,true); }
   finally { button.disabled=false; }
 });
-studio$("downloadFullSongRevision")?.addEventListener("click", async () => {
-  const button=studio$("downloadFullSongRevision"); button.disabled=true;
+studio$("downloadTransformerRevision")?.addEventListener("click", async () => {
+  const button=studio$("downloadTransformerRevision"); button.disabled=true;
   try {
-    const modelId=studio$("fullSongModelId").value.trim();
-    const jobId=studio$("fullSongJobId").value.trim() || activeFullSongJob;
+    const modelId=studio$("transformerModelId").value.trim();
+    const jobId=studio$("transformerJobId").value.trim() || activeTransformerJob;
     if(!modelId || !jobId) throw new Error("Enter the model ID and completed training job ID.");
-    const blob=await blobRequest(`/models/full-song/${encodeURIComponent(modelId)}/revisions/${encodeURIComponent(jobId)}/artifact`);
+    const blob=await blobRequest(`/models/transformer/${encodeURIComponent(modelId)}/revisions/${encodeURIComponent(jobId)}/artifact`);
     save(blob,`${modelId}-${jobId}.safetensors`);
-    studioStatus("fullSongStatus",`Downloaded trained model revision ${jobId} (${(blob.size/1048576).toFixed(1)} MiB).`);
-  } catch(error) { studioStatus("fullSongStatus",error.message,true); }
+    studioStatus("transformerStatus",`Downloaded trained model ${jobId} (${(blob.size/1048576).toFixed(1)} MiB).`);
+  } catch(error) { studioStatus("transformerStatus",error.message,true); }
   finally { button.disabled=false; }
 });
 
-studio$("cancelFullSongTraining")?.addEventListener("click", async () => {
+studio$("cancelTransformerTraining")?.addEventListener("click", async () => {
   try {
-    const jobId=studio$("fullSongJobId").value.trim() || activeFullSongJob;
+    const jobId=studio$("transformerJobId").value.trim() || activeTransformerJob;
     if(!jobId) throw new Error("No active job ID.");
-    await studioRequest(`/models/full-song/training-jobs/${encodeURIComponent(jobId)}`,{method:"POST"});
-    studioStatus("fullSongStatus",`Cancellation requested for ${jobId}.`);
-    await refreshFullSongJob();
-  } catch(error) { studioStatus("fullSongStatus",error.message,true); }
+    await studioRequest(`/models/transformer/training-jobs/${encodeURIComponent(jobId)}`,{method:"POST"});
+    studioStatus("transformerStatus",`Cancellation requested for ${jobId}.`);
+    await refreshTransformerJob();
+  } catch(error) { studioStatus("transformerStatus",error.message,true); }
 });
 async function loadArchitectureSummary() {
   try {
-    const report=await studioRequest("/models/full-song/architecture");
+    const report=await studioRequest("/models/transformer/architecture");
     const config=report.config || report;
     const stats=studio$("architectureSummary");
     const items=[
@@ -704,7 +704,7 @@ async function loadArchitectureSummary() {
       ["PARAMETERS",report.parameter_count ? Number(report.parameter_count).toLocaleString() : "See manifest"]
     ];
     if(stats && items.every(x=>x[1]!==undefined)) stats.replaceChildren(...items.map(([a,b])=>{const d=document.createElement("div"),s=document.createElement("small"),v=document.createElement("strong");s.textContent=a;v.textContent=String(b);d.append(s,v);return d;}));
-  } catch(error) { studioStatus("fullSongStatus",`Architecture unavailable: ${error.message}`); }
+  } catch(error) { studioStatus("transformerStatus",`Architecture unavailable: ${error.message}`); }
 }
 loadArchitectureSummary();
 const settings = (()=>{try{return JSON.parse(sessionStorage.getItem("appSettings")||"{}")}catch{return {}}})();
