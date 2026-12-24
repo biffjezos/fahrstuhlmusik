@@ -43,6 +43,9 @@ jobs:
       - name: Build browser WASM
         working-directory: frontend/wasm/audio-preprocessor
         run: wasm-pack build --target web --out-dir ../../pkg
+      - name: Build browser generation WASM
+        working-directory: frontend/wasm/song
+        run: wasm-pack build --target web --out-dir ../../pkg-song
       # The model library lists what the models folder holds; the files
       # themselves stay in the repository, pinned to this commit.
       - name: Index the model library

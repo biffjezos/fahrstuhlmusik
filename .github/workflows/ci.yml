@@ -65,7 +65,7 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Lint frontend WASM with Clippy
-        run: cargo clippy --manifest-path frontend/wasm/audio-preprocessor/Cargo.toml --target wasm32-unknown-unknown --all-targets -- -D warnings
+        run: cargo clippy -p audio-preprocessor -p song-wasm --target wasm32-unknown-unknown --all-targets -- -D warnings
 
   audit:
     name: Dependency audit

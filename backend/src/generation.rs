@@ -22,13 +22,14 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use hmmly_audio::{encodec::Joiner, wav, Planar};
+use fahrstuhlmusik_song::{render, wav_bytes, DEFAULT_TOP_K, SAMPLE_RATE};
+use hmmly_audio::Planar;
 use hmmly_compute_cuda::CudaRuntime;
 use hmmly_ml_audio::{
     artifact::{self, MusicTransformer},
-    codec::{EncodecDecoder, SEGMENT_FRAMES},
+    codec::EncodecDecoder,
     config::CODEBOOKS,
-    generate::{generate, Engine, GenerateOptions, MAX_SECONDS, MAX_TEMPERATURE, MIN_TEMPERATURE},
+    generate::{Engine, GenerateOptions, MAX_SECONDS, MAX_TEMPERATURE, MIN_TEMPERATURE},
     model::Frame,
 };
 use hmmly_ml_audio_cuda::CudaEncodecDecoder;
@@ -40,7 +41,6 @@ use std::{
     io::{BufReader, Write},
     ops::ControlFlow,
     path::{Path as FsPath, PathBuf},
-    sync::atomic::AtomicBool,
     time::{Duration, Instant},
 };
 
@@ -49,9 +49,6 @@ use std::{
 const AHEAD: usize = 60;
 /// A continuous song that nobody has fetched from for this long is stopped.
 const IDLE: Duration = Duration::from_secs(600);
-const SAMPLE_RATE: u32 = 48_000;
-/// The most frequent tokens to sample from, when the client names none.
-const DEFAULT_TOP_K: usize = 250;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -83,8 +80,7 @@ struct Output {
 
 impl Output {
     fn write(&mut self, audio: &Planar) -> Result<()> {
-        let mut bytes = Vec::new();
-        wav::write(&mut bytes, audio, SAMPLE_RATE, wav::SampleFormat::Pcm16)?;
+        let bytes = wav_bytes(audio)?;
         let path = self
             .directory
             .join(format!("segment-{}.wav", self.segments));
@@ -155,43 +151,30 @@ fn produce(
     options: GenerateOptions,
     output: &mut Output,
 ) -> Result<()> {
-    let mut joiner = Joiner::new(engine.model().decode_scale())?;
-    let mut waiting: Vec<Frame> = Vec::new();
-    let mut failure = None;
     output.started = Instant::now();
-    let cancel = AtomicBool::new(false);
-    generate(engine, options, &cancel, |frames| {
-        waiting.extend_from_slice(frames);
-        let step = (|| -> Result<()> {
-            while waiting.len() >= SEGMENT_FRAMES && !output.cancel_requested() {
-                let segment: Vec<Frame> = waiting.drain(..SEGMENT_FRAMES).collect();
-                let audio = joiner.push(&decode(&segment)?)?;
-                output.write(&audio)?;
-                output.frames += SEGMENT_FRAMES;
+    let cancelled = output.directory.join("cancel");
+    render(
+        engine,
+        decode,
+        options,
+        || cancelled.exists(),
+        |audio, frames| {
+            output.write(audio)?;
+            output.frames = frames;
+            // The closing piece comes after the job's last report.
+            if !output.cancel_requested() {
                 output.status("running", options.seed, None)?;
                 if options.seconds == 0 {
                     output.keep_pace()?;
                 }
             }
-            Ok(())
-        })();
-        match step {
-            Ok(()) if !output.cancel_requested() => ControlFlow::Continue(()),
-            Ok(()) => ControlFlow::Break(()),
-            Err(error) => {
-                failure = Some(error);
+            Ok(if output.cancel_requested() {
                 ControlFlow::Break(())
-            }
-        }
-    })?;
-    if let Some(error) = failure {
-        return Err(error);
-    }
-    let tail = joiner.finish()?;
-    if tail.frames() > 0 {
-        output.write(&tail)?;
-    }
-    Ok(())
+            } else {
+                ControlFlow::Continue(())
+            })
+        },
+    )
 }
 
 fn encodec_weights() -> PathBuf {
@@ -428,6 +411,7 @@ mod tests {
     use super::*;
     use crate::generator_architecture::GeneratorConfig;
     use hmmly_audio::encodec::STRIDE;
+    use hmmly_ml_audio::codec::SEGMENT_FRAMES;
     use hmmly_ml_audio::generate::CpuEngine;
 
     fn segment(seed: u64) -> Planar {

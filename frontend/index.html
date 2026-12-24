@@ -110,11 +110,14 @@
 <div class="section-heading"><div><h2>Generate</h2></div></div>
 <div class="panel">
 <div class="form-grid">
+<div><label class="field-label" for="generateLocation">Run on</label><select id="generateLocation" class="form-select dark-input" data-save><option value="server">Remote server</option><option value="browser">This browser</option></select></div>
+<div><label class="field-label" for="generateBackend">Backend</label><select id="generateBackend" class="form-select dark-input"></select></div>
 <div><label class="field-label" for="generateModel">Model</label><select id="generateModel" class="form-select dark-input"><option value="">Select a model</option></select></div>
 <div><label class="field-label" for="generateSeconds">Length in seconds</label><input type="number" id="generateSeconds" class="form-control dark-input" required></div>
 <div><label class="field-label" for="generateTemperature">Temperature</label><input type="number" id="generateTemperature" class="form-control dark-input" step="0.05" required></div>
 <div data-trainer="transformer"><label class="field-label" for="generateSeed">Seed (optional)</label><input type="number" id="generateSeed" class="form-control dark-input" min="0" data-save></div>
 </div>
+<div id="localModel" hidden><label class="field-label" for="generateModelFile">Or a model file on this computer</label><input type="file" id="generateModelFile" class="form-control file-input" accept=".safetensors"></div>
 <label class="check-line" data-trainer="transformer"><input id="generateContinuous" type="checkbox" data-save> Continuous (until you stop it)</label>
 <div class="button-row">
 <button id="generate" class="btn-primary-custom" type="button">Generate ↗</button>

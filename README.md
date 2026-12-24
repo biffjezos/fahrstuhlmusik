@@ -23,6 +23,8 @@ The template's `ALLOWED_ORIGIN` must exactly match the frontend origin, without 
 
 Training and generation can use different machines. **Settings → Training server** takes the backend for datasets and training; **Generation server** takes a second one, with its own API token, and stays empty to use the training server for both. Both need the app's address in `ALLOWED_ORIGIN`. Under **Model Library** choose a server, and **Send to …** copies a model to the other one through your browser. **Check GPUs** tests the training server.
 
+**Generate → Run on: This browser** makes a Transformer song on this computer's CPU, from a model on the server or a model file, without any server in the latter case. The browser downloads the EnCodec weights (76 MB) from their publisher once. It is slow: on a 4-core test machine a 7 M parameter model made audio at a third of real time and the default 129 M model at a twentieth, so use it for short samples. WebGPU is not available yet.
+
 **Settings → Check GPUs** tests every NVIDIA card in the server with `hmmly-ml`'s CUDA check and shows a log to copy. Where cuBLAS is installed (the server image has it), the log lists the result and speed of each way to compute the matrix products; training and generation use the one `hmmly-ml` expects to be fastest on the card (`Matmul::best`). It holds the GPU while it runs, so training and generation are refused until it ends or is cancelled. The API is `POST`/`GET /diagnostics/gpu-check` and `POST /diagnostics/gpu-check/cancel`, with the same bearer token as every other call.
 
 ## Transformer generation

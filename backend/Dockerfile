@@ -9,6 +9,7 @@ WORKDIR /src
 
 COPY Cargo.* ./
 COPY src ./src
+COPY song ./song
 
 RUN cargo generate-lockfile \
     && cargo build --release --locked \

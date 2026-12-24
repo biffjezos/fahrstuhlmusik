@@ -14,6 +14,7 @@ sha2 = "0.10"
 subtle = "2.6"
 safetensors = "0.8"
 anyhow = "1"
+fahrstuhlmusik-song = { path = "song" }
 hound = "3.5"
 hmmly-ml-audio = { git = "https://github.com/biffjezos/hmmly-ml", rev = "30ea0be69e192e655d3b87a30ee2d8f3d9b0b98c" }
 hmmly-ml-audio-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "30ea0be69e192e655d3b87a30ee2d8f3d9b0b98c" }
