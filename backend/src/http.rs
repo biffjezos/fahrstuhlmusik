@@ -2,12 +2,15 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use axum::{
+    extract::Request,
     http::{HeaderValue, StatusCode},
+    middleware::{from_fn, Next},
     response::{IntoResponse, Response},
-    Json,
+    Json, Router,
 };
-use hmmly_ml_server::{Authenticator, Principal, PrincipalKind, MAX_TOKEN_BYTES};
+use hmmly_ml_server::{require_bearer, Authenticator, Principal, PrincipalKind, MAX_TOKEN_BYTES};
 use serde::Serialize;
+use std::sync::Arc;
 use subtle::ConstantTimeEq;
 
 /// Largest request body a handler reads.
@@ -84,6 +87,26 @@ impl Authenticator for ApiToken {
     }
 }
 
+/// Lets only a user past. `require_bearer` says who is calling, not what kind.
+async fn users_only(request: Request, next: Next) -> Response {
+    match request.extensions().get::<Principal>() {
+        Some(principal) if principal.kind == PrincipalKind::User => next.run(request).await,
+        _ => api_error(
+            StatusCode::FORBIDDEN,
+            "FORBIDDEN",
+            "These routes are for users.",
+        ),
+    }
+}
+
+/// Every route of `routes` answers only to a user whom `auth` lets in.
+pub(crate) fn protected<S: Clone + Send + Sync + 'static>(
+    routes: Router<S>,
+    auth: Arc<dyn Authenticator>,
+) -> Router<S> {
+    require_bearer(routes.layer(from_fn(users_only)), auth)
+}
+
 /// The pages that may call the server: `ALLOWED_ORIGINS`, addresses separated
 /// by commas. One bad entry refuses them all.
 pub(crate) fn origins_of(list: &str) -> Result<Vec<HeaderValue>> {
@@ -148,9 +171,7 @@ mod origin_tests {
 #[cfg(test)]
 mod auth_tests {
     use super::*;
-    use axum::{body::Body, http::header::AUTHORIZATION, routing::get, Router};
-    use hmmly_ml_server::require_bearer;
-    use std::sync::Arc;
+    use axum::{body::Body, http::header::AUTHORIZATION, routing::get};
     use tower::ServiceExt;
 
     /// Generated per run, so no accepted token is written in the repository.
@@ -180,7 +201,7 @@ mod auth_tests {
     async fn only_the_matching_bearer_token_reaches_a_route() {
         let token = test_token();
         let auth = Arc::new(ApiToken::new(Some(token.clone())).unwrap());
-        let app: Router = require_bearer(Router::new().route("/x", get(|| async {})), auth);
+        let app: Router = protected(Router::new().route("/x", get(|| async {})), auth);
         let status = |values: Vec<String>| {
             let app = app.clone();
             async move {
@@ -204,5 +225,32 @@ mod auth_tests {
         ] {
             assert_eq!(status(refused).await, StatusCode::UNAUTHORIZED);
         }
+    }
+
+    /// Lets every token in, as a kind of caller that is not a user.
+    struct Service;
+
+    #[async_trait]
+    impl Authenticator for Service {
+        async fn authenticate(&self, _bearer: &str) -> Option<Principal> {
+            Some(Principal {
+                subject: "worker".to_owned(),
+                kind: PrincipalKind::Service,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_caller_that_is_not_a_user_is_refused() {
+        let app: Router = protected(
+            Router::new().route("/x", get(|| async {})),
+            Arc::new(Service),
+        );
+        let request = axum::http::Request::get("/x")
+            .header(AUTHORIZATION, "Bearer any")
+            .body(Body::empty())
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 }
