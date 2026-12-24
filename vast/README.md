@@ -9,7 +9,7 @@
    - `API_TOKEN` with a random application secret of at least 32 characters. The server does not start without it.
    - `ALLOWED_ORIGIN` with the exact GitHub Pages origin (scheme + host only, no path or trailing slash).
 7. Training runs on the first GPU. There is no CPU fallback.
-8. With `CLOUDFLARE_TUNNEL=quick`, the entrypoint starts a temporary Cloudflare tunnel and prints the public HTTPS URL in the instance log. If no tunnel can be made, the server keeps running and the entrypoint tries again with growing waits. If you use your own HTTPS reverse proxy, set `CLOUDFLARE_TUNNEL` to an empty value and configure the proxy to reach port 8080.
+8. With `CLOUDFLARE_TUNNEL=quick`, the entrypoint starts a temporary Cloudflare tunnel and prints `Server address: https://...` in the instance log. If no tunnel can be made, the server keeps running; restart the instance to ask again. If you use your own HTTPS reverse proxy, set `CLOUDFLARE_TUNNEL` to an empty value and configure the proxy to reach port 8080.
 9. Without Cloudflare: set `CLOUDFLARE_TUNNEL` to an empty value and forward the port over SSH from your computer, `ssh -p <ssh-port> -L 8080:localhost:8080 root@<instance-host>`, then use `http://localhost:8080` as the backend URL. The browser may ask to allow local network access; Safari blocks it. If you use Vast's SSH launch mode, it replaces the image entrypoint, so add `bash /usr/local/bin/docker-entrypoint.sh` as the on-start script.
 10. Rent a host whose maximum CUDA version is 12.9 or newer.
 11. Start the instance. Enter the printed backend URL and the same application `API_TOKEN` in the frontend.
