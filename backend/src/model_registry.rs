@@ -160,8 +160,7 @@ impl ModelRegistry {
             ))
     }
 
-    /// Public model catalog. Transformer training is the primary supported
-    /// workflow; legacy spectral dispatch remains internal and is not advertised.
+    /// Public model catalog: every registered trainer.
     pub fn list(&self) -> Vec<ModelTypeInfo> {
         self.implementations.values().map(|item| item.info).collect()
     }

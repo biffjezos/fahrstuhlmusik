@@ -8,8 +8,9 @@
 use crate::{
     api_error, authorized,
     capabilities::{self, Work},
-    full_song::{self, GpuLease},
+    full_song::{self, require_token, GpuLease},
     neural_artifact::{self, safe_id},
+    training::replace,
     AppState,
 };
 use anyhow::{anyhow, Context, Result};
@@ -36,7 +37,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::{
     fs,
-    io::BufReader,
+    io::{BufReader, Write},
     ops::ControlFlow,
     path::{Path as FsPath, PathBuf},
     sync::atomic::AtomicBool,
@@ -73,9 +74,7 @@ impl Output {
         let mut bytes = Vec::new();
         wav::write(&mut bytes, audio, SAMPLE_RATE, wav::SampleFormat::Pcm16)?;
         let path = self.directory.join(format!("segment-{}.wav", self.segments));
-        let pending = path.with_extension("pending");
-        fs::write(&pending, bytes)?;
-        fs::rename(&pending, &path)?;
+        replace(&path, |sink| Ok(sink.write_all(&bytes)?))?;
         self.segments += 1;
         self.samples += audio.frames() as u64;
         Ok(())
@@ -223,9 +222,7 @@ async fn start(
     State(s): State<AppState>, headers: HeaderMap,
     payload: std::result::Result<Json<GenerateRequest>, JsonRejection>,
 ) -> Response {
-    if !authorized(&headers, &s.token) {
-        return denied();
-    }
+    require_token!(s, headers);
     let request = match payload {
         Ok(Json(value)) => value,
         Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", error.to_string()),
@@ -278,18 +275,12 @@ async fn start(
     (StatusCode::ACCEPTED, Json(json!({"job_id": job_id, "seed": options.seed}))).into_response()
 }
 
-fn denied() -> Response {
-    api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token")
-}
-
 fn job_dir(state: &AppState, job_id: &str) -> Option<PathBuf> {
     safe_id(job_id).then(|| jobs_dir(state).join(job_id))
 }
 
 async fn status(State(s): State<AppState>, headers: HeaderMap, Path(job_id): Path<String>) -> Response {
-    if !authorized(&headers, &s.token) {
-        return denied();
-    }
+    require_token!(s, headers);
     let Some(directory) = job_dir(&s, &job_id) else { return full_song::invalid_id() };
     match full_song::job_status(&directory) {
         Some(status) => Json(status).into_response(),
@@ -298,9 +289,7 @@ async fn status(State(s): State<AppState>, headers: HeaderMap, Path(job_id): Pat
 }
 
 async fn cancel(State(s): State<AppState>, headers: HeaderMap, Path(job_id): Path<String>) -> Response {
-    if !authorized(&headers, &s.token) {
-        return denied();
-    }
+    require_token!(s, headers);
     let Some(directory) = job_dir(&s, &job_id) else { return full_song::invalid_id() };
     full_song::request_cancel(&directory)
 }
@@ -308,9 +297,7 @@ async fn cancel(State(s): State<AppState>, headers: HeaderMap, Path(job_id): Pat
 async fn segment(
     State(s): State<AppState>, headers: HeaderMap, Path((job_id, index)): Path<(String, u32)>,
 ) -> Response {
-    if !authorized(&headers, &s.token) {
-        return denied();
-    }
+    require_token!(s, headers);
     let Some(directory) = job_dir(&s, &job_id) else { return full_song::invalid_id() };
     // What a continuous song paces itself by.
     if directory.is_dir() {

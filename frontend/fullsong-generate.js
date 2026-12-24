@@ -3,6 +3,31 @@
 import { request, blobRequest, save } from "./http.js?v=dev";
 
 const element = (id) => document.getElementById(id);
+
+// The panel is built here, so the pages do not repeat this markup.
+const panel = document.createElement("div");
+panel.className = "panel neural-panel";
+panel.dataset.trainer = "full_song";
+panel.hidden = window.Trainers.selected().id !== "full_song";
+panel.innerHTML = `
+<h3>Full-Song generation</h3>
+  <div class="form-grid">
+    <div><label class="field-label" for="fullSongGenerateModel">Model</label><select id="fullSongGenerateModel" class="form-select dark-input"><option value="">Select a model</option></select></div>
+    <div><label class="field-label" for="fullSongSeconds">Length in seconds</label><input id="fullSongSeconds" class="form-control dark-input" type="number" min="1" max="3600" value="30"></div>
+    <div><label class="field-label" for="fullSongTemperature">Variation</label><input id="fullSongTemperature" class="form-control dark-input" type="number" min="0.05" max="2" step="0.05" value="1"></div>
+    <div><label class="field-label" for="fullSongGenerationSeed">Seed (optional)</label><input id="fullSongGenerationSeed" class="form-control dark-input" type="number" min="0"></div>
+  </div>
+  <div class="button-row secondary-row">
+    <label class="check-line"><input id="fullSongContinuous" type="checkbox"> Continuous (until you stop it)</label>
+    <button id="fullSongGenerate" class="btn-primary-custom" type="button">Generate song</button>
+    <button id="fullSongStop" class="btn-danger-quiet" type="button" disabled>Stop</button>
+    <button id="fullSongSave" class="btn-outline-custom" type="button" disabled>Save song</button>
+  </div>
+  <div id="fullSongGenerateStatus" class="inline-status" role="status">Generate with a trained or initialized Full-Song model.</div>
+
+`;
+element("generation").append(panel);
+
 const status = element("fullSongGenerateStatus");
 // Every segment is a 16-bit stereo WAV with this header length.
 const HEADER_BYTES = 44;

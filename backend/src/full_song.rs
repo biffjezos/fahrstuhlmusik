@@ -66,6 +66,7 @@ macro_rules! require_token {
         }
     };
 }
+pub(crate) use require_token;
 
 macro_rules! json_body {
     ($payload:expr) => {

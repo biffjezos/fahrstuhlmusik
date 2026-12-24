@@ -69,7 +69,7 @@ pub(crate) fn load_model(path: &Path) -> Result<FullSongModel> {
 }
 
 /// Writes through a temporary file, so a reader never sees half of one.
-fn replace(path: &Path, write: impl FnOnce(&mut BufWriter<File>) -> Result<()>) -> Result<()> {
+pub(crate) fn replace(path: &Path, write: impl FnOnce(&mut BufWriter<File>) -> Result<()>) -> Result<()> {
     let temporary = path.with_extension("tmp");
     let mut sink = BufWriter::new(File::create(&temporary)?);
     write(&mut sink)?;
