@@ -3,8 +3,15 @@
 //! the job's progress events.
 use crate::http::SUBJECT;
 use anyhow::{anyhow, Context, Result};
+use axum::{
+    extract::{MatchedPath, Request},
+    http::{Method, StatusCode},
+    middleware::{from_fn, Next},
+    response::{IntoResponse, Response},
+    Router,
+};
 use futures_executor::block_on;
-use hmmly_ml_server::scope;
+use hmmly_ml_server::{router, scope, Authenticator, Config, Services, SystemClock};
 use hmmly_ml_session::{
     Action, EventKind, Job, JobId, JobKind, JobState, SessionError, SessionId, SessionStore,
     WorkerId, MAX_DETAIL_BYTES, MAX_LEASE_TTL_MS,
@@ -54,7 +61,7 @@ pub(crate) enum Cancel {
 }
 
 struct Store {
-    sqlite: SqliteStore,
+    sqlite: Arc<SqliteStore>,
     /// This server process. A lease held by another one was cut off.
     worker: WorkerId,
     /// Held while a job is being created, and while its state is judged.
@@ -70,6 +77,22 @@ fn now_ms() -> u64 {
         .map_or(0, |elapsed| {
             u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
         })
+}
+
+/// What is served of the library's routes, to `GET` only.
+const READ_ROUTES: [&str; 2] = ["/v1/sessions/{session}/events", "/v1/jobs/{job}"];
+
+async fn read_only(request: Request, next: Next) -> Response {
+    let served = request.method() == Method::GET
+        && request
+            .extensions()
+            .get::<MatchedPath>()
+            .is_some_and(|path| READ_ROUTES.contains(&path.as_str()));
+    if served {
+        next.run(request).await
+    } else {
+        StatusCode::NOT_FOUND.into_response()
+    }
 }
 
 /// Shorten the longest text in `value` until it fits one event.
@@ -119,10 +142,28 @@ impl Jobs {
             .as_nanos();
         let worker = WorkerId::parse(&format!("server-{started}-{}", std::process::id()))?;
         Ok(Self(Arc::new(Store {
-            sqlite,
+            sqlite: Arc::new(sqlite),
             worker,
             gate: Mutex::new(()),
         })))
+    }
+
+    /// The library's routes to read a job and its events. Its routes that
+    /// create, lease or change jobs and artifacts are not served: only this
+    /// server's own routes start and cancel work.
+    pub(crate) fn routes(&self, auth: Arc<dyn Authenticator>) -> Result<Router> {
+        let services = Services {
+            sessions: self.0.sqlite.clone(),
+            artifacts: self.0.sqlite.clone(),
+            auth,
+            clock: Arc::new(SystemClock),
+        };
+        let config = Config {
+            // Nothing that is served has a body.
+            max_body_bytes: 1,
+            max_events_per_request: EVENT_CAPACITY,
+        };
+        Ok(router(services, config)?.route_layer(from_fn(read_only)))
     }
 
     fn gate(&self) -> MutexGuard<'_, ()> {
@@ -420,10 +461,58 @@ pub(crate) fn test_jobs(directory: &Path) -> Jobs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::body::Body;
+    use tower::ServiceExt;
 
     fn state(jobs: &Jobs, name: &str) -> String {
         let status = jobs.status(Kind::Training, name).unwrap().unwrap();
         status["state"].as_str().unwrap().to_owned()
+    }
+
+    #[tokio::test]
+    async fn library_routes_only_read() {
+        let directory = std::env::temp_dir().join(format!("job-routes-{}", std::process::id()));
+        let jobs = test_jobs(&directory);
+        let run = jobs.start(Kind::Training, "a", json!({})).unwrap();
+        let token = "x".repeat(32);
+        let auth = Arc::new(crate::http::ApiToken::new(Some(token.clone())).unwrap());
+        let app = jobs.routes(auth).unwrap();
+        let status = |method: Method, path: &str, authorization: Option<String>| {
+            let mut request = Request::builder().method(method).uri(path);
+            if let Some(value) = authorization {
+                request = request.header("authorization", value);
+            }
+            let request = request.body(Body::from("{}")).unwrap();
+            let app = app.clone();
+            async move { app.oneshot(request).await.unwrap().status() }
+        };
+        let bearer = || Some(format!("Bearer {token}"));
+        for path in ["/v1/jobs/train.a.1", "/v1/sessions/train.a/events"] {
+            assert_eq!(status(Method::GET, path, bearer()).await, StatusCode::OK);
+            assert_eq!(
+                status(Method::GET, path, None).await,
+                StatusCode::UNAUTHORIZED
+            );
+        }
+        for (method, path) in [
+            (Method::POST, "/v1/sessions/train.a/jobs"),
+            (Method::POST, "/v1/jobs/train.a.1/actions"),
+            (Method::POST, "/v1/worker/jobs/train.a.1/lease"),
+            (Method::POST, "/v1/worker/jobs/train.a.1/actions"),
+            (Method::POST, "/v1/worker/jobs/train.a.1/progress"),
+            (Method::PUT, "/v1/artifacts/a/1"),
+            (Method::GET, "/v1/artifacts/a/1"),
+            (Method::PUT, "/v1/worker/jobs/train.a.1/artifacts/a/1"),
+            (Method::GET, "/healthz"),
+        ] {
+            assert_eq!(
+                status(method, path, bearer()).await,
+                StatusCode::NOT_FOUND,
+                "{path}"
+            );
+        }
+        drop(run);
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

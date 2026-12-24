@@ -58,9 +58,10 @@ async fn health(State(_s): State<AppState>) -> Json<serde_json::Value> {
     }))
 }
 
-/// Every route. All but `/health` need the server token. Building it panics on
-/// a path the router does not accept.
-fn api(auth: Arc<dyn Authenticator>) -> Router<AppState> {
+/// Every route: the app's and the library's job routes. All but `/health` need
+/// the server token. Building it panics on a path the router does not accept.
+fn api(auth: Arc<dyn Authenticator>, jobs: &jobs::Jobs) -> Result<Router<AppState>> {
+    let library = jobs.routes(auth.clone())?;
     let routes = Router::new()
         .merge(transformer::routes())
         .merge(gpu_check::routes())
@@ -69,9 +70,10 @@ fn api(auth: Arc<dyn Authenticator>) -> Router<AppState> {
         .merge(spectral_api::routes())
         .merge(datasets_api::routes())
         .merge(transformer_api::routes());
-    Router::new()
+    Ok(Router::new()
         .route("/health", get(health))
         .merge(protected(routes, auth))
+        .merge(library.with_state(())))
 }
 
 #[tokio::main]
@@ -129,7 +131,7 @@ async fn main() -> Result<()> {
             axum::http::HeaderName::from_static("upload-offset"),
         ]);
 
-    let app = api(Arc::new(token))
+    let app = api(Arc::new(token), &state.jobs)?
         .layer(RequestBodyLimitLayer::new(http::MAX_BODY_BYTES))
         .layer(cors)
         .with_state(state);
@@ -154,6 +156,9 @@ mod tests {
     #[test]
     fn every_route_path_is_accepted() {
         let auth = super::ApiToken::new(Some("x".repeat(32))).unwrap();
-        let _ = super::api(std::sync::Arc::new(auth));
+        let directory = std::env::temp_dir().join(format!("routes-{}", std::process::id()));
+        let jobs = crate::jobs::test_jobs(&directory);
+        assert!(super::api(std::sync::Arc::new(auth), &jobs).is_ok());
+        let _ = std::fs::remove_dir_all(directory);
     }
 }
