@@ -20,7 +20,12 @@ export async function request(path, options = {}) {
   if (!response.ok) {
     const raw = await response.text();
     let message = raw;
-    try { const parsed = JSON.parse(raw); message = parsed?.error?.message || parsed?.message || raw; } catch {}
+    try {
+      const parsed = JSON.parse(raw);
+      message = parsed?.error?.message || parsed?.message || raw;
+    } catch {
+      // Not JSON: the text itself is the message.
+    }
     throw new Error(`${response.status} ${response.statusText}: ${message || "Request failed"}`);
   }
   if (response.status === 204) return null;

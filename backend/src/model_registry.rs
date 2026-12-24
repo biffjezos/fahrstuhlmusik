@@ -84,7 +84,6 @@ pub struct PreprocessingDefaults {
     pub sample_rate: u32,
     pub fft_size: u32,
     pub hop_size: u32,
-    pub max_frequency: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

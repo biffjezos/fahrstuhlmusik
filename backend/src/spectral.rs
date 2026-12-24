@@ -30,7 +30,6 @@ pub(crate) struct PreprocessingConfig {
     sample_rate: u32,
     fft_size: u32,
     hop_size: u32,
-    max_frequency: u32,
 }
 impl PreprocessingConfig {
     fn validate(&self) -> Result<()> {
@@ -40,10 +39,8 @@ impl PreprocessingConfig {
             || !(256..=4096).contains(&self.fft_size)
             || !self.fft_size.is_power_of_two()
             || self.hop_size != self.fft_size / 4
-            || self.max_frequency == 0
-            || self.max_frequency > self.sample_rate / 2
         {
-            return Err(anyhow!("Unsupported spectral preprocessing configuration. This backend currently requires 22050 Hz, a power-of-two FFT size from 256 to 4096, hop size equal to FFT size / 4, and max frequency no higher than Nyquist."));
+            return Err(anyhow!("Unsupported spectral preprocessing configuration. This backend currently requires 22050 Hz, a power-of-two FFT size from 256 to 4096, and hop size equal to FFT size / 4."));
         }
         Ok(())
     }
@@ -229,7 +226,7 @@ mod model_runtime_tests {
             .is_err());
 
         let preprocessing = json!({
-            "sample_rate": 22050, "fft_size": 256, "hop_size": 64, "max_frequency": 4000
+            "sample_rate": 22050, "fft_size": 256, "hop_size": 64
         });
         assert!(runtime.validate_preprocessing(&preprocessing).is_ok());
         let bytes =
@@ -252,7 +249,6 @@ mod preprocessing_config_tests {
             sample_rate: 22050,
             fft_size: 1024,
             hop_size: 256,
-            max_frequency: 4000,
         }
     }
 
@@ -280,13 +276,6 @@ mod preprocessing_config_tests {
     fn rejects_hop_sizes_not_supported_by_the_kernel() {
         let mut value = config();
         value.hop_size = 512;
-        assert!(value.validate().is_err());
-    }
-
-    #[test]
-    fn rejects_frequency_limits_above_nyquist() {
-        let mut value = config();
-        value.max_frequency = 11026;
         assert!(value.validate().is_err());
     }
 }

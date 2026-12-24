@@ -20,38 +20,29 @@ Do not use your Vast.ai account API key as `API_TOKEN`.
 
 ## 2. Connect the app
 
-1. Open the deployed Fahrstuhlmusik frontend.
-2. In Connection settings, enter the Cloudflare backend URL and the same `API_TOKEN` configured on Vast.
-3. Save the connection and use **Check connection**. If it fails, verify the URL, token, `ALLOWED_ORIGIN`, and that the instance is running.
+1. Open the deployed Fahrstuhlmusik frontend and go to **Settings**.
+2. Enter the Cloudflare backend URL and the same `API_TOKEN` configured on Vast.
+3. There is no save button: the app saves a field when you leave it and tests the connection. If the test fails, the message says why; check the URL, token, `ALLOWED_ORIGIN` and that the instance is running.
 
-## 3. Load a training dataset
+## 3. Choose recordings
 
-1. Open **Datasets** and select multiple MP3, M4A, WAV, FLAC, OGG, MP4 or M4V files.
-2. The browser decodes the selected media locally. For MP4/M4V, the audio track is extracted; the Rust/WASM preprocessor converts decoded PCM to WAV. The original video is not uploaded.
-3. The app displays the loaded files and automatically creates a dataset manifest in the editable manifest area. **You do not need to create or upload a manifest file yourself.**
-4. Review the dataset description, rights declaration, provenance, artist IDs, metadata and train/validation/test splits. Filenames in the form `Artist - Track.ext` are parsed automatically. If a filename does not identify its artist, edit that item's `metadata.artist_id` in the manifest; unknown files are grouped conservatively rather than assumed to be different artists. You can edit the manifest JSON directly in the app to add or correct fields.
+1. On **Train**, select multiple MP3, M4A, WAV, FLAC, OGG, MP4 or M4V files.
+2. The browser reads them at once. For MP4/M4V only the audio track is used; the video is not uploaded. If a file cannot be decoded the app says so; remove it, or use a browser that supports its format.
+3. Name the model and pick a **model size**. The server reads its GPU and disables sizes that do not fit. The memory figures are estimates. `tiny` (about 30 MB) is the quickest to train, `base` (about 500 MB) is the full model.
+4. Set epochs, learning rate and **save a checkpoint every N steps**.
 5. Confirm that you have permission to use every recording for model training.
-6. Click **Validate manifest & upload audio**. The app validates the manifest, computes SHA-256 digests for the converted WAV files, and uploads those WAV files against their manifest entries.
 
-The Transformer dataset validator requires all three splits and at least three independent artist/audio groups. Keep each artist in only one split. If your browser cannot decode a file's codec/container, the app will report a local conversion error; try a browser with support for that media format.
+Under **Advanced** you can edit the dataset manifest (provenance, rights, artist IDs, splits), set the seed, import or check a model file and delete the dataset. Filenames in the form `Artist - Track.ext` are read for the artist. The dataset needs at least three independent artist or audio groups.
 
-## 4. Initialize a model
+## 4. Train
 
-1. On **Training**, pick a **model size**. The server reads its GPU and disables sizes that do not fit. The memory figures are estimates.
-2. Choose a model ID and seed and click **Initialize Transformer**.
+1. Press **Train**. The app uploads the recordings, creates the model if it does not exist and starts the job. New files are tokenized first; files tokenized earlier are reused.
+2. Epochs, learning rate and the checkpoint interval apply to the running job as soon as you leave the field. The model size cannot change.
+3. **Download every Nth checkpoint** saves checkpoints to your computer while the page stays open. **Download latest checkpoint** does it once.
+4. **Resume training** appears after a job was stopped, failed or interrupted.
+5. When the job is **completed**, press **Download trained model**.
 
-`tiny` (about 30 MB) is the quickest to train. `base` (about 500 MB) is the full model.
-
-## 5. Train
-
-1. Set epochs, learning rate, **save a checkpoint every N steps**.
-2. Click **Start training**. New files are tokenized and the examples packed first; files tokenized earlier are reused.
-3. These settings can be changed while the job runs with **Apply settings to running job**. The model size cannot.
-4. **Download every Nth checkpoint** saves checkpoints to your computer while the page stays open. **Download latest checkpoint** does it once.
-5. To continue a cancelled or interrupted job, enter its job ID, tick **Resume from checkpoint** and start.
-6. When the job is **completed**, click **Download trained model**.
-
-To add tracks later, load them into the same dataset, upload, and start training again.
+To add tracks later, choose them on **Train** and press **Train** again.
 
 ## 6. Publish a model
 
@@ -59,7 +50,7 @@ To add tracks later, load them into the same dataset, upload, and start training
 cargo run --release --manifest-path backend/Cargo.toml -- add-model ~/Downloads/model.safetensors "Display name"
 ```
 
-Run it from the repository root; it needs no GPU. Commit and push the `models` folder to `main`. The app lists it under **Models → Published models**. Published files in a public repository can be downloaded by anyone.
+Run it from the repository root; it needs no GPU. Commit and push the `models` folder to `main`. The app lists it under **Model Library → Published models**. Published files in a public repository can be downloaded by anyone.
 
 ## What this workflow does—and does not do
 
