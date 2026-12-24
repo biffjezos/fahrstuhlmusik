@@ -27,7 +27,7 @@ Training and generation can use different machines. **Settings → Training serv
 
 ## Graphics cards
 
-**Settings** lists the server's cards as `hmmly-ml` detects them. Choose the cards that train (several for the Transformer, each taking one chunk of a step; one for the Spectral model) and the card that generates. Nothing is chosen for you unless a server has a single usable card. Each card does one thing at a time, so training and generation can run together on different cards; the GPU check and deleting a model wait until every card is free. A model must fit on every card that trains it. API: `GET /capabilities` lists the cards; training takes `cards` (numbers), generation and Spectral training take `card`. There is no default.
+**Settings** lists the server's cards as `hmmly-ml` detects them. Choose the cards that train (several for the Transformer, each taking one chunk of a step; one for the Spectral model) and the card that generates. Nothing is chosen for you unless a server has a single usable card. Each card does one thing at a time, so training and generation can run together on different cards. One song is generated at a time, and two jobs never write the same model, job or dataset: the second is refused with 409 at once. The GPU check and deleting a model wait until every card is free. A model must fit on every card that trains it. API: `GET /capabilities` lists the cards; training takes `cards` (numbers), generation and Spectral training take `card`. There is no default.
 
 ## GPU check
 

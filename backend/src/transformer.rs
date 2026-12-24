@@ -2,7 +2,7 @@
 //! with hmmly-ml; one job owns the GPU at a time.
 use crate::{
     capabilities::{self, Work},
-    cards::{self, Lease},
+    cards::{self, Claim, Lease},
     codec_runtime, codec_training_data, dataset_ingest,
     dataset_manifest::DatasetManifest,
     generator_architecture::{GeneratorConfig, Shape},
@@ -150,7 +150,15 @@ async fn initialize(
     }
     let config = GeneratorConfig::new(request.shape);
     let root = s.dataset_dir.clone();
+    let lease = match model_store::folder(&root, &request.model_id) {
+        Ok(folder) => match Lease::acquire([Claim::Model(folder)]) {
+            Ok(lease) => lease,
+            Err(taken) => return cards::busy_response(taken),
+        },
+        Err(_) => return invalid_id(),
+    };
     let result = tokio::task::spawn_blocking(move || {
+        let _lease = lease;
         config.validate()?;
         capabilities::check_fits_any(&cards::listed(cards::detected()), &config, Work::Train)?;
         neural_artifact::initialize(&root, &request.model_id, config, request.seed)
@@ -422,10 +430,6 @@ async fn start_training(
             error.to_string(),
         );
     }
-    let lease = match Lease::acquire(&request.cards) {
-        Ok(lease) => lease,
-        Err(card) => return cards::busy_response(card),
-    };
     if job_id.len() > jobs::MAX_NAME_BYTES {
         return api_error(
             StatusCode::BAD_REQUEST,
@@ -434,9 +438,23 @@ async fn start_training(
         );
     }
     let directory = s.dataset_dir.join("training-jobs").join(&job_id);
-    let artifact = match model_store::file(&s.dataset_dir, &request.model_id) {
-        Ok(path) => path,
-        Err(_) => return invalid_id(),
+    let (model, artifact) = match (
+        model_store::folder(&s.dataset_dir, &request.model_id),
+        model_store::file(&s.dataset_dir, &request.model_id),
+    ) {
+        (Ok(folder), Ok(file)) => (folder, file),
+        _ => return invalid_id(),
+    };
+    // Held to the end of the job: it writes the model, its own folder and the
+    // dataset's tokens, and removes the dataset's source audio.
+    let claims = request.cards.iter().copied().map(Claim::Card).chain([
+        Claim::Model(model),
+        Claim::Job(directory.clone()),
+        Claim::Dataset(manifest.dataset_id.clone()),
+    ]);
+    let lease = match Lease::acquire(claims) {
+        Ok(lease) => lease,
+        Err(taken) => return cards::busy_response(taken),
     };
     let checked = tokio::task::spawn_blocking(move || {
         let manifest = neural_artifact::validate(&artifact, None)?;

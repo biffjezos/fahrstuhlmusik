@@ -2,7 +2,7 @@
 //! little-endian `f32`, one frame after the other.
 
 use crate::{
-    cards::{self, Lease},
+    cards::{self, Claim, Lease},
     http::{api_error, MAX_BODY_BYTES},
     model_store,
     spectral::{Model, SpectralRuntime, SAMPLE_RATE},
@@ -136,11 +136,15 @@ async fn train(State(s): State<AppState>, Path(session_id): Path<String>, body: 
         }
     };
 
-    // Keeps two batches, also on different cards, from writing a model at once.
-    let _writing = s.spectral_writes.lock().await;
-    let _lease = match Lease::acquire(&[session.card]) {
+    let folder = match model_store::folder(&s.dataset_dir, &session.model_id) {
+        Ok(folder) => folder,
+        Err(error) => {
+            return api_error(StatusCode::BAD_REQUEST, "INVALID_ID", format!("{error:#}"))
+        }
+    };
+    let _lease = match Lease::acquire([Claim::Card(session.card), Claim::Model(folder)]) {
         Ok(lease) => lease,
-        Err(card) => return cards::busy_response(card),
+        Err(taken) => return cards::busy_response(taken),
     };
     let engine = match s.spectral_engines.on(session.card) {
         Ok(engine) => engine,
@@ -228,9 +232,9 @@ async fn generate(
     let seconds = req.seconds.unwrap_or(12.0).clamp(2.0, 600.0);
     let temperature = req.temperature.unwrap_or(0.8).clamp(0.1, 2.0);
 
-    let _lease = match Lease::acquire(&[req.card]) {
+    let _lease = match Lease::acquire([Claim::Card(req.card)]) {
         Ok(lease) => lease,
-        Err(card) => return cards::busy_response(card),
+        Err(taken) => return cards::busy_response(taken),
     };
     let engine = match s.spectral_engines.on(req.card) {
         Ok(engine) => engine,
@@ -262,4 +266,43 @@ fn engine_failed(error: anyhow::Error) -> Response {
         "GPU_INITIALIZATION_FAILED",
         format!("{error:#}"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn a_second_batch_for_a_model_is_refused_at_once() {
+        let _serial = cards::GPU_TESTS.lock().unwrap();
+        let root = std::env::temp_dir().join(format!("spectral-busy-{}", std::process::id()));
+        let state = AppState {
+            jobs: crate::jobs::test_jobs(&root),
+            spectral_engines: Arc::default(),
+            dataset_dir: root.clone(),
+            training_sessions: Arc::default(),
+            dataset_lock: Arc::default(),
+        };
+        let session = TrainingSession {
+            preprocessing: serde_json::json!({"sample_rate": 22050, "fft_size": 256, "hop_size": 64}),
+            model_id: "busy".to_owned(),
+            card: 1,
+        };
+        state
+            .training_sessions
+            .blocking_write()
+            .insert("s".to_owned(), session);
+        // Another batch writes the model on card 0; card 1 is free.
+        let folder = model_store::folder(&root, "busy").unwrap();
+        let _other = Lease::acquire([Claim::Card(0), Claim::Model(folder)]).unwrap();
+        let frames = Body::from(vec![0u8; 2 * 129 * 4]);
+        let answer = tokio::runtime::Runtime::new().unwrap().block_on(train(
+            State(state),
+            Path("s".to_owned()),
+            frames,
+        ));
+        assert_eq!(answer.status(), StatusCode::CONFLICT);
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

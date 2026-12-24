@@ -1,6 +1,7 @@
 //! Every model, of any type, is one Safetensors file in its own folder. Saving,
 //! loading, copying, deleting and listing are the same for all of them; only
 //! `inspect` looks at what type a file holds.
+use crate::cards::{Claim, Lease};
 use crate::{neural_artifact, spectral};
 use anyhow::{anyhow, Context, Result};
 use safetensors::SafeTensors;
@@ -134,9 +135,18 @@ pub(crate) fn write(root: &Path, id: &str, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Store a model file under the name it carries. `Ok(None)`: that name is
-/// taken, and nothing is overwritten.
-pub(crate) fn add(root: &Path, bytes: &[u8]) -> Result<Option<String>> {
+/// What became of a new model file. Nothing is ever overwritten.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Added {
+    Stored(String),
+    /// A model of that name is stored.
+    Taken,
+    /// Something is writing a model of that name.
+    Busy(Claim),
+}
+
+/// Store a model file under the name it carries.
+pub(crate) fn add(root: &Path, bytes: &[u8]) -> Result<Added> {
     fs::create_dir_all(root.join("models"))?;
     let pending = root.join("models").join(format!(
         ".import-{}-{}",
@@ -144,15 +154,22 @@ pub(crate) fn add(root: &Path, bytes: &[u8]) -> Result<Option<String>> {
         COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
     fs::write(&pending, bytes)?;
-    let stored = (|| -> Result<Option<String>> {
+    let stored = (|| -> Result<Added> {
         let id = inspect(&pending)?.model_id;
-        match fs::create_dir(folder(root, &id)?) {
+        let directory = folder(root, &id)?;
+        let _lease = match Lease::acquire([Claim::Model(directory.clone())]) {
+            Ok(lease) => lease,
+            Err(taken) => return Ok(Added::Busy(taken)),
+        };
+        match fs::create_dir(directory) {
             Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(None),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Ok(Added::Taken)
+            }
             Err(error) => return Err(error.into()),
         }
         fs::rename(&pending, file(root, &id)?)?;
-        Ok(Some(id))
+        Ok(Added::Stored(id))
     })();
     let _ = fs::remove_file(&pending);
     stored
@@ -176,18 +193,16 @@ fn renamed(bytes: &[u8], id: &str) -> Result<Vec<u8>> {
     Ok(safetensors::serialize(tensors.tensors(), Some(metadata))?)
 }
 
-/// `Ok(false)`: the new name is taken.
-pub(crate) fn copy(root: &Path, from: &str, to: &str) -> Result<bool> {
+/// Copy a model under a new name.
+pub(crate) fn copy(root: &Path, from: &str, to: &str) -> Result<Added> {
     let bytes = fs::read(file(root, from)?).context("No such model.")?;
     // A new name that is not allowed is refused with the file it would be in.
     folder(root, to)?;
-    if add(root, &renamed(&bytes, to)?)?.is_none() {
-        return Ok(false);
-    }
-    if folder(root, from)?.join(TRAINED).is_file() {
+    let added = add(root, &renamed(&bytes, to)?)?;
+    if matches!(added, Added::Stored(_)) && folder(root, from)?.join(TRAINED).is_file() {
         mark_trained(root, to)?;
     }
-    Ok(true)
+    Ok(added)
 }
 
 pub(crate) fn delete(root: &Path, id: &str) -> Result<()> {
@@ -203,6 +218,10 @@ mod tests {
         let root = std::env::temp_dir().join(format!("model-store-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         root
+    }
+
+    fn stored(id: &str) -> Added {
+        Added::Stored(id.to_owned())
     }
 
     fn small_config() -> GeneratorConfig {
@@ -223,15 +242,15 @@ mod tests {
         let root = root("all");
         neural_artifact::initialize(&root, "transformer-a", small_config(), 7).unwrap();
         let spectral = spectral::Model::default().save("spectral-a").unwrap();
-        assert_eq!(add(&root, &spectral).unwrap().unwrap(), "spectral-a");
-        assert_eq!(add(&root, &spectral).unwrap(), None);
+        assert_eq!(add(&root, &spectral).unwrap(), stored("spectral-a"));
+        assert_eq!(add(&root, &spectral).unwrap(), Added::Taken);
 
         for (id, to) in [
             ("transformer-a", "transformer-b"),
             ("spectral-a", "spectral-b"),
         ] {
-            assert!(copy(&root, id, to).unwrap());
-            assert!(!copy(&root, id, to).unwrap());
+            assert_eq!(copy(&root, id, to).unwrap(), stored(to));
+            assert_eq!(copy(&root, id, to).unwrap(), Added::Taken);
             assert_eq!(inspect(&file(&root, to).unwrap()).unwrap().model_id, to);
         }
         assert_eq!(list(&root).unwrap().len(), 4);
@@ -242,7 +261,7 @@ mod tests {
 
         let exported = fs::read(file(&root, "transformer-b").unwrap()).unwrap();
         delete(&root, "transformer-b").unwrap();
-        assert_eq!(add(&root, &exported).unwrap().unwrap(), "transformer-b");
+        assert_eq!(add(&root, &exported).unwrap(), stored("transformer-b"));
         assert!(delete(&root, "nothing").is_err());
         fs::remove_dir_all(root).unwrap();
     }
@@ -263,10 +282,23 @@ mod tests {
     }
 
     #[test]
+    fn a_model_being_written_is_not_added() {
+        let root = root("busy");
+        let spectral = spectral::Model::default().save("written").unwrap();
+        let claim = Claim::Model(folder(&root, "written").unwrap());
+        let lease = Lease::acquire([claim.clone()]).unwrap();
+        assert_eq!(add(&root, &spectral).unwrap(), Added::Busy(claim));
+        assert!(list(&root).unwrap().is_empty());
+        drop(lease);
+        assert_eq!(add(&root, &spectral).unwrap(), stored("written"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_new_model_never_replaces_a_stored_one() {
         let root = root("taken");
         let spectral = spectral::Model::default().save("taken").unwrap();
-        add(&root, &spectral).unwrap().unwrap();
+        assert_eq!(add(&root, &spectral).unwrap(), stored("taken"));
         assert!(neural_artifact::initialize(&root, "taken", small_config(), 7).is_err());
         assert_eq!(fs::read(file(&root, "taken").unwrap()).unwrap(), spectral);
         fs::remove_dir_all(root).unwrap();

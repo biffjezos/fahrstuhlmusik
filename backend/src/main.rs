@@ -41,7 +41,6 @@ use tower_http::{cors::CorsLayer, limit::RequestBodyLimitLayer};
 #[derive(Clone)]
 struct AppState {
     pub(crate) spectral_engines: Arc<GpuEngines>,
-    pub(crate) spectral_writes: Arc<tokio::sync::Mutex<()>>,
     pub(crate) dataset_dir: PathBuf,
     pub(crate) jobs: jobs::Jobs,
     pub(crate) training_sessions: Arc<RwLock<HashMap<String, TrainingSession>>>,
@@ -114,7 +113,6 @@ async fn main() -> Result<()> {
     let state = AppState {
         jobs,
         spectral_engines: Arc::default(),
-        spectral_writes: Arc::default(),
         dataset_dir: PathBuf::from(&data_dir).join("datasets"),
         training_sessions: Arc::new(RwLock::new(HashMap::new())),
         dataset_lock: Arc::new(RwLock::new(())),

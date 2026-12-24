@@ -374,7 +374,7 @@ async fn delete_dataset(State(s): State<AppState>, Path(dataset_id): Path<String
             "Dataset work is in progress. Try again when it has finished.",
         );
     };
-    if cards::any_in_use() {
+    if cards::any_card_in_use() {
         return api_error(
             StatusCode::CONFLICT,
             "DATASET_BUSY",

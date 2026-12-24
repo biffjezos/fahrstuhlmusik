@@ -7,7 +7,7 @@
 //! runs. If nobody fetches it any more, it stops and frees the GPU.
 use crate::{
     capabilities::{self, Work},
-    cards::{self, Lease},
+    cards::{self, Claim, Lease},
     http::api_error,
     jobs::{Kind, Run},
     model_store,
@@ -326,9 +326,9 @@ async fn start(
             )
         }
     }
-    let lease = match Lease::acquire(&[card]) {
+    let lease = match Lease::acquire([Claim::Card(card), Claim::Song]) {
         Ok(lease) => lease,
-        Err(card) => return cards::busy_response(card),
+        Err(taken) => return cards::busy_response(taken),
     };
     let jobs = jobs_dir(&s);
     let job_id = transformer::new_id("song");

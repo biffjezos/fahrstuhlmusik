@@ -2,7 +2,7 @@
 //! its result lines, unchanged, as one log entry. The client sends no input.
 use crate::{
     capabilities,
-    cards::{self, Lease},
+    cards::{self, Claim, Lease},
     http::api_error,
     AppState,
 };
@@ -82,8 +82,9 @@ fn run(
 }
 
 async fn start(State(state): State<AppState>) -> Response {
-    let Some(lease) = Lease::all() else {
-        return cards::any_busy_response();
+    let lease = match Lease::acquire([Claim::EveryCard]) {
+        Ok(lease) => lease,
+        Err(taken) => return cards::busy_response(taken),
     };
     let started = run(lease, log_path(&state.dataset_dir), |cancel, log| {
         hmmly_ml_audio_cuda::check::check_all(cancel, log).passed()
@@ -135,13 +136,13 @@ mod tests {
         let root = std::env::temp_dir().join(format!("gpu-check-{}", std::process::id()));
         let path = log_path(&root);
         let (go, wait) = std::sync::mpsc::channel::<()>();
-        let lease = Lease::all().expect("GPU is free");
+        let lease = Lease::acquire([Claim::EveryCard]).expect("GPU is free");
         let thread = run(lease, path.clone(), move |_, log| {
             log("card 0: example  PASS");
             wait.recv().is_ok()
         })
         .unwrap();
-        assert!(Lease::all().is_none());
+        assert!(Lease::acquire([Claim::EveryCard]).is_err());
         go.send(()).unwrap();
         thread.join().unwrap();
         assert_eq!(
@@ -149,7 +150,7 @@ mod tests {
             "card 0: example  PASS\n"
         );
         assert_eq!(*PASSED.lock().unwrap(), Some(true));
-        assert!(Lease::all().is_some());
+        assert!(Lease::acquire([Claim::EveryCard]).is_ok());
         fs::remove_dir_all(root).unwrap();
     }
 }
