@@ -2,7 +2,8 @@
 // model library. Loaded by studio.js, so the pages do not repeat this markup.
 import { blobRequest, save } from "./http.js?v=dev";
 
-export const DEFAULT_LIBRARY = "https://raw.githubusercontent.com/biffjezos/fahrstuhlmusik/main/models/index.json";
+// Written at deploy from the repository's models folder.
+export const DEFAULT_LIBRARY = "./models/index.json";
 
 const $ = (id) => document.getElementById(id);
 let api = null;
@@ -148,43 +149,56 @@ function libraryPanel() {
   if (!section) return;
   const status = element("div", {className: "inline-status", id: "githubLibraryStatus"});
   const list = element("div", {className: "model-list"});
-  const refresh = button("refreshGithubLibrary", "↻ Load published models", "btn-outline-custom");
+  const refresh = button("refreshGithubLibrary", "↻ Reload published models", "btn-outline-custom");
   section.append(element("div", {className: "panel mt-3"}, [
     element("div", {className: "panel-kicker", textContent: "PUBLISHED MODELS"}),
-    element("p", {className: "panel-description", textContent: `Library: ${libraryUrl()} (change it in Settings).`}),
+    element("p", {className: "panel-description", textContent: `Library: ${new URL(libraryUrl(), location.href)} (change it in Settings).`}),
     refresh, status, list
   ]));
   const say = (message, bad = false) => api.status("githubLibraryStatus", message, bad);
-  refresh.addEventListener("click", async () => {
+  let library = null;
+  const show = () => {
+    if (!library) return;
+    const trainer = window.Trainers.selected().id;
+    const models = library.models.filter(entry => entry.trainer === trainer);
+    list.replaceChildren(...models.map(entry => {
+      const load = button("", "Load onto server", "btn-outline-custom");
+      const keep = button("", "Download to computer");
+      const file = `${entry.id}.${trainer === "full_song" ? "safetensors" : "json"}`;
+      const run = (control, action) => control.addEventListener("click", async () => {
+        control.disabled = true;
+        try { await action(); } catch (error) { say(error.message, true); }
+        control.disabled = false;
+      });
+      run(load, async () => {
+        const model = await downloadLibraryModel(entry, library.url, say);
+        say(`Uploading ${entry.name} to the server…`);
+        await api.request(trainer === "full_song" ? `/models/full-song/import/${encodeURIComponent(entry.id)}` : "/models",
+          {method: "POST", headers: {"Content-Type": trainer === "full_song" ? "application/octet-stream" : "application/json"}, body: model});
+        say(`${entry.name} is on the server as model "${entry.id}".`);
+      });
+      run(keep, async () => {
+        save(await downloadLibraryModel(entry, library.url, say), file);
+        say(`Downloaded ${entry.name}.`);
+      });
+      return element("div", {className: "button-row"}, [
+        element("strong", {textContent: `${entry.name} · ${(Number(entry.bytes) / 1048576).toFixed(1)} MiB`}), load, keep
+      ]);
+    }));
+    say(models.length ? `${models.length} published model(s).` : "The library has no models for this trainer yet.");
+  };
+  const reload = async () => {
     try {
-      const indexUrl = new URL(libraryUrl(), location.href);
-      const index = await (await fetchChecked(indexUrl)).json();
+      const url = new URL(libraryUrl(), location.href);
+      const index = await (await fetchChecked(url)).json();
       const models = (index.models || []).filter(entry => /^[A-Za-z0-9_-]{1,96}$/.test(entry.id) && Array.isArray(entry.parts) && entry.parts.length);
-      list.replaceChildren(...models.map(entry => {
-        const load = button("", "Load onto server", "btn-outline-custom");
-        const keep = button("", "Download to computer");
-        const run = (control, action) => control.addEventListener("click", async () => {
-          control.disabled = true;
-          try { await action(); } catch (error) { say(error.message, true); }
-          control.disabled = false;
-        });
-        run(load, async () => {
-          const model = await downloadLibraryModel(entry, indexUrl, say);
-          say(`Uploading ${entry.name} to the server…`);
-          await api.request(`/models/full-song/import/${encodeURIComponent(entry.id)}`, {method: "POST", headers: {"Content-Type": "application/octet-stream"}, body: model});
-          say(`${entry.name} is on the server as model "${entry.id}".`);
-        });
-        run(keep, async () => {
-          save(await downloadLibraryModel(entry, indexUrl, say), `${entry.id}.safetensors`);
-          say(`Downloaded ${entry.name}.`);
-        });
-        return element("div", {className: "button-row"}, [
-          element("strong", {textContent: `${entry.name} · ${(Number(entry.bytes) / 1048576).toFixed(0)} MiB`}), load, keep
-        ]);
-      }));
-      say(models.length ? `${models.length} published model(s).` : "The library has no models yet.");
+      library = {url, models};
+      show();
     } catch (error) { say(`Could not load the library: ${error.message}`, true); }
-  });
+  };
+  refresh.addEventListener("click", reload);
+  document.addEventListener("trainerchange", show);
+  reload();
 }
 
 export function initNeural(shared) {

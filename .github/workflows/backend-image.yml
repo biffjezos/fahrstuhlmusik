@@ -43,6 +43,12 @@ jobs:
       - name: Build browser WASM
         working-directory: frontend/wasm/audio-preprocessor
         run: wasm-pack build --target web --out-dir ../../pkg
+      # The model library lists what the models folder holds; the files
+      # themselves stay in the repository, pinned to this commit.
+      - name: Index the model library
+        run: |
+          mkdir -p frontend/models
+          .github/model-index.sh models "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/models" > frontend/models/index.json
       # The same short commit ID as the image of this run.
       - name: Stamp the build number
         run: |
