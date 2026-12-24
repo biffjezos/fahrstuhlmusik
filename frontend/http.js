@@ -32,7 +32,9 @@ export async function request(path, { server = "train", ...options } = {}) {
     let message = raw;
     try {
       const parsed = JSON.parse(raw);
-      message = parsed?.error?.message || parsed?.message || raw;
+      // The app's errors carry a message, the library's only a code.
+      const error = parsed?.error;
+      message = (typeof error === "string" ? error : error?.message) || parsed?.message || raw;
     } catch {
       // Not JSON: the text itself is the message.
     }
