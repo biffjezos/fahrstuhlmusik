@@ -1,63 +1,49 @@
 //! `add-model`: puts a downloaded Full-Song model into the model library folder.
-//! Files are split into parts below GitHub's 100 MB limit per file; the app
-//! joins them again and checks the SHA-256.
+//! A file above GitHub's 100 MB limit is split into parts; the app lists the
+//! folder and joins them again.
 use crate::neural_artifact;
 use anyhow::{anyhow, Context, Result};
-use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{fs, io::Read, path::Path};
 
 const PART_BYTES: usize = 90 * 1024 * 1024;
 
-pub const USAGE: &str = "usage: add-model <model.safetensors> <display name> [library folder, default: models]";
+pub const USAGE: &str = "usage: add-model <model.safetensors> [library folder, default: models]";
 
 pub fn run(arguments: &[String]) -> Result<String> {
-    let (source, name, folder) = match arguments {
-        [source, name] => (source, name, "models"),
-        [source, name, folder] => (source, name, folder.as_str()),
+    let (source, folder) = match arguments {
+        [source] => (source, "models"),
+        [source, folder] => (source, folder.as_str()),
         _ => return Err(anyhow!(USAGE)),
     };
-    add(Path::new(source), name, Path::new(folder), PART_BYTES)
+    add(Path::new(source), Path::new(folder), PART_BYTES)
 }
 
-fn add(source: &Path, name: &str, folder: &Path, part_bytes: usize) -> Result<String> {
+fn add(source: &Path, folder: &Path, part_bytes: usize) -> Result<String> {
     // The same validation as an import: a file the server would refuse is not published.
     let id = neural_artifact::validate(source, None)?.model_id;
-    let index_path = folder.join("index.json");
-    let mut index: Value = serde_json::from_slice(
-        &fs::read(&index_path).with_context(|| format!("Cannot read {}", index_path.display()))?,
-    )?;
-    let models = index["models"].as_array_mut()
-        .ok_or_else(|| anyhow!("{} has no \"models\" list", index_path.display()))?;
-
-    let prefix = format!("{id}.safetensors.part");
-    for entry in fs::read_dir(folder)? {
+    let whole = format!("{id}.safetensors");
+    let prefix = format!("{whole}.part");
+    for entry in fs::read_dir(folder).with_context(|| format!("Cannot read {}", folder.display()))? {
         let entry = entry?;
-        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == whole || name.starts_with(&prefix) {
             fs::remove_file(entry.path())?;
         }
     }
+    let size = fs::metadata(source)?.len();
     let mut input = fs::File::open(source)?;
-    let (mut digest, mut parts, mut size) = (Sha256::new(), Vec::new(), 0_u64);
+    let mut parts = 0;
     loop {
         let mut chunk = Vec::new();
         input.by_ref().take(part_bytes as u64).read_to_end(&mut chunk)?;
         if chunk.is_empty() {
             break;
         }
-        let part = format!("{prefix}{:02}", parts.len());
-        fs::write(folder.join(&part), &chunk)?;
-        digest.update(&chunk);
-        size += chunk.len() as u64;
-        parts.push(part);
+        let name = if size <= part_bytes as u64 { whole.clone() } else { format!("{prefix}{parts:02}") };
+        fs::write(folder.join(name), &chunk)?;
+        parts += 1;
     }
-
-    models.retain(|model| model["id"] != id.as_str());
-    let count = parts.len();
-    models.push(json!({"id": id, "name": name, "bytes": size,
-        "sha256": format!("{:x}", digest.finalize()), "parts": parts}));
-    fs::write(&index_path, serde_json::to_string_pretty(&index)? + "\n")?;
-    Ok(format!("Added {id}: {count} part(s), {size} bytes. Commit and push the models folder."))
+    Ok(format!("Added {id}: {parts} file(s), {size} bytes. Commit and push the models folder."))
 }
 
 #[cfg(test)]
@@ -71,7 +57,6 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         let library = root.join("library");
         fs::create_dir_all(&library).unwrap();
-        fs::write(library.join("index.json"), "{\"models\": []}").unwrap();
         let config = GeneratorConfig {
             layers: 2, hidden_size: 128, attention_heads: 8, feed_forward_size: 256,
             context_frames: 300, chunk_frames: 300, memory_tokens: 8, ..GeneratorConfig::default()
@@ -79,23 +64,21 @@ mod tests {
         let receipt = neural_artifact::initialize(&root.join("data"), "published", config, 7).unwrap();
         let source = Path::new(&receipt.artifact_path);
 
-        // Twice, so a re-publication replaces the entry instead of adding one.
-        add(source, "First", &library, 4096).unwrap();
-        add(source, "Second", &library, 4096).unwrap();
-
-        let index: Value = serde_json::from_slice(&fs::read(library.join("index.json")).unwrap()).unwrap();
-        assert_eq!(index["models"].as_array().unwrap().len(), 1);
-        let entry = &index["models"][0];
-        assert_eq!(entry["name"], "Second");
-        let joined: Vec<u8> = entry["parts"].as_array().unwrap().iter()
-            .flat_map(|part| fs::read(library.join(part.as_str().unwrap())).unwrap())
-            .collect();
-        assert!(entry["parts"].as_array().unwrap().len() > 1);
+        // Parts first, then whole: a re-publication leaves nothing of the old one.
+        let third = fs::metadata(source).unwrap().len() as usize / 3;
+        add(source, &library, third).unwrap();
+        let mut names: Vec<_> = fs::read_dir(&library).unwrap().map(|e| e.unwrap().path()).collect();
+        names.sort();
+        assert!(names.len() > 1);
+        let joined: Vec<u8> = names.iter().flat_map(|part| fs::read(part).unwrap()).collect();
         assert_eq!(joined, fs::read(source).unwrap());
-        assert_eq!(entry["sha256"], format!("{:x}", Sha256::digest(&joined)));
+
+        add(source, &library, joined.len()).unwrap();
+        assert_eq!(fs::read_dir(&library).unwrap().count(), 1);
+        assert_eq!(fs::read(library.join("published.safetensors")).unwrap(), joined);
 
         fs::write(root.join("junk.safetensors"), b"junk").unwrap();
-        assert!(add(&root.join("junk.safetensors"), "Junk", &library, 4096).is_err());
+        assert!(add(&root.join("junk.safetensors"), &library, 4096).is_err());
         fs::remove_dir_all(root).unwrap();
     }
 }
