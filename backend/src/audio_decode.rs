@@ -62,8 +62,10 @@ fn decode_fmsk_pcm(source: &Path, destination: &Path) -> Result<DecodedAudioInfo
     let mut buffer = vec![0u8; 64 * 1024];
     while remaining > 0 {
         let amount = remaining.min(buffer.len() as u64) as usize;
-        file.read_exact(&mut buffer[..amount])?;
-        let (samples, remainder) = buffer[..amount].as_chunks::<4>();
+        // `amount` is at most the buffer's length.
+        let (part, _) = buffer.split_at_mut(amount);
+        file.read_exact(part)?;
+        let (samples, remainder) = part.as_chunks::<4>();
         if !remainder.is_empty() {
             return Err(anyhow!(
                 "Fahrstuhlmusik PCM payload is not aligned to float32 samples."

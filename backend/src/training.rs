@@ -151,10 +151,18 @@ pub(crate) fn run(
     let send = |state: &str| {
         let mut status = progress.borrow().clone();
         let now = current.get();
-        status["settings"] = json!({
-            "epochs": now.epochs, "learning_rate": now.learning_rate, "checkpoint_every": now.checkpoint_every,
-        });
-        status["elapsed_seconds"] = json!(started.elapsed().as_secs_f64());
+        set_field(
+            &mut status,
+            "settings",
+            json!({
+                "epochs": now.epochs, "learning_rate": now.learning_rate, "checkpoint_every": now.checkpoint_every,
+            }),
+        );
+        set_field(
+            &mut status,
+            "elapsed_seconds",
+            json!(started.elapsed().as_secs_f64()),
+        );
         report(state, status);
     };
     let cancel = AtomicBool::new(job.join("cancel").exists());
@@ -192,10 +200,18 @@ pub(crate) fn run(
                         last_in_epoch = done == total;
                         {
                             let mut p = progress.borrow_mut();
-                            p["epoch"] = json!(epoch);
-                            p["completed_steps"] = json!((epoch as usize - 1) * total + done);
-                            p["total_steps"] = json!(current.get().epochs as usize * total);
-                            p["loss"] = json!(loss);
+                            set_field(&mut p, "epoch", json!(epoch));
+                            set_field(
+                                &mut p,
+                                "completed_steps",
+                                json!((epoch as usize - 1) * total + done),
+                            );
+                            set_field(
+                                &mut p,
+                                "total_steps",
+                                json!(current.get().epochs as usize * total),
+                            );
+                            set_field(&mut p, "loss", json!(loss));
                         }
                         send("running");
                     }
@@ -204,7 +220,11 @@ pub(crate) fn run(
                             Ok(train::save_optimizer(optimizer, model, sink)?)
                         })
                         .map_err(|e| format!("Could not save a checkpoint: {e:#}"))?;
-                        progress.borrow_mut()["checkpoint_step"] = json!(optimizer.step);
+                        set_field(
+                            &mut progress.borrow_mut(),
+                            "checkpoint_step",
+                            json!(optimizer.step),
+                        );
                         send(if last_in_epoch {
                             "validating"
                         } else {
@@ -213,7 +233,7 @@ pub(crate) fn run(
                     }
                     Event::Validated { loss, .. } => {
                         last_in_epoch = false;
-                        progress.borrow_mut()["validation_loss"] = json!(loss);
+                        set_field(&mut progress.borrow_mut(), "validation_loss", json!(loss));
                         send("running");
                     }
                 }
@@ -234,6 +254,13 @@ struct Finished<'a>(&'a AtomicBool);
 impl Drop for Finished<'_> {
     fn drop(&mut self) {
         self.0.store(true, Ordering::Release);
+    }
+}
+
+/// Set `key` of a JSON object.
+pub(crate) fn set_field(object: &mut Value, key: &str, value: Value) {
+    if let Some(fields) = object.as_object_mut() {
+        fields.insert(key.to_owned(), value);
     }
 }
 

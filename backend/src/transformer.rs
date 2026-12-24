@@ -1,11 +1,11 @@
 //! Transformer model jobs: initialization and training. Training runs on the GPU
 //! with hmmly-ml; one job owns the GPU at a time.
 use crate::{
-    api_error, authorized,
     capabilities::{self, Work},
     codec_runtime, codec_training_data, dataset_ingest,
     dataset_manifest::DatasetManifest,
     generator_architecture::GeneratorConfig,
+    http::{api_error, require_token},
     neural_artifact::{self, safe_id},
     training, AppState,
 };
@@ -75,19 +75,6 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
-macro_rules! require_token {
-    ($state:expr, $headers:expr) => {
-        if !authorized(&$headers, &$state.token) {
-            return api_error(
-                StatusCode::UNAUTHORIZED,
-                "UNAUTHORIZED",
-                "Missing or invalid bearer token",
-            );
-        }
-    };
-}
-pub(crate) use require_token;
-
 macro_rules! json_body {
     ($payload:expr) => {
         match $payload {
@@ -145,11 +132,11 @@ fn read_json(path: &FsPath) -> Option<Value> {
 pub(crate) fn job_status(directory: &FsPath) -> Option<Value> {
     let mut status = read_json(&directory.join("status.json"))?;
     let active = matches!(
-        status["state"].as_str(),
+        status.get("state").and_then(Value::as_str),
         Some("queued" | "preparing" | "running" | "validating" | "checkpointing")
     );
     if active && !gpu_busy() {
-        status["state"] = json!("interrupted");
+        training::set_field(&mut status, "state", json!("interrupted"));
     }
     Some(status)
 }
@@ -389,13 +376,14 @@ impl TrainingJob {
         neural_artifact::validate(&destination, Some(&self.model_id))?;
         fs::copy(&destination, &pending)?;
         fs::rename(&pending, &latest)?;
-        outcome["source_audio_cleanup"] = match dataset_ingest::cleanup_trained_dataset_sources(
+        let cleanup = match dataset_ingest::cleanup_trained_dataset_sources(
             &self.root,
             &self.manifest.dataset_id,
         ) {
             Ok(removed) => json!({"completed": true, "removed_objects": removed}),
             Err(error) => json!({"completed": false, "error": format!("{error:#}")}),
         };
+        training::set_field(&mut outcome, "source_audio_cleanup", cleanup);
         self.status("completed", outcome);
         Ok(())
     }
@@ -415,7 +403,8 @@ impl TrainingJob {
     }
 
     fn read_state(&self) -> Option<String> {
-        read_json(&self.directory.join("status.json"))?["state"]
+        read_json(&self.directory.join("status.json"))?
+            .get("state")?
             .as_str()
             .map(str::to_owned)
     }
@@ -570,7 +559,7 @@ pub(crate) fn request_cancel(directory: &FsPath) -> Response {
         );
     };
     if matches!(
-        status["state"].as_str(),
+        status.get("state").and_then(Value::as_str),
         Some("completed" | "failed" | "cancelled" | "interrupted")
     ) {
         return api_error(

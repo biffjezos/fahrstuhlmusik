@@ -6,11 +6,11 @@
 //! segments already heard are removed, so it needs no more disk the longer it
 //! runs. If nobody fetches it any more, it stops and frees the GPU.
 use crate::{
-    api_error, authorized,
     capabilities::{self, Work},
+    http::{api_error, require_token},
     neural_artifact::{self, safe_id},
     training::replace,
-    transformer::{self, require_token, GpuLease},
+    transformer::{self, GpuLease},
     AppState,
 };
 use anyhow::{anyhow, Context, Result};

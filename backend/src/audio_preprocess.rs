@@ -180,7 +180,7 @@ pub fn sha256_file(path: &Path) -> Result<String> {
         if count == 0 {
             break;
         }
-        hash.update(&buffer[..count]);
+        hash.update(buffer.get(..count).unwrap_or_default());
     }
     Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }

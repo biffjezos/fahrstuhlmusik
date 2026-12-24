@@ -401,7 +401,7 @@ async fn object_matches_digest(path: &Path, expected: &str) -> Result<bool> {
         if read == 0 {
             break;
         }
-        hasher.update(&buffer[..read]);
+        hasher.update(buffer.get(..read).unwrap_or_default());
     }
     Ok(hex_digest(&hasher.finalize()).eq_ignore_ascii_case(expected))
 }

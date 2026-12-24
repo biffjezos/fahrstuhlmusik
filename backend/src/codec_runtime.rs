@@ -135,7 +135,11 @@ fn write_container(
         let codes = encode(&segment.samples)?;
         // FSCODEC1 stores each segment as a [codebook, frame] array.
         for book in 0..usize::from(CODEBOOK_COUNT) {
-            payload.extend(codes.iter().flat_map(|frame| frame[book].to_le_bytes()));
+            payload.extend(
+                codes
+                    .iter()
+                    .flat_map(|frame| frame.get(book).copied().unwrap_or_default().to_le_bytes()),
+            );
         }
         frames += codes.len() as u64;
         segments.push(serde_json::json!({"frame_count": codes.len(), "scale": segment.scale}));

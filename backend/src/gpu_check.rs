@@ -1,6 +1,10 @@
 //! The installed-GPU check: runs hmmly-ml's CUDA check on every card and keeps
 //! its result lines, unchanged, as one log entry. The client sends no input.
-use crate::{api_error, authorized, transformer::GpuLease, AppState};
+use crate::{
+    http::{api_error, authorized, unauthorized},
+    transformer::GpuLease,
+    AppState,
+};
 use axum::{
     extract::State,
     http::{HeaderMap, StatusCode},
@@ -32,14 +36,6 @@ pub fn routes() -> Router<AppState> {
 
 fn log_path(dataset_dir: &Path) -> PathBuf {
     dataset_dir.join("diagnostics/gpu-check.log")
-}
-
-fn denied() -> Response {
-    api_error(
-        StatusCode::UNAUTHORIZED,
-        "UNAUTHORIZED",
-        "Missing or invalid bearer token",
-    )
 }
 
 fn set_passed(value: Option<bool>) {
@@ -85,7 +81,7 @@ fn run(
 
 async fn start(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if !authorized(&headers, &state.token) {
-        return denied();
+        return unauthorized();
     }
     let Some(lease) = GpuLease::acquire() else {
         return api_error(
@@ -109,7 +105,7 @@ async fn start(State(state): State<AppState>, headers: HeaderMap) -> Response {
 
 async fn report(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if !authorized(&headers, &state.token) {
-        return denied();
+        return unauthorized();
     }
     // Read the state before the log, so "finished" never comes with a partial log.
     let running = RUNNING.load(Ordering::Acquire);
@@ -122,7 +118,7 @@ async fn report(State(state): State<AppState>, headers: HeaderMap) -> Response {
 
 async fn cancel(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if !authorized(&headers, &state.token) {
-        return denied();
+        return unauthorized();
     }
     CANCEL.store(true, Ordering::Release);
     StatusCode::NO_CONTENT.into_response()

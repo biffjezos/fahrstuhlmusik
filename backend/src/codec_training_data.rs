@@ -175,7 +175,11 @@ fn parse_container(path: &Path) -> Result<(ContainerHeader, Vec<Vec<[u16; CODEBO
             let mut frame = [0u16; CODEBOOKS];
             for (book, value) in frame.iter_mut().enumerate() {
                 let cursor = (book * segment.frame_count + frame_index) * 2;
-                *value = u16::from_le_bytes([payload[cursor], payload[cursor + 1]]);
+                let bytes = payload
+                    .get(cursor..cursor + 2)
+                    .and_then(|bytes| bytes.try_into().ok())
+                    .ok_or_else(|| anyhow!("Token payload is truncated."))?;
+                *value = u16::from_le_bytes(bytes);
                 if *value >= CODEBOOK_SIZE {
                     return Err(anyhow!("Codebook index exceeds vocabulary."));
                 }
@@ -299,41 +303,38 @@ pub fn prepare(
             let final_chunk = start + chunk.len() == total_frames;
             let mut input_ids = Vec::with_capacity(chunk.len() + 1);
             let mut labels = Vec::with_capacity(chunk.len() + 1);
-            let mut loss_mask = vec![1u8; chunk.len() + 1];
+            // Next-frame prediction within the chunk only; the final frame's
+            // next target is EOS, retained as an explicit supervised target.
+            let mut loss_mask = vec![1u8; chunk.len()];
+            loss_mask.push(0);
             let attention_mask = vec![1u8; chunk.len() + 1];
             input_ids.push([BOS_TOKEN; CODEBOOKS]);
             input_ids.extend_from_slice(chunk);
             labels.extend_from_slice(chunk);
             labels.push([EOS_TOKEN; CODEBOOKS]);
-            // Next-frame prediction within the chunk only; the final frame's
-            // next target is EOS, retained as an explicit supervised target.
-            loss_mask[chunk.len()] = 0;
             let chunk_end = start + chunk.len();
-            let overlapping_segments: Vec<usize> = segments
+            let overlapping: Vec<_> = segments
                 .iter()
-                .enumerate()
-                .filter(|(index, segment)| {
-                    let segment_start = boundaries[*index] as usize;
-                    segment_start + segment.len() > start && segment_start < chunk_end
+                .zip(&boundaries)
+                .zip(&scales)
+                .filter(|((segment, &first), _)| {
+                    let first = first as usize;
+                    first + segment.len() > start && first < chunk_end
                 })
-                .map(|(index, _)| index)
                 .collect();
-            let local_boundaries = overlapping_segments
+            let local_boundaries = overlapping
                 .iter()
-                .map(|&index| (boundaries[index] as usize).saturating_sub(start) as u32)
+                .map(|((_, &first), _)| (first as usize).saturating_sub(start) as u32)
                 .collect();
-            let segment_start_frames = overlapping_segments
+            let segment_start_frames = overlapping
                 .iter()
-                .map(|&index| u64::from(boundaries[index]))
+                .map(|((_, &first), _)| u64::from(first))
                 .collect();
-            let segment_frame_counts = overlapping_segments
+            let segment_frame_counts = overlapping
                 .iter()
-                .map(|&index| segments[index].len() as u32)
+                .map(|((segment, _), _)| segment.len() as u32)
                 .collect();
-            let local_scales = overlapping_segments
-                .iter()
-                .map(|&index| scales[index])
-                .collect();
+            let local_scales = overlapping.iter().map(|(_, &scale)| scale).collect();
             examples.push(TrainingExample {
                 schema_version: SCHEMA_VERSION,
                 architecture_id: crate::generator_architecture::ARCHITECTURE_ID,
@@ -433,7 +434,7 @@ fn hex_digest(path: &Path) -> Result<String> {
         if n == 0 {
             break;
         }
-        hasher.update(&buffer[..n]);
+        hasher.update(buffer.get(..n).unwrap_or_default());
     }
     Ok(hasher
         .finalize()

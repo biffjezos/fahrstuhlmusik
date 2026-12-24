@@ -347,35 +347,35 @@ pub fn assign_splits(
         })
     });
 
-    let targets = [
-        items.len() as f64 * train_ratio,
-        items.len() as f64 * validation_ratio,
-        items.len() as f64 * test_ratio,
+    // Per split: its target size, what it holds so far and its name.
+    let total = items.len() as f64;
+    let mut splits = [
+        (total * train_ratio, 0usize, DatasetSplit::Train),
+        (total * validation_ratio, 0, DatasetSplit::Validation),
+        (total * test_ratio, 0, DatasetSplit::Test),
     ];
-    let splits = [
-        DatasetSplit::Train,
-        DatasetSplit::Validation,
-        DatasetSplit::Test,
-    ];
-    let mut counts = [0usize; 3];
     let mut assignments = vec![DatasetSplit::Train; items.len()];
 
     for (group_index, (_, indices)) in ordered.iter().enumerate() {
-        let selected = if group_index < 3 {
-            group_index
+        // The first three groups fill the three splits; later groups go to
+        // the split that is furthest below its target, the earlier one on a tie.
+        let chosen = if group_index < 3 {
+            splits.get_mut(group_index)
         } else {
-            (0..3)
-                .max_by(|a, b| {
-                    let deficit_a = targets[*a] - counts[*a] as f64;
-                    let deficit_b = targets[*b] - counts[*b] as f64;
-                    deficit_a.total_cmp(&deficit_b).then_with(|| b.cmp(a))
-                })
-                .unwrap()
+            splits
+                .iter_mut()
+                .rev()
+                .max_by(|a, b| (a.0 - a.1 as f64).total_cmp(&(b.0 - b.1 as f64)))
+        };
+        let Some((_, count, split)) = chosen else {
+            continue;
         };
         for index in indices {
-            assignments[*index] = splits[selected];
+            if let Some(assignment) = assignments.get_mut(*index) {
+                *assignment = *split;
+            }
         }
-        counts[selected] += indices.len();
+        *count += indices.len();
     }
 
     for (item, split) in items.iter_mut().zip(assignments) {

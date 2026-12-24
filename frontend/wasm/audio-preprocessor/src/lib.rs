@@ -31,12 +31,13 @@ pub fn spectrogram(
 
         let start = frame * hop_size;
 
-        for i in 0..window_size {
+        let window = samples.iter().skip(start);
+        for (i, (value, sample)) in buffer.iter_mut().zip(window).enumerate() {
             let hann = 0.5
                 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / (window_size - 1) as f32).cos();
 
-            buffer[i] = Complex {
-                re: samples[start + i] * hann,
+            *value = Complex {
+                re: sample * hann,
                 im: 0.0,
             };
         }
