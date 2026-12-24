@@ -5,6 +5,7 @@ use crate::codec_training_data::TrainingExample;
 use anyhow::{anyhow, Context, Result};
 use hmmly_ml_audio::{
     artifact::{self, MusicTransformer},
+    config::CODEBOOKS,
     train::{self, Data, Event, Example, RunEnd, Settings, TrainEngine},
 };
 use serde_json::{json, Value};
@@ -143,10 +144,18 @@ pub(crate) fn run(
 ) -> Result<RunEnd> {
     let started = Instant::now();
     let total = data.train.len();
+    // Every step takes one example; the speed is told in codec tokens.
+    let example_tokens =
+        data.train.iter().map(|e| e.input.len()).sum::<usize>() * CODEBOOKS / total.max(1);
+    // Set before every step, so that checkpoints and validation do not count.
+    let step_started = Cell::new(Instant::now());
+    let mut step_time = Duration::ZERO;
+    let mut steps_timed = 0u32;
     let current = Cell::new(Settings::default().updated(settings().unwrap_or_default()));
     let progress = RefCell::new(json!({
         "device": "cuda", "completed_steps": 0, "total_steps": null,
         "checkpoint_step": null, "loss": null, "validation_loss": null,
+        "steps_per_epoch": total,
     }));
     let send = |state: &str| {
         let mut status = progress.borrow().clone();
@@ -189,6 +198,7 @@ pub(crate) fn run(
                         .get()
                         .updated(settings().unwrap_or_else(|| current.get())),
                 );
+                step_started.set(Instant::now());
                 current.get()
             },
             &cancel,
@@ -198,19 +208,28 @@ pub(crate) fn run(
                         epoch, done, loss, ..
                     } => {
                         last_in_epoch = done == total;
+                        let seconds = step_started.get().elapsed().as_secs_f64();
+                        step_time += step_started.get().elapsed();
+                        steps_timed += 1;
                         {
+                            let completed = (epoch as usize - 1) * total + done;
+                            let all = current.get().epochs as usize * total;
+                            let mean = step_time.as_secs_f64() / f64::from(steps_timed);
                             let mut p = progress.borrow_mut();
+                            set_field(&mut p, "step_seconds", json!(seconds));
+                            set_field(
+                                &mut p,
+                                "tokens_per_second",
+                                json!(example_tokens as f64 / seconds.max(1e-9)),
+                            );
+                            set_field(
+                                &mut p,
+                                "eta_seconds",
+                                json!(mean * all.saturating_sub(completed) as f64),
+                            );
                             set_field(&mut p, "epoch", json!(epoch));
-                            set_field(
-                                &mut p,
-                                "completed_steps",
-                                json!((epoch as usize - 1) * total + done),
-                            );
-                            set_field(
-                                &mut p,
-                                "total_steps",
-                                json!(current.get().epochs as usize * total),
-                            );
+                            set_field(&mut p, "completed_steps", json!(completed));
+                            set_field(&mut p, "total_steps", json!(all));
                             set_field(&mut p, "loss", json!(loss));
                         }
                         send("running");

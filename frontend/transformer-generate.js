@@ -2,6 +2,7 @@
 // the song as one WAV file.
 import { request, blobRequest, save } from "./http.js?v=dev";
 import { fill } from "./ui.js?v=dev";
+import { duration, gpuTiles, number, tiles } from "./metrics.js?v=dev";
 
 const element = (id) => document.getElementById(id);
 
@@ -61,7 +62,19 @@ async function follow(id) {
       element("transformerSave").disabled = false;
       await play(blob);
     }
+    const load = report.state === "running" ? await gpuTiles() : [];
     if (id !== job) return;
+    tiles(element("transformerGenerateMetrics"), [
+      ["STATE", report.state],
+      ["AUDIO MADE", duration(report.seconds)],
+      ["FRAMES", number(report.frames)],
+      ["TOKENS / S", number(report.tokens_per_second)],
+      ["SPEED", report.realtime_factor ? `${number(report.realtime_factor, 2)} × real time` : null],
+      ["ELAPSED", duration(report.elapsed_seconds)],
+      ["SEED", report.seed],
+      ["MATRIX MATH", report.matmul],
+      ...load,
+    ]);
     const made = `${Math.floor(report.seconds)} s`;
     if (report.state === "running") {
       status.textContent = `Generating… ${made} ready. Seed ${report.seed}.`;
@@ -105,6 +118,7 @@ element("transformerGenerate").addEventListener("click", async () => {
   element("transformerSave").disabled = true;
   busy(true);
   status.textContent = "Starting…";
+  element("transformerGenerateMetrics").replaceChildren();
   try {
     const seed = element("transformerGenerationSeed").value.trim();
     const started = await request("/models/transformer/generate", { method: "POST", json: {

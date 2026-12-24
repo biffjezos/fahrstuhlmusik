@@ -66,9 +66,11 @@ $("train").addEventListener("click", async () => {
     const requests = Math.ceil(total / settings.batchSize);
     const size = Math.ceil(total / requests);
     let version = 0;
+    const began = performance.now();
+    const rate = () => Math.round(sent / Math.max(0.001, (performance.now() - began) / 1000)).toLocaleString("en");
     while (sent < total) {
       const next = Math.min(sent + size, total);
-      status("trainStatus", `Training… ${sent}/${total} frames.`);
+      status("trainStatus", `Training… ${sent}/${total} frames${sent ? ` · ${rate()} frames/s · model version ${version}` : ""}.`);
       const result = await request(`/training-sessions/${encodeURIComponent(session.training_session_id)}/frames`, {
         method: "POST",
         headers: { "Content-Type": "application/octet-stream" },
@@ -78,7 +80,7 @@ $("train").addEventListener("click", async () => {
       version = result.version;
       $("progress").style.width = `${Math.round(sent / total * 100)}%`;
     }
-    status("trainStatus", `Training complete · ${sent} frames · model version ${version}.`);
+    status("trainStatus", `Training complete · ${sent} frames · ${rate()} frames/s · model version ${version}.`);
     emit("modelschanged");
   } catch (error) {
     status("trainStatus", `Training failed after ${sent} frames: ${error.message}`, true);
@@ -93,13 +95,15 @@ $("generate").addEventListener("click", async () => {
   $("generate").disabled = true;
   try {
     status("generateStatus", "Generating…");
+    const began = performance.now();
     const { generationSeconds: seconds, temperature } = getSettings();
     const blob = await blobRequest("/generate", { method: "POST", json: { model_id: model, seconds, temperature } });
     URL.revokeObjectURL($("player").src);
     $("player").src = URL.createObjectURL(blob);
-    status("generateStatus", "Audio is ready.");
+    const took = ((performance.now() - began) / 1000).toFixed(1);
+    status("generateStatus", `Audio is ready: ${seconds} s made in ${took} s.`);
     // The browser may refuse to play by itself; the player stays usable.
-    await $("player").play().catch(() => status("generateStatus", "Audio is ready. Press play."));
+    await $("player").play().catch(() => status("generateStatus", `Audio is ready: ${seconds} s made in ${took} s. Press play.`));
   } catch (error) {
     status("generateStatus", `Generation failed: ${error.message}`, true);
   } finally {

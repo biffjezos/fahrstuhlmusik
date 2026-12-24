@@ -45,11 +45,43 @@ fn parse_gpu(line: &str) -> Option<Gpu> {
     })
 }
 
-/// The first GPU, as reported by the driver.
-pub fn detect_gpu() -> Option<Gpu> {
+/// What the first GPU is doing now. A value the driver does not report is
+/// left out.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct GpuLoad {
+    pub utilization_percent: Option<f64>,
+    pub memory_used_bytes: Option<u64>,
+    pub memory_total_bytes: Option<u64>,
+    pub temperature_celsius: Option<f64>,
+    pub power_watts: Option<f64>,
+}
+
+fn parse_load(line: &str) -> GpuLoad {
+    let mut fields = line
+        .split(',')
+        .map(|field| field.trim().parse::<f64>().ok());
+    let mut next = || fields.next().flatten();
+    let utilization_percent = next();
+    let mebibytes = |value: Option<f64>| value.map(|v| (v as u64) << 20);
+    GpuLoad {
+        utilization_percent,
+        memory_used_bytes: mebibytes(next()),
+        memory_total_bytes: mebibytes(next()),
+        temperature_celsius: next(),
+        power_watts: next(),
+    }
+}
+
+pub fn gpu_load() -> Option<GpuLoad> {
+    let line = query_gpu("utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw")?;
+    Some(parse_load(&line))
+}
+
+/// One `nvidia-smi` query of the first GPU.
+fn query_gpu(fields: &str) -> Option<String> {
     let output = Command::new("nvidia-smi")
         .args([
-            "--query-gpu=name,memory.total,memory.free",
+            &format!("--query-gpu={fields}"),
             "--format=csv,noheader,nounits",
         ])
         .output()
@@ -57,7 +89,17 @@ pub fn detect_gpu() -> Option<Gpu> {
     if !output.status.success() {
         return None;
     }
-    parse_gpu(String::from_utf8_lossy(&output.stdout).lines().next()?)
+    Some(
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .next()?
+            .to_owned(),
+    )
+}
+
+/// The first GPU, as reported by the driver.
+pub fn detect_gpu() -> Option<Gpu> {
+    parse_gpu(&query_gpu("name,memory.total,memory.free")?)
 }
 
 fn usable(gpu: &Gpu) -> u64 {
@@ -113,6 +155,16 @@ pub fn report() -> Result<Capabilities> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_load_and_leaves_out_what_is_not_reported() {
+        let load = parse_load("98, 6100, 8192, 71, [N/A]");
+        assert_eq!(load.utilization_percent, Some(98.0));
+        assert_eq!(load.memory_used_bytes, Some(6100 << 20));
+        assert_eq!(load.memory_total_bytes, Some(8192 << 20));
+        assert_eq!(load.temperature_celsius, Some(71.0));
+        assert_eq!(load.power_watts, None);
+    }
 
     fn gpu(gigabytes: u64) -> Gpu {
         parse_gpu(&format!(

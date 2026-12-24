@@ -26,6 +26,7 @@ use hmmly_compute_cuda::CudaRuntime;
 use hmmly_ml_audio::{
     artifact::{self, MusicTransformer},
     codec::{EncodecDecoder, SEGMENT_FRAMES},
+    config::CODEBOOKS,
     generate::{generate, Engine, GenerateOptions, MAX_SECONDS, MAX_TEMPERATURE, MIN_TEMPERATURE},
     model::Frame,
 };
@@ -71,6 +72,12 @@ struct Output {
     samples: u64,
     ahead: usize,
     idle: Duration,
+    frames: usize,
+    /// Since generation began, and how much of that was spent waiting for the
+    /// listener; the speed leaves the waiting out.
+    started: Instant,
+    waited: Duration,
+    matmul: &'static str,
 }
 
 impl Output {
@@ -87,11 +94,22 @@ impl Output {
     }
 
     fn status(&self, state: &str, seed: u64, error: Option<String>) -> Result<()> {
+        let seconds = self.samples as f64 / f64::from(SAMPLE_RATE);
+        let busy = self
+            .started
+            .elapsed()
+            .saturating_sub(self.waited)
+            .as_secs_f64();
+        let rate = |amount: f64| (self.frames > 0 && busy > 0.0).then(|| amount / busy);
         transformer::write_json(
             &self.directory.join("status.json"),
             &json!({
                 "state": state, "seed": seed, "segments": self.segments,
-                "seconds": self.samples as f64 / f64::from(SAMPLE_RATE), "error": error,
+                "seconds": seconds, "error": error, "frames": self.frames,
+                "elapsed_seconds": self.started.elapsed().as_secs_f64(),
+                "tokens_per_second": rate((self.frames * CODEBOOKS) as f64),
+                "realtime_factor": rate(seconds),
+                "matmul": self.matmul,
             }),
         )
     }
@@ -105,7 +123,8 @@ impl Output {
     }
 
     /// Wait until the listener is close enough, then drop what was heard.
-    fn keep_pace(&self) -> Result<()> {
+    fn keep_pace(&mut self) -> Result<()> {
+        let began = Instant::now();
         let mut seen = (self.fetched(), Instant::now());
         while !self.cancel_requested() && self.segments >= self.fetched() + self.ahead {
             let fetched = self.fetched();
@@ -116,6 +135,7 @@ impl Output {
             }
             std::thread::sleep(Duration::from_millis(20).min(self.idle));
         }
+        self.waited += began.elapsed();
         if let Some(old) = self.segments.checked_sub(self.ahead + 2) {
             let _ = fs::remove_file(self.directory.join(format!("segment-{old}.wav")));
         }
@@ -137,6 +157,7 @@ fn produce(
     let mut joiner = Joiner::new(engine.model().decode_scale())?;
     let mut waiting: Vec<Frame> = Vec::new();
     let mut failure = None;
+    output.started = Instant::now();
     let cancel = AtomicBool::new(false);
     generate(engine, options, &cancel, |frames| {
         waiting.extend_from_slice(frames);
@@ -145,6 +166,7 @@ fn produce(
                 let segment: Vec<Frame> = waiting.drain(..SEGMENT_FRAMES).collect();
                 let audio = joiner.push(&decode(&segment)?)?;
                 output.write(&audio)?;
+                output.frames += SEGMENT_FRAMES;
                 output.status("running", options.seed, None)?;
                 if options.seconds == 0 {
                     output.keep_pace()?;
@@ -188,7 +210,9 @@ fn run(model_path: &FsPath, options: GenerateOptions, output: &mut Output) -> Re
     ))?;
     let runtime = CudaRuntime::new(0)?;
     let decoder = CudaEncodecDecoder::new(&runtime, &decoder)?;
-    let mut engine = CudaEngine::with_matmul(&runtime, &model, Matmul::best(&runtime)?)?;
+    let matmul = Matmul::best(&runtime)?;
+    output.matmul = matmul.name();
+    let mut engine = CudaEngine::with_matmul(&runtime, &model, matmul)?;
     produce(
         &mut engine,
         |frames| {
@@ -308,6 +332,10 @@ async fn start(
         samples: 0,
         ahead: AHEAD,
         idle: IDLE,
+        frames: 0,
+        started: Instant::now(),
+        waited: Duration::ZERO,
+        matmul: "",
     };
     // Only the newest song is kept; the client saves what it wants to keep.
     let prepared = (|| -> Result<()> {
@@ -441,6 +469,10 @@ mod tests {
             samples: 0,
             ahead: 2,
             idle: Duration::from_millis(100),
+            frames: 0,
+            started: Instant::now(),
+            waited: Duration::ZERO,
+            matmul: "",
         };
         fs::create_dir_all(&output.directory).unwrap();
         produce(
