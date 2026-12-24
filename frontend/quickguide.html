@@ -25,7 +25,7 @@
       <li>Copy <code>vast/template.env</code> into the template. Replace the API token and GitHub Pages origin placeholders.</li>
       <li>Start the instance and copy the temporary HTTPS URL printed by the Cloudflare tunnel.</li>
     </ol>
-    <p>Required settings: <code>PORT=8080</code>, <code>DATA_DIR=/app/data</code>, <code>API_TOKEN</code> (at least 32 characters; the server does not start without it), <code>ALLOWED_ORIGIN</code>, <code>CLOUDFLARE_TUNNEL=quick</code>, <code>CODEC_DEVICE=cuda</code>, <code>CODEC_PYTHON=/opt/venv/bin/python</code>.</p>
+    <p>Required settings: <code>PORT=8080</code>, <code>DATA_DIR=/app/data</code>, <code>API_TOKEN</code> (at least 32 characters; the server does not start without it), <code>ALLOWED_ORIGIN</code>, <code>CLOUDFLARE_TUNNEL=quick</code>.</p>
   </div>
   <div class="panel mt-3">
     <h2>2. Connect the app</h2>
@@ -55,7 +55,7 @@
   </div>
   <div class="panel mt-3">
     <h2>Important limitations</h2>
-    <p>Full-Song training is still an experimental transitional Python worker. A successful frontend or image build does not prove that training works on a Vast.ai GPU. Start with a short GPU smoke run before committing to a long experiment. This guide does not cover music generation.</p>
+    <p>Full-Song training runs on the GPU and has not been run on a real card yet. A successful build does not prove that training works on a Vast.ai GPU. Start with a short GPU smoke run before committing to a long experiment. This guide does not cover music generation.</p>
   </div>
 </main>
 </body>
