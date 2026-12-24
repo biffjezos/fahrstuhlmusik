@@ -4,13 +4,54 @@ use anyhow::{Error, Result};
 use hmmly_audio::{encodec::Joiner, wav, Planar};
 use hmmly_ml_audio::{
     codec::SEGMENT_FRAMES,
+    config::CODEBOOKS,
     generate::{generate, Engine, GenerateOptions},
     model::Frame,
 };
-use std::{ops::ControlFlow, sync::atomic::AtomicBool};
+use serde::Serialize;
+use std::{ops::ControlFlow, sync::atomic::AtomicBool, time::Duration};
 
 /// Sample rate of the audio the decoder makes.
 pub const SAMPLE_RATE: u32 = 48_000;
+
+/// The publisher's EnCodec weights; `hmmly-ml` accepts only this file. The
+/// server image (`backend/Dockerfile`) downloads the same one.
+pub const CODEC_URL: &str =
+    "https://huggingface.co/facebook/encodec_48khz/resolve/main/model.safetensors";
+
+/// How far a song is and how fast it is being made.
+#[derive(Serialize)]
+pub struct Report {
+    pub frames: usize,
+    /// Audio made so far.
+    pub seconds: f64,
+    pub elapsed_seconds: f64,
+    pub tokens_per_second: Option<f64>,
+    pub realtime_factor: Option<f64>,
+}
+
+impl Report {
+    /// `waited` is the part of `elapsed` spent waiting for the listener; the
+    /// speed leaves it out.
+    #[must_use]
+    pub fn new(frames: usize, samples: u64, elapsed: Duration, waited: Duration) -> Self {
+        let seconds = samples as f64 / f64::from(SAMPLE_RATE);
+        let busy = elapsed.saturating_sub(waited).as_secs_f64();
+        let rate = |amount: f64| (frames > 0 && busy > 0.0).then(|| amount / busy);
+        Self {
+            frames,
+            seconds,
+            elapsed_seconds: elapsed.as_secs_f64(),
+            tokens_per_second: rate((frames * CODEBOOKS) as f64),
+            realtime_factor: rate(seconds),
+        }
+    }
+}
+
+/// The decoder's two channels as audio.
+pub fn stereo([left, right]: [Vec<f32>; 2]) -> Result<Planar> {
+    Ok(Planar::from_channels(vec![left, right])?)
+}
 
 /// The most frequent tokens to sample from, when the client names none.
 pub const DEFAULT_TOP_K: usize = 250;
@@ -68,4 +109,25 @@ pub fn render(
         let _ = play(&tail, made)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hmmly_ml_audio::codec::WEIGHTS_SHA256;
+
+    #[test]
+    fn the_server_image_downloads_the_same_weights() {
+        let image = include_str!("../../Dockerfile");
+        assert!(image.contains(CODEC_URL) && image.contains(WEIGHTS_SHA256));
+    }
+
+    #[test]
+    fn speed_leaves_the_waiting_out() {
+        let second = Duration::from_secs(1);
+        let report = Report::new(150, u64::from(SAMPLE_RATE), 3 * second, second);
+        assert_eq!(report.seconds, 1.0);
+        assert_eq!(report.tokens_per_second, Some(300.0));
+        assert_eq!(report.realtime_factor, Some(0.5));
+    }
 }

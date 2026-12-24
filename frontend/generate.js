@@ -5,10 +5,6 @@ import { $, fill, invalid, keepOnChange, on, status } from "./ui.js?v=dev";
 import { duration, gpuTiles, number, tiles } from "./metrics.js?v=dev";
 import { browserSong } from "./browser-song.js?v=dev";
 
-// Frames of audio per second, and tokens in one frame.
-const FRAME_RATE = 150;
-const CODEBOOKS = 4;
-
 // Where a song can be made, and on what. `missing` says why one cannot.
 const here = () => $("generateLocation").value === "browser";
 const BACKENDS = {
@@ -191,7 +187,7 @@ async function follow(id) {
     const load = report.state === "running" ? await gpuTiles("generate") : [];
     if (id !== job) return;
     showReport(report, load);
-    const made = `${Math.floor(report.seconds)} s`;
+    const made = duration(report.seconds);
     if (report.state === "running") {
       status("transformerGenerateStatus", `Generating… ${made} ready. Seed ${report.seed}.`);
       timer = setTimeout(() => follow(id), 1000);
@@ -235,32 +231,23 @@ async function generateHere(model, seconds, temperature) {
     const bytes = await (file ?? await blobRequest(`/models/${encodeURIComponent(model)}/file`, { server: "generate" })).arrayBuffer();
     const seed = Number($("generateSeed").value.trim() || crypto.getRandomValues(new Uint32Array(1))[0]);
     songName = `${file ? file.name.replace(/\.safetensors$/i, "") : model}-${seed}`;
-    const began = performance.now();
     let playing = Promise.resolve();
     let report = { state: "running", seed, frames: 0, seconds: 0 };
-    const update = (changes) => {
-      const elapsed = (performance.now() - began) / 1000;
-      report = { ...report, ...changes, elapsed_seconds: elapsed };
-      report.seconds = report.frames / FRAME_RATE;
-      report.tokens_per_second = report.frames ? report.frames * CODEBOOKS / elapsed : null;
-      report.realtime_factor = report.frames ? report.seconds / elapsed : null;
-      showReport(report);
-    };
-    stopHere = browserSong(bytes, { seconds, temperature, seed }, (wav, frames) => {
+    showReport(report);
+    stopHere = browserSong(bytes, { seconds, temperature, seed }, (wav, made) => {
       segments.push(wav);
-      update({ frames });
-      status("transformerGenerateStatus", `Generating here… ${Math.floor(report.seconds)} s ready. Seed ${seed}.`);
+      report = { ...report, ...made };
+      showReport(report);
+      status("transformerGenerateStatus", `Generating here… ${duration(report.seconds)} ready. Seed ${seed}.`);
       buttons();
       playing = playing.then(() => play(wav)).catch((error) => status("transformerGenerateStatus", `Could not play: ${error.message}`, true));
-    }, (error) => {
+    }, (error, stopped) => {
       stopHere = null;
-      const stopped = error === undefined && report.frames < seconds * FRAME_RATE;
-      update({ state: error ? "failed" : stopped ? "cancelled" : "completed" });
+      showReport({ ...report, state: error ? "failed" : stopped ? "cancelled" : "completed" });
       status("transformerGenerateStatus", error ? `Generation failed: ${error}`
-        : `${stopped ? "Stopped" : "Done"}: ${Math.floor(report.seconds)} s. Seed ${seed}.`, !!error);
+        : `${stopped ? "Stopped" : "Done"}: ${duration(report.seconds)}. Seed ${seed}.`, !!error);
       finished();
     });
-    update({});
   } catch (error) {
     status("transformerGenerateStatus", `Generation failed: ${error.message}`, true);
     finished();

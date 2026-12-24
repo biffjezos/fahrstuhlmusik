@@ -22,13 +22,12 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use fahrstuhlmusik_song::{render, wav_bytes, DEFAULT_TOP_K, SAMPLE_RATE};
+use fahrstuhlmusik_song::{render, stereo, wav_bytes, Report, DEFAULT_TOP_K};
 use hmmly_audio::Planar;
 use hmmly_compute_cuda::CudaRuntime;
 use hmmly_ml_audio::{
     artifact::{self, MusicTransformer},
     codec::EncodecDecoder,
-    config::CODEBOOKS,
     generate::{Engine, GenerateOptions, MAX_SECONDS, MAX_TEMPERATURE, MIN_TEMPERATURE},
     model::Frame,
 };
@@ -91,21 +90,20 @@ impl Output {
     }
 
     fn status(&self, state: &str, seed: u64, error: Option<String>) -> Result<()> {
-        let seconds = self.samples as f64 / f64::from(SAMPLE_RATE);
-        let busy = self
-            .started
-            .elapsed()
-            .saturating_sub(self.waited)
-            .as_secs_f64();
-        let rate = |amount: f64| (self.frames > 0 && busy > 0.0).then(|| amount / busy);
+        let report = Report::new(
+            self.frames,
+            self.samples,
+            self.started.elapsed(),
+            self.waited,
+        );
         transformer::write_json(
             &self.directory.join("status.json"),
             &json!({
                 "state": state, "seed": seed, "segments": self.segments,
-                "seconds": seconds, "error": error, "frames": self.frames,
-                "elapsed_seconds": self.started.elapsed().as_secs_f64(),
-                "tokens_per_second": rate((self.frames * CODEBOOKS) as f64),
-                "realtime_factor": rate(seconds),
+                "seconds": report.seconds, "error": error, "frames": report.frames,
+                "elapsed_seconds": report.elapsed_seconds,
+                "tokens_per_second": report.tokens_per_second,
+                "realtime_factor": report.realtime_factor,
                 "matmul": self.matmul,
             }),
         )
@@ -199,10 +197,7 @@ fn run(model_path: &FsPath, options: GenerateOptions, output: &mut Output) -> Re
     let mut engine = CudaEngine::with_matmul(&runtime, &model, matmul)?;
     produce(
         &mut engine,
-        |frames| {
-            let [left, right] = decoder.decode_segment(frames)?;
-            Ok(Planar::from_channels(vec![left, right])?)
-        },
+        |frames| stereo(decoder.decode_segment(frames)?),
         options,
         output,
     )
