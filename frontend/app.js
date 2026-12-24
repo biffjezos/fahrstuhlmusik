@@ -85,7 +85,7 @@ function serverFields(server) {
     if (foreign) return show("This is another server. Enter its API token.", "Not connected", true);
     show("Testing the connection…", "Checking…");
     try {
-      const health = await request("/healthz", { server });
+      const health = await request("/health", { server });
       // An authorized route: a wrong token is found here.
       const capabilities = await request("/capabilities", { server });
       if (current !== attempt) return;

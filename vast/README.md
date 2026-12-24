@@ -1,6 +1,6 @@
 # Vast.ai GPU deployment
 
-1. Build and publish the backend image from `backend/Dockerfile`. Use the tag `build-<short commit ID>` of the successful "Build and publish" run; the app and `/healthz` show the same ID.
+1. Build and publish the backend image from `backend/Dockerfile`. Use the tag `build-<short commit ID>` of the successful "Build and publish" run; the app and `/health` show the same ID.
 2. Create a Vast.ai template using the published image.
 3. Select an NVIDIA CUDA-capable GPU and enable the NVIDIA runtime.
 4. Expose TCP port `8080`.
