@@ -6,9 +6,15 @@ const element = (id) => document.getElementById(id);
 const status = element("fullSongGenerateStatus");
 // Every segment is a 16-bit stereo WAV with this header length.
 const HEADER_BYTES = 44;
+// A continuous song is fetched this many seconds ahead of what plays, and
+// "Save song" holds its last hour (a segment is 0.99 s).
+const LEAD_SECONDS = 30;
+const KEPT_SEGMENTS = 3637;
 
 let job = null;
 let segments = [];
+let fetched = 0;
+let continuous = false;
 let audio = null;
 let playAt = 0;
 let timer = null;
@@ -43,10 +49,13 @@ async function follow(id) {
   if (id !== job) return;
   try {
     const report = await request(`/models/full-song/generation-jobs/${id}`);
-    while (segments.length < report.segments && id === job) {
-      const blob = await blobRequest(`/models/full-song/generation-jobs/${id}/segments/${segments.length}`);
+    const due = () => !continuous || report.state !== "running" || playAt - audio.currentTime < LEAD_SECONDS;
+    while (fetched < report.segments && id === job && due()) {
+      const blob = await blobRequest(`/models/full-song/generation-jobs/${id}/segments/${fetched}`);
       if (id !== job) return;
+      fetched += 1;
       segments.push(blob);
+      if (segments.length > KEPT_SEGMENTS) segments.shift();
       element("fullSongSave").disabled = false;
       await play(blob);
     }
@@ -85,6 +94,8 @@ element("fullSongGenerate").addEventListener("click", async () => {
   clearTimeout(timer);
   job = null;
   segments = [];
+  fetched = 0;
+  continuous = element("fullSongContinuous").checked;
   await audio?.close();
   // Opened on the click, so that the browser allows sound.
   audio = new AudioContext({ sampleRate: 48000 });
@@ -96,7 +107,7 @@ element("fullSongGenerate").addEventListener("click", async () => {
     const seed = element("fullSongGenerationSeed").value.trim();
     const started = await request("/models/full-song/generate", { method: "POST", json: {
       model_id: element("fullSongGenerateModel").value.trim(),
-      seconds: element("fullSongContinuous").checked ? 0 : Number(element("fullSongSeconds").value),
+      seconds: continuous ? 0 : Number(element("fullSongSeconds").value),
       temperature: Number(element("fullSongTemperature").value),
       ...(seed ? { seed: Number(seed) } : {}),
     } });

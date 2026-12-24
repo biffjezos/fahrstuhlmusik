@@ -25,7 +25,7 @@ The template's `ALLOWED_ORIGIN` must exactly match the frontend origin, without 
 
 ## Full-Song generation
 
-The Full-Song panel generates from the model named there: a fixed length or continuously until stopped, at most one hour. The GPU samples the frames with `hmmly-ml`; its EnCodec decoder turns them into 48 kHz stereo audio on the CPU, one WAV segment at a time, so a slow CPU delays playback. The server keeps only the newest song: use **Save song**. API: `POST /models/full-song/generate`, `GET`/`POST` (cancel) `/models/full-song/generation-jobs/<job>`, `GET …/segments/<n>`. The image holds the `facebook/encodec_48khz` weights (`ENCODEC_WEIGHTS`), which carry their publisher's licence.
+The Full-Song panel generates from the model named there: a fixed length of at most one hour, or continuously until stopped. A continuous song is made about a minute ahead of what plays, **Save song** holds its last hour, and it stops by itself if the page has fetched nothing for ten minutes. The GPU samples the frames with `hmmly-ml`; its EnCodec decoder turns them into 48 kHz stereo audio on the CPU, one WAV segment at a time, so a slow CPU delays playback. The server keeps only the newest song: use **Save song**. API: `POST /models/full-song/generate`, `GET`/`POST` (cancel) `/models/full-song/generation-jobs/<job>`, `GET …/segments/<n>`. The image holds the `facebook/encodec_48khz` weights (`ENCODEC_WEIGHTS`), which carry their publisher's licence.
 
 ## Trainers
 

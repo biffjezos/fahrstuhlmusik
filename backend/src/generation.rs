@@ -1,6 +1,10 @@
 //! Full-Song generation: `hmmly-ml` samples frames on the GPU, its EnCodec
 //! decoder turns them into audio, and the job stores one WAV file per segment
 //! so that a song can be heard while it is being made.
+//!
+//! A continuous song has no end. It stays a little ahead of the listener, and
+//! segments already heard are removed, so it needs no more disk the longer it
+//! runs. If nobody fetches it any more, it stops and frees the GPU.
 use crate::{
     api_error, authorized,
     capabilities::{self, Work},
@@ -24,7 +28,7 @@ use hmmly_compute_cuda::CudaRuntime;
 use hmmly_ml_audio::{
     artifact::{self, FullSongModel},
     codec::{EncodecDecoder, SEGMENT_FRAMES},
-    generate::{generate, Engine, GenerateOptions, MAX_TEMPERATURE, MIN_TEMPERATURE},
+    generate::{generate, Engine, GenerateOptions, MAX_SECONDS, MAX_TEMPERATURE, MIN_TEMPERATURE},
     model::Frame,
 };
 use hmmly_ml_audio_cuda::CudaEngine;
@@ -36,10 +40,14 @@ use std::{
     ops::ControlFlow,
     path::{Path as FsPath, PathBuf},
     sync::atomic::AtomicBool,
+    time::{Duration, Instant},
 };
 
-/// The longest song, fixed or continuous. A continuous one stops here.
-const MAX_SECONDS: u32 = 3600;
+/// How many segments, about a second each, a continuous song is made ahead of
+/// the last one fetched.
+const AHEAD: usize = 60;
+/// A continuous song that nobody has fetched from for this long is stopped.
+const IDLE: Duration = Duration::from_secs(600);
 const SAMPLE_RATE: u32 = 48_000;
 /// The most frequent tokens to sample from, when the client names none.
 const DEFAULT_TOP_K: usize = 250;
@@ -56,6 +64,8 @@ struct Output {
     directory: PathBuf,
     segments: usize,
     samples: u64,
+    ahead: usize,
+    idle: Duration,
 }
 
 impl Output {
@@ -76,6 +86,31 @@ impl Output {
             "state": state, "seed": seed, "segments": self.segments,
             "seconds": self.samples as f64 / f64::from(SAMPLE_RATE), "error": error,
         }))
+    }
+
+    /// How many segments the client has fetched.
+    fn fetched(&self) -> usize {
+        fs::read_to_string(self.directory.join("fetched")).ok()
+            .and_then(|text| text.parse::<usize>().ok())
+            .map_or(0, |last| last + 1)
+    }
+
+    /// Wait until the listener is close enough, then drop what was heard.
+    fn keep_pace(&self) -> Result<()> {
+        let mut seen = (self.fetched(), Instant::now());
+        while !self.cancel_requested() && self.segments >= self.fetched() + self.ahead {
+            let fetched = self.fetched();
+            if fetched != seen.0 {
+                seen = (fetched, Instant::now());
+            } else if seen.1.elapsed() > self.idle {
+                fs::write(self.directory.join("cancel"), b"abandoned")?;
+            }
+            std::thread::sleep(Duration::from_millis(20).min(self.idle));
+        }
+        if let Some(old) = self.segments.checked_sub(self.ahead + 2) {
+            let _ = fs::remove_file(self.directory.join(format!("segment-{old}.wav")));
+        }
+        Ok(())
     }
 
     fn cancel_requested(&self) -> bool {
@@ -102,6 +137,9 @@ fn produce(
                 let audio = joiner.push(&decode(&segment)?)?;
                 output.write(&audio)?;
                 output.status("running", options.seed, None)?;
+                if options.seconds == 0 {
+                    output.keep_pace()?;
+                }
             }
             Ok(())
         })();
@@ -160,7 +198,7 @@ struct GenerateRequest {
 impl GenerateRequest {
     fn options(&self) -> Result<GenerateOptions> {
         if self.seconds > MAX_SECONDS || !(MIN_TEMPERATURE..=MAX_TEMPERATURE).contains(&self.temperature) {
-            return Err(anyhow!("Allowed: 0-{MAX_SECONDS} seconds (0 is continuous), temperature {MIN_TEMPERATURE}-{MAX_TEMPERATURE}."));
+            return Err(anyhow!("Allowed: up to {MAX_SECONDS} seconds, or 0 for continuous, temperature {MIN_TEMPERATURE}-{MAX_TEMPERATURE}."));
         }
         let top_k = self.top_k.unwrap_or(DEFAULT_TOP_K);
         if top_k > 1024 {
@@ -168,7 +206,7 @@ impl GenerateRequest {
         }
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         Ok(GenerateOptions {
-            seconds: if self.seconds == 0 { MAX_SECONDS } else { self.seconds },
+            seconds: self.seconds,
             temperature: self.temperature,
             top_k,
             // Below 2^53, so that the browser can repeat it exactly.
@@ -213,7 +251,7 @@ async fn start(
     let Some(lease) = GpuLease::acquire() else { return full_song::gpu_busy_response() };
     let jobs = jobs_dir(&s);
     let job_id = full_song::new_id("song");
-    let mut output = Output { directory: jobs.join(&job_id), segments: 0, samples: 0 };
+    let mut output = Output { directory: jobs.join(&job_id), segments: 0, samples: 0, ahead: AHEAD, idle: IDLE };
     // Only the newest song is kept; the client saves what it wants to keep.
     let prepared = (|| -> Result<()> {
         if jobs.exists() {
@@ -274,6 +312,12 @@ async fn segment(
         return denied();
     }
     let Some(directory) = job_dir(&s, &job_id) else { return full_song::invalid_id() };
+    // What a continuous song paces itself by.
+    if directory.is_dir() {
+        if let Err(error) = fs::write(directory.join("fetched"), index.to_string()) {
+            eprintln!("Cannot record the fetched segment: {error}");
+        }
+    }
     full_song::file_response(directory.join(format!("segment-{index}.wav")), "audio/wav").await
 }
 
@@ -303,7 +347,7 @@ mod tests {
         let receipt = neural_artifact::initialize(&root, "tiny", config, 3).unwrap();
         let model = load_model(FsPath::new(&receipt.artifact_path)).unwrap();
         let options = GenerateOptions { seconds: 2, temperature: 1.0, top_k: 50, seed: 9 };
-        let mut output = Output { directory: root.join("job"), segments: 0, samples: 0 };
+        let mut output = Output { directory: root.join("job"), segments: 0, samples: 0, ahead: 2, idle: Duration::from_millis(100) };
         fs::create_dir_all(&output.directory).unwrap();
         produce(&mut CpuEngine::new(&model), |frames| {
             assert_eq!(frames.len(), SEGMENT_FRAMES);
@@ -317,6 +361,23 @@ mod tests {
         let written = output.segments;
         produce(&mut CpuEngine::new(&model), |_| Ok(segment(1)), options, &mut output).unwrap();
         assert_eq!(output.segments, written);
+
+        // Continuous: it goes on as long as it is listened to, keeping only
+        // the newest segments, and stops once nobody fetches any more.
+        fs::remove_file(output.directory.join("cancel")).unwrap();
+        let endless = GenerateOptions { seconds: 0, ..options };
+        let fetched = output.directory.join("fetched");
+        let decoded = std::cell::Cell::new(written);
+        produce(&mut CpuEngine::new(&model), |_| {
+            if decoded.get() < 10 {
+                fs::write(&fetched, (decoded.get() - 1).to_string()).unwrap();
+            }
+            decoded.set(decoded.get() + 1);
+            Ok(segment(1))
+        }, endless, &mut output).unwrap();
+        assert!(output.segments > 10 && output.cancel_requested());
+        assert!(!output.directory.join("segment-0.wav").exists());
+        assert!(output.directory.join(format!("segment-{}.wav", output.segments - 2)).exists());
         fs::remove_dir_all(root).unwrap();
     }
 }
