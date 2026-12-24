@@ -15,9 +15,9 @@ subtle = "2.6"
 safetensors = "0.8"
 anyhow = "1"
 hound = "3.5"
-hmmly-ml-audio = { git = "https://github.com/biffjezos/hmmly-ml", rev = "fcb2ed0ab3e174a5ad0c70b55bd2914c8866aa03" }
-hmmly-ml-audio-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "fcb2ed0ab3e174a5ad0c70b55bd2914c8866aa03" }
-hmmly-compute-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "fcb2ed0ab3e174a5ad0c70b55bd2914c8866aa03" }
+hmmly-ml-audio = { git = "https://github.com/biffjezos/hmmly-ml", rev = "30ea0be69e192e655d3b87a30ee2d8f3d9b0b98c" }
+hmmly-ml-audio-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "30ea0be69e192e655d3b87a30ee2d8f3d9b0b98c" }
+hmmly-compute-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "30ea0be69e192e655d3b87a30ee2d8f3d9b0b98c" }
 hmmly-audio = { git = "https://github.com/biffjezos/hmmly-media", rev = "372472585c42cd9543f9ccd9a23ae81731912562", features = ["decode"] }
 
 cudarc = {
