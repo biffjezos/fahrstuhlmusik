@@ -3,15 +3,9 @@
 //! the job's progress events.
 use crate::http::SUBJECT;
 use anyhow::{anyhow, Context, Result};
-use axum::{
-    extract::{MatchedPath, Request},
-    http::{Method, StatusCode},
-    middleware::{from_fn, Next},
-    response::{IntoResponse, Response},
-    Router,
-};
+use axum::Router;
 use futures_executor::block_on;
-use hmmly_ml_server::{router, scope, Authenticator, Config, Services, SystemClock};
+use hmmly_ml_server::{read_router, scope, Authenticator, Config, Services, SystemClock};
 use hmmly_ml_session::{
     Action, EventKind, Job, JobId, JobKind, JobState, SessionError, SessionId, SessionStore,
     WorkerId, MAX_DETAIL_BYTES, MAX_LEASE_TTL_MS,
@@ -79,22 +73,6 @@ fn now_ms() -> u64 {
         })
 }
 
-/// What is served of the library's routes, to `GET` only.
-const READ_ROUTES: [&str; 2] = ["/v1/sessions/{session}/events", "/v1/jobs/{job}"];
-
-async fn read_only(request: Request, next: Next) -> Response {
-    let served = request.method() == Method::GET
-        && request
-            .extensions()
-            .get::<MatchedPath>()
-            .is_some_and(|path| READ_ROUTES.contains(&path.as_str()));
-    if served {
-        next.run(request).await
-    } else {
-        StatusCode::NOT_FOUND.into_response()
-    }
-}
-
 /// Shorten the longest text in `value` until it fits one event.
 fn fit(mut value: Value) -> String {
     fn longest(value: &mut Value) -> Option<&mut String> {
@@ -148,9 +126,8 @@ impl Jobs {
         })))
     }
 
-    /// The library's routes to read a job and its events. Its routes that
-    /// create, lease or change jobs and artifacts are not served: only this
-    /// server's own routes start and cancel work.
+    /// The library's routes to read a job and its events. Only this server's
+    /// own routes start and cancel work.
     pub(crate) fn routes(&self, auth: Arc<dyn Authenticator>) -> Result<Router> {
         let services = Services {
             sessions: self.0.sqlite.clone(),
@@ -163,7 +140,7 @@ impl Jobs {
             max_body_bytes: 1,
             max_events_per_request: EVENT_CAPACITY,
         };
-        Ok(router(services, config)?.route_layer(from_fn(read_only)))
+        Ok(read_router(services, config)?)
     }
 
     fn gate(&self) -> MutexGuard<'_, ()> {
@@ -180,15 +157,20 @@ impl Jobs {
 
     /// The newest run of a job name, and the number the next one would get.
     fn latest(&self, session: &str) -> Result<(Option<Job>, u32)> {
-        let mut latest = None;
-        let mut next = 1;
-        loop {
-            let id = JobId::parse(&scope(SUBJECT, &format!("{session}.{next}")))?;
-            let Some(job) = self.load(&id)? else {
-                return Ok((latest, next));
-            };
-            latest = Some(job);
-            next += 1;
+        let session = SessionId::parse(&scope(SUBJECT, session))?;
+        match block_on(self.0.sqlite.newest_job(&session)) {
+            Ok(job) => {
+                let number: u32 = job
+                    .id()
+                    .as_str()
+                    .rsplit_once('.')
+                    .context("A job has no run number.")?
+                    .1
+                    .parse()?;
+                Ok((Some(job), number + 1))
+            }
+            Err(SessionError::NotFound) => Ok((None, 1)),
+            Err(error) => Err(error.into()),
         }
     }
 
@@ -461,7 +443,11 @@ pub(crate) fn test_jobs(directory: &Path) -> Jobs {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::body::Body;
+    use axum::{
+        body::Body,
+        extract::Request,
+        http::{Method, StatusCode},
+    };
     use tower::ServiceExt;
 
     fn state(jobs: &Jobs, name: &str) -> String {
@@ -502,7 +488,7 @@ mod tests {
             (Method::POST, "/v1/worker/jobs/train.a.1/progress"),
             (Method::PUT, "/v1/artifacts/a/1"),
             (Method::GET, "/v1/artifacts/a/1"),
-            (Method::GET, "/healthz"),
+            (Method::GET, "/health"),
             (Method::PUT, "/v1/worker/jobs/train.a.1/artifacts/a/1"),
         ] {
             assert_eq!(

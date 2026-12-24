@@ -26,13 +26,13 @@ mod spectral_gpu;
 mod transformer_api;
 
 use crate::{
-    http::{origins_of, protected, ApiToken},
+    http::{origins_of, ApiToken},
     spectral_api::TrainingSession,
     spectral_gpu::GpuEngine,
 };
 use anyhow::{anyhow, Result};
 use axum::{extract::State, routing::get, Json, Router};
-use hmmly_ml_server::Authenticator;
+use hmmly_ml_server::{require_bearer, Authenticator};
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use tokio::sync::RwLock;
 use tower_http::{cors::CorsLayer, limit::RequestBodyLimitLayer};
@@ -72,7 +72,7 @@ fn api(auth: Arc<dyn Authenticator>, jobs: &jobs::Jobs) -> Result<Router<AppStat
         .merge(transformer_api::routes());
     Ok(Router::new()
         .route("/health", get(health))
-        .merge(protected(routes, auth))
+        .merge(require_bearer(routes, auth))
         .merge(library.with_state(())))
 }
 

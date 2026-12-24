@@ -2,15 +2,12 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use axum::{
-    extract::{Request, State},
-    http::{header::AUTHORIZATION, HeaderMap, HeaderValue, StatusCode},
-    middleware::{from_fn_with_state, Next},
+    http::{HeaderValue, StatusCode},
     response::{IntoResponse, Response},
-    Json, Router,
+    Json,
 };
 use hmmly_ml_server::{Authenticator, Principal, PrincipalKind, MAX_TOKEN_BYTES};
 use serde::Serialize;
-use std::sync::Arc;
 use subtle::ConstantTimeEq;
 
 /// Largest request body a handler reads.
@@ -67,8 +64,12 @@ impl ApiToken {
         value
             .filter(|token| token.chars().count() >= MIN_API_TOKEN_CHARS)
             .filter(|token| !PUBLISHED_API_TOKENS.contains(&token.as_str()))
+            // A request cannot carry anything else.
+            .filter(|token| {
+                token.len() <= MAX_TOKEN_BYTES && token.bytes().all(|b| b.is_ascii_graphic())
+            })
             .map(Self)
-            .ok_or_else(|| anyhow!("API_TOKEN must be a secret of your own with at least {MIN_API_TOKEN_CHARS} characters."))
+            .ok_or_else(|| anyhow!("API_TOKEN must be a secret of your own with at least {MIN_API_TOKEN_CHARS} characters, without spaces."))
     }
 }
 
@@ -81,44 +82,6 @@ impl Authenticator for ApiToken {
             kind: PrincipalKind::User,
         })
     }
-}
-
-/// The token of the only `Authorization: Bearer` header, within the library's
-/// length limit.
-fn bearer(headers: &HeaderMap) -> Option<&str> {
-    let mut values = headers.get_all(AUTHORIZATION).iter();
-    let value = values.next()?;
-    if values.next().is_some() {
-        return None;
-    }
-    value
-        .to_str()
-        .ok()?
-        .strip_prefix("Bearer ")
-        .filter(|token| token.len() <= MAX_TOKEN_BYTES)
-}
-
-async fn authenticate(
-    State(auth): State<Arc<dyn Authenticator>>,
-    request: Request,
-    next: Next,
-) -> Response {
-    let principal = match bearer(request.headers()) {
-        Some(token) => auth.authenticate(token).await,
-        None => None,
-    };
-    match principal {
-        Some(principal) if principal.kind == PrincipalKind::User => next.run(request).await,
-        _ => unauthorized(),
-    }
-}
-
-/// Every route of `routes` answers only to whom `auth` lets in.
-pub(crate) fn protected<S: Clone + Send + Sync + 'static>(
-    routes: Router<S>,
-    auth: Arc<dyn Authenticator>,
-) -> Router<S> {
-    routes.route_layer(from_fn_with_state(auth, authenticate))
 }
 
 /// The pages that may call the server: `ALLOWED_ORIGINS`, addresses separated
@@ -185,7 +148,9 @@ mod origin_tests {
 #[cfg(test)]
 mod auth_tests {
     use super::*;
-    use axum::{body::Body, routing::get};
+    use axum::{body::Body, http::header::AUTHORIZATION, routing::get, Router};
+    use hmmly_ml_server::require_bearer;
+    use std::sync::Arc;
     use tower::ServiceExt;
 
     /// Generated per run, so no accepted token is written in the repository.
@@ -200,6 +165,7 @@ mod auth_tests {
         assert!(ApiToken::new(None).is_err());
         assert!(ApiToken::new(Some(String::new())).is_err());
         assert!(ApiToken::new(Some(token[1..].into())).is_err());
+        assert!(ApiToken::new(Some(format!("{token} x"))).is_err());
         assert!(ApiToken::new(Some(token)).is_ok());
     }
 
@@ -214,7 +180,7 @@ mod auth_tests {
     async fn only_the_matching_bearer_token_reaches_a_route() {
         let token = test_token();
         let auth = Arc::new(ApiToken::new(Some(token.clone())).unwrap());
-        let app: Router = protected(Router::new().route("/x", get(|| async {})), auth);
+        let app: Router = require_bearer(Router::new().route("/x", get(|| async {})), auth);
         let status = |values: Vec<String>| {
             let app = app.clone();
             async move {
@@ -239,12 +205,4 @@ mod auth_tests {
             assert_eq!(status(refused).await, StatusCode::UNAUTHORIZED);
         }
     }
-}
-
-pub(crate) fn unauthorized() -> Response {
-    api_error(
-        StatusCode::UNAUTHORIZED,
-        "UNAUTHORIZED",
-        "Missing or invalid bearer token",
-    )
 }
