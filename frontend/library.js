@@ -14,6 +14,23 @@ function created(model) {
   return `created ${new Date(Number.isFinite(value) ? value * 1000 : model.created_at).toLocaleDateString()}`;
 }
 
+const jsonFile = (value) => new Blob([JSON.stringify(value, null, 2)], { type: "application/json" });
+
+async function exportModel(model) {
+  const id = encodeURIComponent(model.model_id);
+  if (model.type === "transformer") return save(await blobRequest(`/models/${id}/download`), `${model.model_id}.safetensors`);
+  // The active model's newest weights are not in its stored file alone.
+  save(jsonFile(await request(model.active ? "/model/artifact" : `/models/${id}`)), `${model.model_id}.json`);
+}
+
+async function copyActive() {
+  const name = prompt("Name of the copy:")?.trim();
+  if (!name) return;
+  const result = await request("/models/snapshot", { method: "POST", json: { model_id: crypto.randomUUID(), name } });
+  await refresh();
+  status("libraryStatus", `Saved ${result.name} as a separate model. The active model was not changed.`);
+}
+
 function row(model) {
   const training = model.training || {};
   const details = [
@@ -27,20 +44,20 @@ function row(model) {
     training.hidden_size ? `width ${training.hidden_size}` : "",
     model.parameter_count ? `${Number(model.parameter_count).toLocaleString()} parameters` : "",
   ].filter(Boolean).join(" · ");
-  const actions = [];
-  if (model.type === "transformer") {
-    actions.push(button("Export Safetensors", async () => {
-      try {
-        save(await blobRequest(`/models/${encodeURIComponent(model.model_id)}/download`), `${model.model_id}.safetensors`);
-      } catch (error) { fail(error); }
-    }));
-  }
+  const attempt = (action) => async () => {
+    try {
+      await action();
+    } catch (error) { fail(error); }
+  };
+  const actions = [button("Export", attempt(() => exportModel(model)), "btn-outline-custom")];
+  // Only the model being trained in the server's memory can be copied.
+  if (model.type === "spectral" && model.active) actions.push(button("Save copy", attempt(copyActive)));
   return element("div", { className: "button-row model-row" }, [
     element("div", {}, [
       element("strong", { textContent: model.name }),
       element("div", { className: "small-muted", textContent: details }),
     ]),
-    ...actions,
+    element("div", { className: "row-actions" }, actions),
   ]);
 }
 
@@ -54,45 +71,41 @@ async function refresh() {
     const spectral = all.filter((model) => model.type === "spectral");
     const option = (model) => new Option(`${model.name} · ${model.model_id}`, model.model_id);
     fill($("trainingModelSelect"), [new Option("The active model", ""), ...spectral.filter((model) => !model.active).map(option)]);
-    const trained = spectral.filter((model) => model.trained).map(option);
-    fill($("trainedModelSelect"), trained.length ? trained : [new Option("Train a model first", "")]);
     $("modelLibraryList").replaceChildren(...models.map(row));
     status("libraryStatus", models.length
-      ? `${models.length} ${trainer.name} model(s).`
+      ? `${models.length} stored for ${trainer.name}.`
       : "No models stored yet. Train a model or import a model file.");
   } catch (error) { fail(error); }
 }
 
-$("saveModelSnapshot").addEventListener("click", async () => {
-  const name = $("snapshotModelName").value.trim();
-  if (!name) return status("libraryStatus", "Enter a name for this copy.", true);
-  try {
-    const result = await request("/models/snapshot", { method: "POST", json: { model_id: crypto.randomUUID(), name } });
-    $("snapshotModelName").value = "";
-    await refresh();
-    status("libraryStatus", `Saved ${result.name} as a separate model. The active model was not changed.`);
-  } catch (error) { fail(error); }
-});
+// A Transformer file is stored under its file name.
+const modelId = (file) => file.name.replace(/\.safetensors$/i, "").replace(/[^A-Za-z0-9_-]+/g, "-").slice(0, 96);
+
+function upload(trainer, id, body) {
+  const transformer = trainer === "transformer";
+  return request(transformer ? `/models/transformer/import/${encodeURIComponent(id)}` : "/models", {
+    method: "POST",
+    headers: { "Content-Type": transformer ? "application/octet-stream" : "application/json" },
+    body,
+  });
+}
 
 $("libraryModelFile").addEventListener("change", async (event) => {
   const file = event.target.files[0];
   if (!file) return;
   try {
     status("libraryStatus", `Importing ${file.name}…`);
-    const result = await request("/models", { method: "POST", headers: { "Content-Type": "application/json" }, body: file });
+    await upload(window.Trainers.selected().id, modelId(file), file);
     await refresh();
-    status("libraryStatus", `Imported model ${result.model_id}.`);
+    status("libraryStatus", `Imported ${file.name}.`);
   } catch (error) { fail(error); }
   event.target.value = "";
 });
 
-$("saveModel").addEventListener("click", async () => {
-  try {
-    const artifact = await request("/model/artifact");
-    save(new Blob([JSON.stringify(artifact, null, 2)], { type: "application/json" }), "spectral-model.json");
-    status("libraryStatus", "Exported the active model to spectral-model.json.");
-  } catch (error) { fail(error); }
-});
+const acceptModelFiles = () => {
+  $("libraryModelFile").accept = window.Trainers.selected().id === "transformer" ? ".safetensors" : ".json";
+};
+acceptModelFiles();
 
 // The published library: an index file that lists models and their parts.
 
@@ -138,8 +151,7 @@ function publishedRow(entry, trainer) {
     button("Load onto server", report(async () => {
       const model = await download(entry);
       status("publishedStatus", `Uploading ${entry.name} to the server…`);
-      await request(trainer === "transformer" ? `/models/transformer/import/${encodeURIComponent(entry.id)}` : "/models",
-        { method: "POST", headers: { "Content-Type": trainer === "transformer" ? "application/octet-stream" : "application/json" }, body: model });
+      await upload(trainer, entry.id, model);
       status("publishedStatus", `${entry.name} is on the server.`);
       await refresh();
     }), "btn-outline-custom"),
@@ -179,6 +191,7 @@ on("connected", refresh);
 on("modelschanged", refresh);
 on("librarychanged", loadPublished);
 on("trainerchange", () => {
+  acceptModelFiles();
   showPublished();
   if (connected()) refresh();
 });

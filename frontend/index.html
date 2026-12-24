@@ -94,8 +94,6 @@
 <button id="checkModelFile" class="btn-quiet" type="button">Check model file</button>
 <button id="evaluateDatasetCodec" class="btn-quiet" type="button">Evaluate codec</button>
 </div>
-<label class="field-label" for="transformerArtifactFile">Import a Safetensors model file under the model name above</label>
-<input id="transformerArtifactFile" class="form-control file-input" type="file" accept=".safetensors,application/octet-stream">
 </details>
 </div>
 <div class="panel" data-trainer="spectral">
@@ -109,31 +107,30 @@
 </div>
 </section>
 
-<section data-view="generate" class="section-block" id="generation">
+<section data-view="generate" class="section-block">
 <div class="section-heading"><div><h2>Generate</h2></div></div>
-<div class="panel" data-trainer="spectral">
-<label class="field-label" for="trainedModelSelect">Model</label>
-<select id="trainedModelSelect" class="form-select dark-input" data-save><option value="">Select a model</option></select>
-<p class="panel-description">Length and temperature are in <a class="text-link" href="#settings">Settings</a>.</p>
-<button id="generate" class="btn-generate" type="button">Generate audio ↗</button>
-<div id="generateStatus" class="inline-status" role="status"></div>
+<div class="panel">
+<div class="form-grid">
+<div><label class="field-label" for="generateModel">Model</label><select id="generateModel" class="form-select dark-input"><option value="">Select a model</option></select></div>
+<div><label class="field-label" for="generateSeconds">Length in seconds</label><input type="number" id="generateSeconds" class="form-control dark-input" required></div>
+<div><label class="field-label" for="generateTemperature">Temperature</label><input type="number" id="generateTemperature" class="form-control dark-input" step="0.05" required></div>
+<div data-trainer="transformer"><label class="field-label" for="generateSeed">Seed (optional)</label><input type="number" id="generateSeed" class="form-control dark-input" min="0" data-save></div>
+</div>
+<label class="check-line" data-trainer="transformer"><input id="generateContinuous" type="checkbox" data-save> Continuous (until you stop it)</label>
+<div class="button-row">
+<button id="generate" class="btn-primary-custom" type="button">Generate ↗</button>
+<button id="generateStop" class="btn-danger-quiet" type="button" data-trainer="transformer" disabled>Stop</button>
+<button id="generateSave" class="btn-outline-custom" type="button" disabled>Save audio</button>
+</div>
+<div data-trainer="transformer">
+<div id="transformerGenerateStatus" class="inline-status" role="status"></div>
+<div class="job-metrics" id="transformerGenerateMetrics"></div>
+</div>
+<div data-trainer="spectral">
+<div id="spectralGenerateStatus" class="inline-status" role="status"></div>
+<div class="job-metrics" id="spectralGenerateMetrics"></div>
 <audio id="player" class="audio-player" controls></audio>
 </div>
-<div class="panel neural-panel" data-trainer="transformer">
-<div class="form-grid">
-<div><label class="field-label" for="transformerGenerateModel">Model</label><select id="transformerGenerateModel" class="form-select dark-input" data-save><option value="">Select a model</option></select></div>
-<div><label class="field-label" for="transformerSeconds">Length in seconds</label><input id="transformerSeconds" class="form-control dark-input" type="number" min="1" max="3600" value="30" required data-save></div>
-<div><label class="field-label" for="transformerTemperature">Temperature</label><input id="transformerTemperature" class="form-control dark-input" type="number" min="0.05" max="2" step="0.05" value="1" required data-save></div>
-<div><label class="field-label" for="transformerGenerationSeed">Seed (optional)</label><input id="transformerGenerationSeed" class="form-control dark-input" type="number" min="0" data-save></div>
-</div>
-<div class="button-row secondary-row">
-<label class="check-line"><input id="transformerContinuous" type="checkbox" data-save> Continuous (until you stop it)</label>
-<button id="transformerGenerate" class="btn-primary-custom" type="button">Generate song</button>
-<button id="transformerStop" class="btn-danger-quiet" type="button" disabled>Stop</button>
-<button id="transformerSave" class="btn-outline-custom" type="button" disabled>Save song</button>
-</div>
-<div id="transformerGenerateStatus" class="inline-status" role="status">Generate with a Transformer model.</div>
-<div class="job-metrics" id="transformerGenerateMetrics"></div>
 </div>
 </section>
 
@@ -143,11 +140,8 @@
 <div class="panel-kicker">ON THE SERVER</div>
 <div id="libraryStatus" class="inline-status" role="status"></div>
 <div id="modelLibraryList" class="model-list" aria-live="polite"></div>
-<div class="form-grid" data-trainer="spectral">
-<div><label class="field-label" for="snapshotModelName">Save a copy of the active model</label><div class="input-action"><input type="text" id="snapshotModelName" class="form-control dark-input" maxlength="160" placeholder="Name this model"><button id="saveModelSnapshot" class="btn-outline-custom" type="button">Save copy</button></div></div>
-<div><label class="field-label" for="libraryModelFile">Import a model file</label><input id="libraryModelFile" class="form-control file-input" type="file" accept=".json,application/json"></div>
-<div><button id="saveModel" class="btn-quiet" type="button">Export active model</button></div>
-</div>
+<label class="field-label" for="libraryModelFile">Import a model file</label>
+<input type="file" id="libraryModelFile" class="form-control file-input">
 </div>
 <div class="panel mt-3">
 <div class="panel-kicker">PUBLISHED MODELS</div>

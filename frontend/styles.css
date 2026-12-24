@@ -48,3 +48,4 @@
 .chart-legend { display: flex; gap: 16px; font-size: 12px; margin-top: 16px; }
 .chart-key { display: inline-block; width: 12px; height: 3px; margin-right: 6px; vertical-align: middle; }
 .chart-readout { color: var(--muted); font-size: 12px; min-height: 18px; }
+.row-actions { display: flex; gap: 8px; }

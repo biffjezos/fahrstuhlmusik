@@ -11,8 +11,6 @@ window.Trainers = (() => {
         { group: "Training", key: "batchSize", label: "Frames per training request", value: 128, min: 2, max: 50000, step: 1 },
         { group: "Training", key: "sampleRate", label: "Sample rate (Hz)", value: 22050, options: [22050] },
         { group: "Training", key: "fftSize", label: "FFT size", value: 1024, options: [512, 1024, 2048, 4096] },
-        { group: "Generation", key: "generationSeconds", label: "Duration (seconds)", value: 12, min: 2, max: 600, step: 1 },
-        { group: "Generation", key: "temperature", label: "Temperature", value: 0.8, min: 0.1, max: 2, step: 0.1 },
       ],
     },
   ];

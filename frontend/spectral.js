@@ -1,6 +1,6 @@
 // The Spectral model: read recordings in the browser, train and generate.
 import init, { spectrogram } from "./pkg/audio_preprocessor.js";
-import { request, blobRequest } from "./http.js?v=dev";
+import { request } from "./http.js?v=dev";
 import { $, emit, status } from "./ui.js?v=dev";
 import { getSettings } from "./settings.js?v=dev";
 
@@ -86,27 +86,5 @@ $("train").addEventListener("click", async () => {
     status("trainStatus", `Training failed after ${sent} frames: ${error.message}`, true);
   } finally {
     $("train").disabled = false;
-  }
-});
-
-$("generate").addEventListener("click", async () => {
-  const model = $("trainedModelSelect").value;
-  if (!model) return status("generateStatus", "Train a model first.", true);
-  $("generate").disabled = true;
-  try {
-    status("generateStatus", "Generating…");
-    const began = performance.now();
-    const { generationSeconds: seconds, temperature } = getSettings();
-    const blob = await blobRequest("/generate", { method: "POST", json: { model_id: model, seconds, temperature } });
-    URL.revokeObjectURL($("player").src);
-    $("player").src = URL.createObjectURL(blob);
-    const took = ((performance.now() - began) / 1000).toFixed(1);
-    status("generateStatus", `Audio is ready: ${seconds} s made in ${took} s.`);
-    // The browser may refuse to play by itself; the player stays usable.
-    await $("player").play().catch(() => status("generateStatus", `Audio is ready: ${seconds} s made in ${took} s. Press play.`));
-  } catch (error) {
-    status("generateStatus", `Generation failed: ${error.message}`, true);
-  } finally {
-    $("generate").disabled = false;
   }
 });

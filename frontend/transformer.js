@@ -236,22 +236,6 @@ for (const id of LIVE_FIELDS) {
   }));
 }
 
-$("transformerArtifactFile").addEventListener("change", async (event) => {
-  const file = event.target.files[0];
-  if (!file) return;
-  if (valid(["transformerModelId"])) {
-    await attempt(async () => {
-      const modelId = $("transformerModelId").value.trim();
-      report(`Importing ${file.name}…`);
-      await request(`/models/transformer/import/${encodeURIComponent(modelId)}`,
-        { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
-      report(`Imported ${modelId}.`);
-      emit("modelschanged");
-    });
-  }
-  event.target.value = "";
-});
-
 $("checkModelFile").addEventListener("click", () => attempt(async () => {
   const modelId = $("transformerModelId").value.trim();
   const result = await request(`/models/transformer/${encodeURIComponent(modelId)}/artifact`);
