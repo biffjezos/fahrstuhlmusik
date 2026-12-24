@@ -18,7 +18,7 @@ const FORMAT_VERSION: u32 = 1;
 const MAX_PARAMETERS: u64 = 130_000_000;
 const MAX_ARTIFACT_BYTES: u64 = 512 * 1024 * 1024;
 const TENSOR_NAME: &str = "flat_parameters_v1";
-const MANIFEST_KEY: &str = "fahrstuhl_manifest";
+pub(crate) const MANIFEST_KEY: &str = "fahrstuhl_manifest";
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -134,14 +134,14 @@ pub fn initialize(
     }
     let payload = initialized_payload(&config, parameter_count, seed)?;
     let payload_sha256 = digest(&payload);
-    let directory = root.join("models").join("transformer").join(model_id);
+    let directory = crate::model_store::folder(root, model_id);
     fs::create_dir_all(&directory)?;
     let nonce = COUNTER.fetch_add(1, Ordering::Relaxed);
     let temporary = directory.join(format!(
         ".artifact-{}-{nonce}.safetensors.tmp",
         std::process::id()
     ));
-    let destination = directory.join("weights.safetensors");
+    let destination = crate::model_store::file(root, model_id);
     let manifest = NeuralArtifactManifest {
         format: "safetensors".to_owned(),
         format_version: FORMAT_VERSION,

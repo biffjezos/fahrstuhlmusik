@@ -91,7 +91,6 @@
 <textarea id="datasetManifestEditor" class="form-control dark-input" rows="10" spellcheck="false" placeholder="Written after the recordings are read."></textarea>
 <div class="button-row">
 <button id="deleteDataset" class="btn-danger-quiet" type="button">Delete dataset from server</button>
-<button id="checkModelFile" class="btn-quiet" type="button">Check model file</button>
 <button id="evaluateDatasetCodec" class="btn-quiet" type="button">Evaluate codec</button>
 </div>
 </details>
@@ -99,8 +98,8 @@
 <div class="panel" data-trainer="spectral">
 <label class="field-label" for="musicFiles">Recordings</label>
 <input id="musicFiles" class="form-control file-input" type="file" accept=".mp3,.mp4,.m4a,.mp4a,.mp4v,audio/*,video/mp4" multiple>
-<label class="field-label" for="trainingModelSelect">Continue training</label>
-<select id="trainingModelSelect" class="form-select dark-input"><option value="">The active model</option></select>
+<label class="field-label" for="spectralModelId">Model name (an existing model is trained further)</label>
+<input type="text" id="spectralModelId" class="form-control dark-input" value="spectral-01" pattern="[A-Za-z0-9_\-]{1,96}" required data-save>
 <div class="button-row"><button id="train" class="btn-primary-custom" type="button">Train ↗</button></div>
 <div id="trainStatus" class="inline-status" role="status">Choose recordings, then press Train.</div>
 <div class="progress custom-progress" aria-hidden="true"><div id="progress" class="progress-bar"></div></div>
@@ -141,7 +140,7 @@
 <div id="libraryStatus" class="inline-status" role="status"></div>
 <div id="modelLibraryList" class="model-list" aria-live="polite"></div>
 <label class="field-label" for="libraryModelFile">Import a model file</label>
-<input type="file" id="libraryModelFile" class="form-control file-input">
+<input type="file" id="libraryModelFile" class="form-control file-input" accept=".safetensors">
 </div>
 <div class="panel mt-3">
 <div class="panel-kicker">PUBLISHED MODELS</div>

@@ -32,7 +32,7 @@ Do not use your Vast.ai account API key as `API_TOKEN`.
 4. Set epochs, learning rate and **save a checkpoint every N steps**.
 5. Confirm that you have permission to use every recording for model training.
 
-Under **Advanced** you can edit the dataset manifest (provenance, rights, artist IDs, splits), set the seed, check a model file and delete the dataset. Model files are imported and exported under **Model Library**. Filenames in the form `Artist - Track.ext` are read for the artist. The dataset needs at least three independent artist or audio groups.
+Under **Advanced** you can edit the dataset manifest (provenance, rights, artist IDs, splits), set the seed and delete the dataset. Under **Model Library** every model, of any type, can be exported, copied and deleted, and a `.safetensors` model file can be imported. Filenames in the form `Artist - Track.ext` are read for the artist. The dataset needs at least three independent artist or audio groups.
 
 ## 4. Train
 
@@ -47,7 +47,7 @@ To add tracks later, choose them on **Train** and press **Train** again.
 ## 6. Publish a model
 
 ```sh
-cargo run --release --manifest-path backend/Cargo.toml -- add-model ~/Downloads/model.safetensors "Display name"
+cargo run --release --manifest-path backend/Cargo.toml -- add-model ~/Downloads/model.safetensors
 ```
 
 Run it from the repository root; it needs no GPU. Commit and push the `models` folder to `main`. The app lists it under **Model Library → Published models**. Published files in a public repository can be downloaded by anyone.

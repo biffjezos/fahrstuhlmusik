@@ -42,9 +42,9 @@ jobs:
       - name: Model library index
         run: |
           dir=$(mktemp -d)
-          printf AB > "$dir/a.safetensors.part00"; printf C > "$dir/a.safetensors.part01"; printf '{}' > "$dir/b.json"
+          printf AB > "$dir/a.safetensors.part00"; printf C > "$dir/a.safetensors.part01"; printf D > "$dir/b.safetensors"
           .github/model-index.sh "$dir" https://example.test > index.json
-          test "$(jq -c '[.models[] | [.id, .trainer, .bytes, (.parts | length)]]' index.json)" = '[["a","transformer",3,2],["b","spectral",2,1]]'
+          test "$(jq -c '[.models[] | [.id, .bytes, (.parts | length)]]' index.json)" = '[["a",3,2],["b",1,1]]'
           test "$(jq -r '.models[0].sha256' index.json)" = "$(printf ABC | sha256sum | cut -d' ' -f1)"
           .github/model-index.sh models https://example.test
       - name: Install the frontend linters

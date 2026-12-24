@@ -8,6 +8,7 @@
 use crate::{
     capabilities::{self, Work},
     http::{api_error, require_token},
+    model_store,
     neural_artifact::{self, safe_id},
     training::replace,
     transformer::{self, GpuLease},
@@ -288,12 +289,7 @@ async fn start(
     if !safe_id(&request.model_id) {
         return transformer::invalid_id();
     }
-    let model_path = s
-        .dataset_dir
-        .join("models")
-        .join("transformer")
-        .join(&request.model_id)
-        .join("weights.safetensors");
+    let model_path = model_store::file(&s.dataset_dir, &request.model_id);
     let artifact = model_path.clone();
     let checked = tokio::task::spawn_blocking(move || {
         let manifest = neural_artifact::validate(&artifact, None)?;

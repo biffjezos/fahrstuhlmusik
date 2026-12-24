@@ -6,6 +6,7 @@ use crate::{
     dataset_manifest::DatasetManifest,
     generator_architecture::GeneratorConfig,
     http::{api_error, require_token},
+    model_store,
     neural_artifact::{self, safe_id},
     training, AppState,
 };
@@ -275,10 +276,7 @@ struct TrainingJob {
 
 impl TrainingJob {
     fn model_dir(&self) -> PathBuf {
-        self.root
-            .join("models")
-            .join("transformer")
-            .join(&self.model_id)
+        model_store::folder(&self.root, &self.model_id)
     }
 
     fn status(&self, state: &str, extra: Value) {
@@ -325,7 +323,7 @@ impl TrainingJob {
         let train_split = training::examples(prepared, "train")?;
         let validation = training::examples(prepared, "validation")?;
         let (mut model, optimizer) = training::starting_point(
-            &self.model_dir().join("weights.safetensors"),
+            &model_store::file(&self.root, &self.model_id),
             &self.directory,
             self.resume,
             |model, source| Ok(train::load_optimizer(model, source)?),
@@ -373,13 +371,14 @@ impl TrainingJob {
     ) -> Result<()> {
         let revision = self.model_dir().join("revisions").join(&self.job_id);
         fs::create_dir_all(&revision)?;
-        let destination = revision.join("weights.safetensors");
-        let latest = self.model_dir().join("weights.safetensors");
+        let destination = revision.join("model.safetensors");
+        let latest = model_store::file(&self.root, &self.model_id);
         let pending = latest.with_extension("safetensors.pending");
         training::save_model(model, &destination)?;
         neural_artifact::validate(&destination, Some(&self.model_id))?;
         fs::copy(&destination, &pending)?;
         fs::rename(&pending, &latest)?;
+        model_store::mark_trained(&self.root, &self.model_id)?;
         let cleanup = match dataset_ingest::cleanup_trained_dataset_sources(
             &self.root,
             &self.manifest.dataset_id,
@@ -465,7 +464,7 @@ async fn start_training(
         resume: request.resume,
         settings: request.settings,
     };
-    let artifact = job.model_dir().join("weights.safetensors");
+    let artifact = model_store::file(&job.root, &job.model_id);
     let checked = tokio::task::spawn_blocking(move || {
         let manifest = neural_artifact::validate(&artifact, None)?;
         // Examples are whole chunks with their start token.

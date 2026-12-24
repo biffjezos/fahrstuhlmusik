@@ -48,6 +48,7 @@ async function prepare(files, settings) {
 $("train").addEventListener("click", async () => {
   const files = [...$("musicFiles").files];
   if (!files.length) return status("trainStatus", "Choose at least one recording.", true);
+  if (!$("spectralModelId").reportValidity()) return status("trainStatus", "Enter a model name.", true);
   const settings = getSettings();
   const bins = settings.fftSize / 2 + 1;
   $("train").disabled = true;
@@ -57,11 +58,10 @@ $("train").addEventListener("click", async () => {
     const frames = await prepare(files, settings);
     const total = frames.length / bins;
     if (total < 2) throw new Error("The recordings are too short: at least two spectral frames are needed.");
-    const active = $("trainingModelSelect").value;
-    if (active) await request(`/models/${encodeURIComponent(active)}/activate`, { method: "POST" });
-    const session = await request("/training-sessions", { method: "POST", json: { preprocessing: {
-      sample_rate: settings.sampleRate, fft_size: settings.fftSize, hop_size: settings.fftSize / 4,
-    } } });
+    const session = await request("/training-sessions", { method: "POST", json: {
+      model_id: $("spectralModelId").value.trim(),
+      preprocessing: { sample_rate: settings.sampleRate, fft_size: settings.fftSize, hop_size: settings.fftSize / 4 },
+    } });
     // Split evenly, so that no request is left with a single frame.
     const requests = Math.ceil(total / settings.batchSize);
     const size = Math.ceil(total / requests);

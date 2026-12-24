@@ -3,13 +3,12 @@
 
 use crate::{
     http::{api_error, require_token, MAX_BODY_BYTES},
-    model_registry::ModelType,
-    models_api::persist_model,
-    spectral::Model,
+    model_store, neural_artifact,
+    spectral::{Model, SpectralRuntime, SAMPLE_RATE},
     transformer::GpuLease,
     AppState,
 };
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use axum::{
     body::{to_bytes, Body},
     extract::{rejection::JsonRejection, Path, State},
@@ -22,13 +21,28 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
 struct CreateTrainingSessionRequest {
+    model_id: String,
     preprocessing: serde_json::Value,
 }
 
 #[derive(Clone, Serialize)]
 pub(crate) struct TrainingSession {
     preprocessing: serde_json::Value,
-    active_model_id: String,
+    model_id: String,
+}
+
+/// The stored Spectral model `id`, or `None` if there is no model of that name.
+fn stored(state: &AppState, id: &str) -> Result<Option<Model>> {
+    if !neural_artifact::safe_id(id) {
+        return Err(anyhow!(
+            "A model name may hold ASCII letters, digits, '-' and '_', at most 96 characters."
+        ));
+    }
+    match std::fs::read(model_store::file(&state.dataset_dir, id)) {
+        Ok(bytes) => Ok(Some(Model::load(&bytes)?.1)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }
 
 #[derive(Deserialize)]
@@ -57,22 +71,16 @@ async fn create_training_session(
             return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}"))
         }
     };
-    let runtime = match s.runtimes.resolve(ModelType::Spectral) {
-        Ok(value) => value,
-        Err(error) => {
-            return api_error(
-                StatusCode::NOT_IMPLEMENTED,
-                "MODEL_RUNTIME_UNAVAILABLE",
-                format!("{error:#}"),
-            )
-        }
-    };
-    if let Err(error) = runtime.validate_preprocessing(&request.preprocessing) {
+    if let Err(error) = SpectralRuntime.validate_preprocessing(&request.preprocessing) {
         return api_error(
             StatusCode::BAD_REQUEST,
             "INVALID_PREPROCESSING",
             format!("{error:#}"),
         );
+    }
+    // Refuse a name that holds something else before any frames are sent.
+    if let Err(error) = stored(&s, &request.model_id) {
+        return api_error(StatusCode::CONFLICT, "MODEL_UNUSABLE", format!("{error:#}"));
     }
     let session_id = format!(
         "train-{}-{}",
@@ -84,7 +92,7 @@ async fn create_training_session(
     );
     let session = TrainingSession {
         preprocessing: request.preprocessing,
-        active_model_id: s.active_model_id.read().await.clone(),
+        model_id: request.model_id,
     };
     s.training_sessions
         .write()
@@ -104,30 +112,12 @@ async fn train(
     body: Body,
 ) -> Response {
     require_token!(s, headers);
-    let active_id = s.active_model_id.read().await.clone();
     let Some(session) = s.training_sessions.read().await.get(&session_id).cloned() else {
         return api_error(
             StatusCode::NOT_FOUND,
             "TRAINING_SESSION_NOT_FOUND",
             "Create a training session before sending batches.",
         );
-    };
-    if session.active_model_id != active_id {
-        return api_error(
-            StatusCode::CONFLICT,
-            "TRAINING_SESSION_MISMATCH",
-            "The active model changed after this training session started.",
-        );
-    }
-    let runtime = match s.runtimes.resolve(ModelType::Spectral) {
-        Ok(value) => value,
-        Err(error) => {
-            return api_error(
-                StatusCode::NOT_IMPLEMENTED,
-                "MODEL_RUNTIME_UNAVAILABLE",
-                format!("{error:#}"),
-            )
-        }
     };
     let bytes = match to_bytes(body, MAX_BODY_BYTES).await {
         Ok(value) => value,
@@ -139,7 +129,7 @@ async fn train(
             )
         }
     };
-    let frames = match runtime.frames(&bytes, &session.preprocessing) {
+    let frames = match SpectralRuntime.frames(&bytes, &session.preprocessing) {
         Ok(value) => value,
         Err(error) => {
             return api_error(
@@ -150,7 +140,7 @@ async fn train(
         }
     };
 
-    let mut model = s.model.write().await;
+    // The lease also keeps two batches from writing the model at once.
     let Some(_gpu) = GpuLease::acquire() else {
         return api_error(
             StatusCode::CONFLICT,
@@ -158,22 +148,29 @@ async fn train(
             "The GPU is busy with another job or check.",
         );
     };
-    let mut trained: Model = model.clone();
-    if let Err(error) = runtime.train(&s.gpu, &mut trained, &frames) {
+    let mut model = match stored(&s, &session.model_id) {
+        Ok(model) => model.unwrap_or_default(),
+        Err(error) => {
+            return api_error(StatusCode::CONFLICT, "MODEL_UNUSABLE", format!("{error:#}"))
+        }
+    };
+    if let Err(error) = SpectralRuntime.train(&s.gpu, &mut model, &frames) {
         return api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "MODEL_TRAINING_FAILED",
             format!("Spectral training failed: {error:#}"),
         );
     }
-    if let Err(error) = persist_model(&s, &trained).await {
+    if let Err(error) = model
+        .save(&session.model_id)
+        .and_then(|bytes| model_store::write(&s.dataset_dir, &session.model_id, &bytes))
+    {
         return api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "MODEL_PERSISTENCE_FAILED",
             format!("Model persistence failed: {error:#}"),
         );
     }
-    *model = trained;
     Json(serde_json::json!({
         "version": model.version,
         "frames_learned": model.frames_learned,
@@ -214,39 +211,17 @@ async fn generate(
         }
     };
 
-    let active_id = s.active_model_id.read().await.clone();
-    let (model_type, model) = if req.model_id == active_id {
-        (ModelType::Spectral, s.model.read().await.clone())
-    } else {
-        let artifact = match s.library.get(&req.model_id, &s.registry) {
-            Ok(value) => value,
-            Err(error) => {
-                return api_error(
-                    StatusCode::NOT_FOUND,
-                    "MODEL_NOT_FOUND",
-                    format!("{error:#}"),
-                )
-            }
-        };
-        match Model::from_weights(artifact.weights) {
-            Ok(model) => (artifact.model_type, model),
-            Err(error) => {
-                return api_error(
-                    StatusCode::BAD_REQUEST,
-                    "INVALID_MODEL_WEIGHTS",
-                    format!("{error:#}"),
-                )
-            }
-        }
-    };
-    let runtime = match s.runtimes.resolve(model_type) {
-        Ok(value) => value,
-        Err(error) => {
+    let model = match stored(&s, &req.model_id) {
+        Ok(Some(model)) => model,
+        Ok(None) => {
             return api_error(
-                StatusCode::NOT_IMPLEMENTED,
-                "MODEL_RUNTIME_UNAVAILABLE",
-                format!("{error:#}"),
+                StatusCode::NOT_FOUND,
+                "MODEL_NOT_FOUND",
+                "Train or import this model first.",
             )
+        }
+        Err(error) => {
+            return api_error(StatusCode::CONFLICT, "MODEL_UNUSABLE", format!("{error:#}"))
         }
     };
 
@@ -260,7 +235,7 @@ async fn generate(
             "The GPU is busy with another job or check.",
         );
     };
-    let audio = match runtime.generate(&s.gpu, &model, seconds, temperature) {
+    let audio = match SpectralRuntime.generate(&s.gpu, &model, seconds, temperature) {
         Ok(audio) => audio,
         Err(error) => {
             return api_error(
@@ -270,7 +245,7 @@ async fn generate(
             )
         }
     };
-    match write_wav(&audio, runtime.sample_rate()) {
+    match write_wav(&audio, SAMPLE_RATE) {
         Ok(wav) => ([(header::CONTENT_TYPE, "audio/wav")], wav).into_response(),
         Err(error) => api_error(
             StatusCode::INTERNAL_SERVER_ERROR,

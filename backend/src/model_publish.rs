@@ -1,7 +1,7 @@
-//! `add-model`: puts a downloaded Transformer model into the model library folder.
+//! `add-model`: puts a downloaded model into the model library folder.
 //! A file above GitHub's 100 MB limit is split into parts; the app lists the
 //! folder and joins them again.
-use crate::neural_artifact;
+use crate::model_store;
 use anyhow::{anyhow, Context, Result};
 use std::{fs, io::Read, path::Path};
 
@@ -20,7 +20,7 @@ pub fn run(arguments: &[String]) -> Result<String> {
 
 fn add(source: &Path, folder: &Path, part_bytes: usize) -> Result<String> {
     // The same validation as an import: a file the server would refuse is not published.
-    let id = neural_artifact::validate(source, None)?.model_id;
+    let id = model_store::inspect(source)?.model_id;
     let whole = format!("{id}.safetensors");
     let prefix = format!("{whole}.part");
     for entry in
@@ -60,7 +60,7 @@ fn add(source: &Path, folder: &Path, part_bytes: usize) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::generator_architecture::GeneratorConfig;
+    use crate::{generator_architecture::GeneratorConfig, neural_artifact};
 
     #[test]
     fn splits_a_valid_model_and_refuses_other_files() {

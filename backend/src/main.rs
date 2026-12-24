@@ -9,9 +9,8 @@ mod dataset_manifest;
 mod generation;
 mod generator_architecture;
 mod gpu_check;
-mod model_library;
 mod model_publish;
-mod model_registry;
+mod model_store;
 mod neural_artifact;
 mod sequence_packing;
 mod training;
@@ -27,38 +26,27 @@ mod transformer_api;
 
 use crate::{
     http::{origin_of, require_api_token},
-    model_library::ModelLibrary,
-    model_registry::ModelRegistry,
-    models_api::decode_model_file,
-    spectral::{Model, ModelRuntimeRegistry},
     spectral_api::TrainingSession,
     spectral_gpu::GpuEngine,
 };
 use anyhow::{anyhow, Result};
 use axum::{extract::State, http::HeaderValue, routing::get, Json, Router};
-use std::{collections::HashMap, fs, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use tokio::sync::RwLock;
 use tower_http::{cors::CorsLayer, limit::RequestBodyLimitLayer};
 
 #[derive(Clone)]
 struct AppState {
-    pub(crate) model: Arc<RwLock<Model>>,
     pub(crate) gpu: Arc<GpuEngine>,
     pub(crate) token: String,
-    pub(crate) path: PathBuf,
     pub(crate) dataset_dir: PathBuf,
-    pub(crate) registry: Arc<ModelRegistry>,
-    pub(crate) runtimes: Arc<ModelRuntimeRegistry>,
-    pub(crate) library: ModelLibrary,
-    pub(crate) active_model_id: Arc<RwLock<String>>,
     pub(crate) training_sessions: Arc<RwLock<HashMap<String, TrainingSession>>>,
     /// Read-held by work that writes dataset files; write-held by deletion.
     pub(crate) dataset_lock: Arc<RwLock<()>>,
 }
 
 async fn health(State(_s): State<AppState>) -> Json<serde_json::Value> {
-    // Health describes service readiness, not the revision of the legacy
-    // in-memory Spectral model. Model state belongs to /models.
+    // Health describes service readiness. Model state belongs to /models.
     Json(serde_json::json!({
         "ok": true,
         "status": "ok",
@@ -90,49 +78,13 @@ async fn main() -> Result<()> {
 
     let data_dir = std::env::var("DATA_DIR").unwrap_or_else(|_| "/app/data".into());
 
-    let path = PathBuf::from(&data_dir).join("model.json");
-
-    let (model, active_model_id) = match fs::read(&path) {
-        Ok(bytes) => {
-            let id = serde_json::from_slice::<serde_json::Value>(&bytes)
-                .ok()
-                .and_then(|value| {
-                    value
-                        .get("model_id")
-                        .and_then(|v| v.as_str())
-                        .map(str::to_owned)
-                })
-                .filter(|value| !value.trim().is_empty())
-                .unwrap_or_else(|| "spectral-default".into());
-            let model = decode_model_file(&bytes, &ModelRegistry::default())
-                .map_err(|e| anyhow!("Could not parse model file {}: {:#}", path.display(), e))?;
-            (model, id)
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            (Model::default(), "spectral-default".into())
-        }
-        Err(error) => {
-            return Err(anyhow!(
-                "Could not read model file {}: {}",
-                path.display(),
-                error
-            ))
-        }
-    };
-
     dataset_ingest::purge_unowned_data(&PathBuf::from(&data_dir).join("datasets"))
         .map_err(|e| anyhow!("Could not remove unowned dataset files: {e:#}"))?;
 
     let state = AppState {
-        model: Arc::new(RwLock::new(model)),
         gpu,
         token,
-        path,
         dataset_dir: PathBuf::from(&data_dir).join("datasets"),
-        registry: Arc::new(ModelRegistry::default()),
-        runtimes: Arc::new(ModelRuntimeRegistry::default()),
-        library: ModelLibrary::new(&data_dir),
-        active_model_id: Arc::new(RwLock::new(active_model_id)),
         training_sessions: Arc::new(RwLock::new(HashMap::new())),
         dataset_lock: Arc::new(RwLock::new(())),
     };

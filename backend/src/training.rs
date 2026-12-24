@@ -307,7 +307,7 @@ mod tests {
         };
         // A model the app initialized, as a job finds it.
         crate::neural_artifact::initialize(&job, "tiny", config, 3).unwrap();
-        let weights = job.join("models/transformer/tiny/weights.safetensors");
+        let weights = job.join("models/tiny/model.safetensors");
         let example = |split: &str| TrainingExample {
             split: split.to_owned(),
             item_id: "a".to_owned(),

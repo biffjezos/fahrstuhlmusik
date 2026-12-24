@@ -236,12 +236,6 @@ for (const id of LIVE_FIELDS) {
   }));
 }
 
-$("checkModelFile").addEventListener("click", () => attempt(async () => {
-  const modelId = $("transformerModelId").value.trim();
-  const result = await request(`/models/transformer/${encodeURIComponent(modelId)}/artifact`);
-  report(`The model file of ${modelId} is valid · ${Number(result.parameter_count).toLocaleString()} parameters.`);
-}));
-
 function showMachine(capabilities) {
   const select = $("modelPreset");
   const gigabytes = (bytes) => (bytes / 1e9).toFixed(1);
