@@ -1,8 +1,8 @@
 //! The server's model routes. None of them knows a model type.
 use crate::{
+    cards::{self, Claim, Lease},
     http::{api_error, MAX_BODY_BYTES},
-    model_store,
-    transformer::GpuLease,
+    model_store::{self, Added},
     AppState,
 };
 use anyhow::Result;
@@ -78,15 +78,18 @@ async fn import(State(s): State<AppState>, body: Body) -> Response {
         move || {
             let added = model_store::add(&root, &bytes)?;
             // A file brought in from outside is taken to be a trained model.
-            if let Some(id) = &added {
+            if let Added::Stored(id) = &added {
                 model_store::mark_trained(&root, id)?;
             }
             Ok(added)
         },
     );
     match added.await {
-        Ok(Some(id)) => (StatusCode::CREATED, Json(json!({"model_id": id}))).into_response(),
-        Ok(None) => taken(),
+        Ok(Added::Stored(id)) => {
+            (StatusCode::CREATED, Json(json!({"model_id": id}))).into_response()
+        }
+        Ok(Added::Taken) => taken(),
+        Ok(Added::Busy(claim)) => cards::busy_response(claim),
         Err(response) => response,
     }
 }
@@ -135,26 +138,27 @@ async fn copy(
         model_store::copy(&root, &id, &to)
     });
     match copied.await {
-        Ok(true) => (
+        Ok(Added::Stored(_)) => (
             StatusCode::CREATED,
             Json(json!({"model_id": request.model_id})),
         )
             .into_response(),
-        Ok(false) => taken(),
+        Ok(Added::Taken) => taken(),
+        Ok(Added::Busy(claim)) => cards::busy_response(claim),
         Err(response) => response,
     }
 }
 
 async fn remove(State(s): State<AppState>, Path(id): Path<String>) -> Response {
     // A running job writes into its model's folder.
-    let Some(_gpu) = GpuLease::acquire() else {
-        return api_error(
-            StatusCode::CONFLICT,
-            "GPU_BUSY",
-            "Wait until the running job has finished.",
-        );
-    };
     let root = s.dataset_dir.clone();
+    let mut claims = vec![Claim::EveryCard];
+    // A name that is not allowed has no folder; deleting it fails below.
+    claims.extend(model_store::folder(&root, &id).ok().map(Claim::Model));
+    let _lease = match Lease::acquire(claims) {
+        Ok(lease) => lease,
+        Err(taken) => return cards::busy_response(taken),
+    };
     let deleted = blocking("MODEL_NOT_FOUND", StatusCode::NOT_FOUND, move || {
         model_store::delete(&root, &id)
     });

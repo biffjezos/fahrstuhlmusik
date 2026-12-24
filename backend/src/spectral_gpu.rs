@@ -5,7 +5,29 @@ use cudarc::{
     driver::{CudaContext, CudaFunction, LaunchConfig, PushKernelArg},
     nvrtc::compile_ptx,
 };
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+
+/// One engine for each card a request has chosen, built on first use.
+#[derive(Default)]
+pub(crate) struct GpuEngines(Mutex<HashMap<u32, Arc<GpuEngine>>>);
+
+impl GpuEngines {
+    pub(crate) fn on(&self, card: u32) -> Result<Arc<GpuEngine>> {
+        let mut engines = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(engine) = engines.get(&card) {
+            return Ok(engine.clone());
+        }
+        let engine = Arc::new(GpuEngine::new(card)?);
+        engines.insert(card, engine.clone());
+        Ok(engine)
+    }
+}
 
 pub(crate) struct GpuEngine {
     context: Arc<CudaContext>,
@@ -17,11 +39,10 @@ pub(crate) struct GpuEngine {
 }
 
 impl GpuEngine {
-    pub(crate) fn new() -> Result<Self> {
+    fn new(card: u32) -> Result<Self> {
         // CUDA max 12.9.2 is required. NVRTC is loaded from the installed CUDA toolkit.
-        // CUDA is mandatory. Startup fails if no device is available.
-        let context =
-            CudaContext::new(0).map_err(|e| anyhow!("CUDA initialization failed: {e}"))?;
+        let context = CudaContext::new(card as usize)
+            .map_err(|e| anyhow!("CUDA initialization failed on card {card}: {e}"))?;
 
         let ptx = compile_ptx(include_str!("kernels.cu"))
             .map_err(|e| anyhow!("NVRTC compilation failed: {e}"))?;

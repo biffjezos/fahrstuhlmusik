@@ -1,6 +1,7 @@
 mod audio_decode;
 mod audio_preprocess;
 mod capabilities;
+mod cards;
 mod codec_evaluation;
 mod codec_runtime;
 mod codec_training_data;
@@ -28,7 +29,7 @@ mod transformer_api;
 use crate::{
     http::{origins_of, protected, ApiToken},
     spectral_api::TrainingSession,
-    spectral_gpu::GpuEngine,
+    spectral_gpu::GpuEngines,
 };
 use anyhow::{anyhow, Result};
 use axum::{extract::State, routing::get, Json, Router};
@@ -39,7 +40,7 @@ use tower_http::{cors::CorsLayer, limit::RequestBodyLimitLayer};
 
 #[derive(Clone)]
 struct AppState {
-    pub(crate) gpu: Arc<GpuEngine>,
+    pub(crate) spectral_engines: Arc<GpuEngines>,
     pub(crate) dataset_dir: PathBuf,
     pub(crate) jobs: jobs::Jobs,
     pub(crate) training_sessions: Arc<RwLock<HashMap<String, TrainingSession>>>,
@@ -90,11 +91,17 @@ async fn main() -> Result<()> {
 
     let token = ApiToken::new(std::env::var("API_TOKEN").ok())?;
 
-    // CUDA initialization is deliberately performed before starting HTTP.
-    // No CPU fallback is permitted.
-    let gpu = Arc::new(GpuEngine::new().map_err(|e| anyhow!("GPU initialization failed: {e:#}"))?);
-
-    println!("CUDA initialized. GPU-only computation enabled.");
+    // The cards are detected before HTTP starts. No CPU fallback is permitted.
+    let cards = cards::listed(cards::detected());
+    if !cards.iter().any(|card| card.usable) {
+        return Err(anyhow!("No usable NVIDIA card was found."));
+    }
+    for card in &cards {
+        println!(
+            "Card {}: {} (usable: {})",
+            card.card, card.name, card.usable
+        );
+    }
 
     let data_dir = std::env::var("DATA_DIR").unwrap_or_else(|_| "/app/data".into());
 
@@ -105,7 +112,7 @@ async fn main() -> Result<()> {
 
     let state = AppState {
         jobs,
-        gpu,
+        spectral_engines: Arc::default(),
         dataset_dir: PathBuf::from(&data_dir).join("datasets"),
         training_sessions: Arc::new(RwLock::new(HashMap::new())),
         dataset_lock: Arc::new(RwLock::new(())),

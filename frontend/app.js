@@ -3,6 +3,7 @@
 import { request, SERVERS } from "./http.js?v=dev";
 import { $, emit, invalid, notify, on, status } from "./ui.js?v=dev";
 import "./settings.js?v=dev";
+import { setCards } from "./cards.js?v=dev";
 import "./library.js?v=dev";
 import "./datasets.js?v=dev";
 import "./transformer.js?v=dev";
@@ -76,6 +77,8 @@ function serverFields(server) {
     else if (origin) sessionStorage.setItem(owner, origin);
     sessionStorage.setItem(keys.url, url.value);
     const current = ++attempt;
+    // The cards of the address before are not this one's.
+    setCards(server, null);
     if (!url.value) {
       show(panel.empty, "Not connected");
       emit("serverschanged");
@@ -90,6 +93,7 @@ function serverFields(server) {
       const capabilities = await request("/capabilities", { server });
       if (current !== attempt) return;
       show(`Connected. Server build ${health.build}.`, "Connected");
+      setCards(server, capabilities.cards);
       emit(panel.event, { capabilities });
     } catch (error) {
       if (current !== attempt) return;

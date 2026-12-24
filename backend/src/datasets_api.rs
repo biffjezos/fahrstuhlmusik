@@ -1,9 +1,9 @@
 //! Dataset routes.
 use crate::{
-    codec_evaluation, dataset_ingest,
+    cards, codec_evaluation, dataset_ingest,
     dataset_manifest::{self, DatasetManifest},
     http::api_error,
-    transformer, AppState,
+    AppState,
 };
 use axum::{
     body::{to_bytes, Body},
@@ -374,7 +374,7 @@ async fn delete_dataset(State(s): State<AppState>, Path(dataset_id): Path<String
             "Dataset work is in progress. Try again when it has finished.",
         );
     };
-    if transformer::gpu_busy() {
+    if cards::any_card_in_use() {
         return api_error(
             StatusCode::CONFLICT,
             "DATASET_BUSY",

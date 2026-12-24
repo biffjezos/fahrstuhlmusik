@@ -3,6 +3,7 @@
 import { blobRequest, request, save } from "./http.js?v=dev";
 import { $, emit, invalid, on, status } from "./ui.js?v=dev";
 import { ensureDataset } from "./datasets.js?v=dev";
+import { cardsMissing, chosenCards } from "./cards.js?v=dev";
 import { duration, gpuTiles, number, tiles } from "./metrics.js?v=dev";
 import { lossChart } from "./chart.js?v=dev";
 
@@ -51,7 +52,8 @@ function valid(ids) {
 }
 
 function showButtons(checkpoint) {
-  $("startTraining").disabled = starting || ACTIVE.includes(state);
+  $("startTraining").disabled = starting || ACTIVE.includes(state) || cardsMissing("train");
+  $("resumeTraining").disabled = cardsMissing("train");
   $("cancelTraining").hidden = !ACTIVE.includes(state);
   $("resumeTraining").hidden = starting || !RESUMABLE.includes(state);
   $("downloadModel").hidden = state !== "completed";
@@ -63,7 +65,7 @@ function detail(current) {
   if (current.error) return ` · ${current.error}`;
   if (current.state === "interrupted") return " · the server restarted; press Resume training";
   const parts = [];
-  if (current.total_steps) parts.push(`step ${current.completed_steps}/${current.total_steps}`);
+  if (current.total_chunks) parts.push(`chunk ${current.completed_chunks}/${current.total_chunks}`);
   if (current.checkpoint_step) parts.push(`checkpoint at step ${current.checkpoint_step}`);
   return parts.length ? ` · ${parts.join(" · ")}` : "";
 }
@@ -83,7 +85,7 @@ async function downloadDueCheckpoint(current) {
 function history(report_) {
   let saved = JSON.parse(localStorage.getItem(HISTORY_KEY) || "null");
   if (saved?.jobId !== report_.job_id) saved = { jobId: report_.job_id, points: [] };
-  const step = report_.completed_steps;
+  const step = report_.step;
   if (step && typeof report_.loss === "number") {
     const point = { step, loss: report_.loss, validation: report_.validation_loss ?? null };
     // A resumed job goes back to its checkpoint.
@@ -95,11 +97,11 @@ function history(report_) {
 }
 
 function metrics(values, load) {
-  const step = values.completed_steps;
   tiles($("transformerJobMetrics"), [
     ["STATE", values.state],
     ["EPOCH", values.epoch ? `${values.epoch} / ${values.settings?.epochs ?? "?"}` : null],
-    ["STEP", step ? `${number(step)} / ${number(values.total_steps) ?? "?"}` : null],
+    ["STEP", values.step ? number(values.step) : null],
+    ["CHUNKS", values.total_chunks ? `${number(values.completed_chunks)} / ${number(values.total_chunks)}` : null],
     ["TRAINING LOSS", number(values.loss, 4)],
     ["VALIDATION LOSS", number(values.validation_loss, 4)],
     ["TOKENS / S", number(values.tokens_per_second)],
@@ -138,7 +140,8 @@ async function follow() {
   const current = ++watch;
   if (!job()) return show(null);
   try {
-    const [result, load] = await Promise.all([request(jobPath()), gpuTiles()]);
+    const result = await request(jobPath());
+    const load = await gpuTiles("train", result.cards);
     if (current !== watch) return;
     // The load is the job's only while it runs.
     show(result, ACTIVE.includes(result.state) ? load : []);
@@ -158,7 +161,7 @@ async function follow() {
 async function begin(modelId, datasetId, resume) {
   const previous = job();
   const started = await request("/models/transformer/train", { method: "POST", json: {
-    ...settings(), model_id: modelId, dataset_id: datasetId, resume,
+    ...settings(), model_id: modelId, dataset_id: datasetId, resume, cards: chosenCards("train"),
     ...(resume ? { job_id: previous.jobId } : {}),
   } });
   localStorage.setItem(JOB_KEY, JSON.stringify({ jobId: started.job_id, modelId, datasetId }));
@@ -248,11 +251,9 @@ for (const id of LIVE_FIELDS) {
   }));
 }
 
-function showMachine(capabilities) {
-  const gigabytes = (bytes) => (bytes / 1e9).toFixed(1);
-  $("machineStatus").textContent = capabilities.gpu
-    ? `${capabilities.gpu.name} · ${gigabytes(capabilities.gpu.memory_total_bytes)} GB · ${capabilities.note}`
-    : "The server could not read its GPU, so no model is ruled out.";
+function showMachine({ cards, note }) {
+  const size = (card) => (card.memory_total_bytes ? ` · ${(card.memory_total_bytes / 1e9).toFixed(1)} GB` : "");
+  $("machineStatus").textContent = `${cards.map((card) => `${card.name}${size(card)}`).join(", ")} · ${note}`;
 }
 
 on("connected", ({ capabilities }) => {
@@ -262,3 +263,4 @@ on("connected", ({ capabilities }) => {
 });
 
 showButtons();
+on("cardschanged", () => showButtons(latest?.checkpoint_step));

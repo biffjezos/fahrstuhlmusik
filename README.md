@@ -25,9 +25,13 @@ Training and generation can use different machines. **Settings → Training serv
 
 **Generate → Run on: This browser** makes a Transformer song on this computer's CPU, from a model on the server or a model file, without any server in the latter case. The browser downloads the EnCodec weights (76 MB) from their publisher once. It is slow: on a 4-core test machine a 7 M parameter model made audio at a third of real time and a 129 M parameter model at a twentieth, so use it for short samples. WebGPU is not available yet.
 
+## Graphics cards
+
+**Settings** lists the server's cards as `hmmly-ml` detects them. Choose the cards that train (several for the Transformer, each taking one chunk of a step; one for the Spectral model) and the card that generates. Nothing is chosen for you unless a server has a single usable card. Each card does one thing at a time, so training and generation can run together on different cards. One song is generated at a time, and two jobs never write the same model, job or dataset: the second is refused with 409 at once. The GPU check and deleting a model wait until every card is free. A model must fit on every card that trains it. API: `GET /capabilities` lists the cards; training takes `cards` (numbers), generation and Spectral training take `card`. There is no default.
+
 ## GPU check
 
-**Settings → Check GPUs** tests every NVIDIA card in the training server with `hmmly-ml`'s CUDA check and shows a log to copy. Where cuBLAS is installed (the server image has it), the log lists the result and speed of each way to compute the matrix products; tokenizing, training and generation use the one `hmmly-ml` expects to be fastest on the card (`Matmul::best`), cuBLAS included. It holds the GPU while it runs, so training and generation are refused until it ends or is cancelled. The API is `POST`/`GET /diagnostics/gpu-check` and `POST /diagnostics/gpu-check/cancel`, with the same bearer token as every other call.
+**Settings → Check GPUs** tests every NVIDIA card in the training server with `hmmly-ml`'s CUDA check and shows a log to copy. Where cuBLAS is installed (the server image has it), the log lists the result and speed of each way to compute the matrix products; tokenizing, training and generation use the one `hmmly-ml` expects to be fastest on the card (`Matmul::best`), cuBLAS included. It holds every card while it runs, so training and generation are refused until it ends or is cancelled. The API is `POST`/`GET /diagnostics/gpu-check` and `POST /diagnostics/gpu-check/cancel`, with the same bearer token as every other call.
 
 ## Transformer generation
 

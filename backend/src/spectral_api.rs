@@ -2,10 +2,10 @@
 //! little-endian `f32`, one frame after the other.
 
 use crate::{
+    cards::{self, Claim, Lease},
     http::{api_error, MAX_BODY_BYTES},
     model_store,
     spectral::{Model, SpectralRuntime, SAMPLE_RATE},
-    transformer::GpuLease,
     AppState,
 };
 use anyhow::Result;
@@ -22,6 +22,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize)]
 struct CreateTrainingSessionRequest {
     model_id: String,
+    /// The card that trains.
+    card: u32,
     preprocessing: serde_json::Value,
 }
 
@@ -29,6 +31,7 @@ struct CreateTrainingSessionRequest {
 pub(crate) struct TrainingSession {
     preprocessing: serde_json::Value,
     model_id: String,
+    card: u32,
 }
 
 /// The stored Spectral model `id`, or `None` if there is no model of that name.
@@ -43,6 +46,8 @@ fn stored(state: &AppState, id: &str) -> Result<Option<Model>> {
 #[derive(Deserialize)]
 struct GenerateRequest {
     model_id: String,
+    /// The card that generates.
+    card: u32,
     seconds: Option<f32>,
     temperature: Option<f32>,
 }
@@ -64,6 +69,9 @@ async fn create_training_session(
             return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}"))
         }
     };
+    if let Err(message) = cards::chosen(cards::detected(), &[request.card]) {
+        return cards::invalid(message);
+    }
     if let Err(error) = SpectralRuntime.validate_preprocessing(&request.preprocessing) {
         return api_error(
             StatusCode::BAD_REQUEST,
@@ -86,6 +94,7 @@ async fn create_training_session(
     let session = TrainingSession {
         preprocessing: request.preprocessing,
         model_id: request.model_id,
+        card: request.card,
     };
     s.training_sessions
         .write()
@@ -127,13 +136,19 @@ async fn train(State(s): State<AppState>, Path(session_id): Path<String>, body: 
         }
     };
 
-    // The lease also keeps two batches from writing the model at once.
-    let Some(_gpu) = GpuLease::acquire() else {
-        return api_error(
-            StatusCode::CONFLICT,
-            "GPU_BUSY",
-            "The GPU is busy with another job or check.",
-        );
+    let folder = match model_store::folder(&s.dataset_dir, &session.model_id) {
+        Ok(folder) => folder,
+        Err(error) => {
+            return api_error(StatusCode::BAD_REQUEST, "INVALID_ID", format!("{error:#}"))
+        }
+    };
+    let _lease = match Lease::acquire([Claim::Card(session.card), Claim::Model(folder)]) {
+        Ok(lease) => lease,
+        Err(taken) => return cards::busy_response(taken),
+    };
+    let engine = match s.spectral_engines.on(session.card) {
+        Ok(engine) => engine,
+        Err(error) => return engine_failed(error),
     };
     let mut model = match stored(&s, &session.model_id) {
         Ok(model) => model.unwrap_or_default(),
@@ -141,7 +156,7 @@ async fn train(State(s): State<AppState>, Path(session_id): Path<String>, body: 
             return api_error(StatusCode::CONFLICT, "MODEL_UNUSABLE", format!("{error:#}"))
         }
     };
-    if let Err(error) = SpectralRuntime.train(&s.gpu, &mut model, &frames) {
+    if let Err(error) = SpectralRuntime.train(&engine, &mut model, &frames) {
         return api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "MODEL_TRAINING_FAILED",
@@ -196,6 +211,10 @@ async fn generate(
         }
     };
 
+    if let Err(message) = cards::chosen(cards::detected(), &[req.card]) {
+        return cards::invalid(message);
+    }
+
     let model = match stored(&s, &req.model_id) {
         Ok(Some(model)) => model,
         Ok(None) => {
@@ -213,14 +232,15 @@ async fn generate(
     let seconds = req.seconds.unwrap_or(12.0).clamp(2.0, 600.0);
     let temperature = req.temperature.unwrap_or(0.8).clamp(0.1, 2.0);
 
-    let Some(_gpu) = GpuLease::acquire() else {
-        return api_error(
-            StatusCode::CONFLICT,
-            "GPU_BUSY",
-            "The GPU is busy with another job or check.",
-        );
+    let _lease = match Lease::acquire([Claim::Card(req.card)]) {
+        Ok(lease) => lease,
+        Err(taken) => return cards::busy_response(taken),
     };
-    let audio = match SpectralRuntime.generate(&s.gpu, &model, seconds, temperature) {
+    let engine = match s.spectral_engines.on(req.card) {
+        Ok(engine) => engine,
+        Err(error) => return engine_failed(error),
+    };
+    let audio = match SpectralRuntime.generate(&engine, &model, seconds, temperature) {
         Ok(audio) => audio,
         Err(error) => {
             return api_error(
@@ -237,5 +257,52 @@ async fn generate(
             "WAV_ENCODING_FAILED",
             format!("WAV encoding failed: {error:#}"),
         ),
+    }
+}
+
+fn engine_failed(error: anyhow::Error) -> Response {
+    api_error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "GPU_INITIALIZATION_FAILED",
+        format!("{error:#}"),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn a_second_batch_for_a_model_is_refused_at_once() {
+        let _serial = cards::GPU_TESTS.lock().unwrap();
+        let root = std::env::temp_dir().join(format!("spectral-busy-{}", std::process::id()));
+        let state = AppState {
+            jobs: crate::jobs::test_jobs(&root),
+            spectral_engines: Arc::default(),
+            dataset_dir: root.clone(),
+            training_sessions: Arc::default(),
+            dataset_lock: Arc::default(),
+        };
+        let session = TrainingSession {
+            preprocessing: serde_json::json!({"sample_rate": 22050, "fft_size": 256, "hop_size": 64}),
+            model_id: "busy".to_owned(),
+            card: 1,
+        };
+        state
+            .training_sessions
+            .blocking_write()
+            .insert("s".to_owned(), session);
+        // Another batch writes the model on card 0; card 1 is free.
+        let folder = model_store::folder(&root, "busy").unwrap();
+        let _other = Lease::acquire([Claim::Card(0), Claim::Model(folder)]).unwrap();
+        let frames = Body::from(vec![0u8; 2 * 129 * 4]);
+        let answer = tokio::runtime::Runtime::new().unwrap().block_on(train(
+            State(state),
+            Path("s".to_owned()),
+            frames,
+        ));
+        assert_eq!(answer.status(), StatusCode::CONFLICT);
+        let _ = std::fs::remove_dir_all(root);
     }
 }
