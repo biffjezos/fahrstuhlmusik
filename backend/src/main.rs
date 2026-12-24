@@ -26,12 +26,12 @@ mod spectral_gpu;
 mod transformer_api;
 
 use crate::{
-    http::{origin_of, protected, ApiToken},
+    http::{origins_of, protected, ApiToken},
     spectral_api::TrainingSession,
     spectral_gpu::GpuEngine,
 };
 use anyhow::{anyhow, Result};
-use axum::{extract::State, http::HeaderValue, routing::get, Json, Router};
+use axum::{extract::State, routing::get, Json, Router};
 use hmmly_ml_server::Authenticator;
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use tokio::sync::RwLock;
@@ -58,7 +58,7 @@ async fn health(State(_s): State<AppState>) -> Json<serde_json::Value> {
     }))
 }
 
-/// Every route: the app's and the library's job routes. All but `/health` need
+/// Every route: the app's and the library's job routes. All but `/healthz` need
 /// the server token. Building it panics on a path the router does not accept.
 fn api(auth: Arc<dyn Authenticator>, jobs: &jobs::Jobs) -> Result<Router<AppState>> {
     let library = jobs.routes(auth.clone())?;
@@ -70,10 +70,12 @@ fn api(auth: Arc<dyn Authenticator>, jobs: &jobs::Jobs) -> Result<Router<AppStat
         .merge(spectral_api::routes())
         .merge(datasets_api::routes())
         .merge(transformer_api::routes());
+    // The library has a `/healthz` of its own, so it answers only what no
+    // route of the app does.
     Ok(Router::new()
-        .route("/health", get(health))
+        .route("/healthz", get(health))
         .merge(protected(routes, auth))
-        .merge(library.with_state(())))
+        .fallback_service(library))
 }
 
 #[tokio::main]
@@ -111,14 +113,11 @@ async fn main() -> Result<()> {
         dataset_lock: Arc::new(RwLock::new(())),
     };
 
-    let allowed_origin = std::env::var("ALLOWED_ORIGIN")
-        .map_err(|e| anyhow!("ALLOWED_ORIGIN must be configured: {e}"))?;
-
-    let origin = HeaderValue::from_str(&origin_of(&allowed_origin)?)
-        .map_err(|e| anyhow!("Invalid ALLOWED_ORIGIN: {e}"))?;
+    let allowed_origins = std::env::var("ALLOWED_ORIGINS")
+        .map_err(|e| anyhow!("ALLOWED_ORIGINS must be configured: {e}"))?;
 
     let cors = CorsLayer::new()
-        .allow_origin(origin)
+        .allow_origin(origins_of(&allowed_origins)?)
         .allow_methods([
             axum::http::Method::GET,
             axum::http::Method::POST,

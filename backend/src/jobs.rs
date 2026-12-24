@@ -469,6 +469,11 @@ mod tests {
         status["state"].as_str().unwrap().to_owned()
     }
 
+    async fn status_of(app: &Router, path: &str) -> StatusCode {
+        let request = Request::builder().uri(path).body(Body::empty()).unwrap();
+        app.clone().oneshot(request).await.unwrap().status()
+    }
+
     #[tokio::test]
     async fn library_routes_only_read() {
         let directory = std::env::temp_dir().join(format!("job-routes-{}", std::process::id()));
@@ -476,7 +481,11 @@ mod tests {
         let run = jobs.start(Kind::Training, "a", json!({})).unwrap();
         let token = "x".repeat(32);
         let auth = Arc::new(crate::http::ApiToken::new(Some(token.clone())).unwrap());
-        let app = jobs.routes(auth).unwrap();
+        // As the server puts it behind its own routes.
+        let app: Router = Router::new()
+            .route("/healthz", axum::routing::get(|| async { "app" }))
+            .fallback_service(jobs.routes(auth).unwrap());
+        assert_eq!(status_of(&app, "/healthz").await, StatusCode::OK);
         let status = |method: Method, path: &str, authorization: Option<String>| {
             let mut request = Request::builder().method(method).uri(path);
             if let Some(value) = authorization {
@@ -503,7 +512,6 @@ mod tests {
             (Method::PUT, "/v1/artifacts/a/1"),
             (Method::GET, "/v1/artifacts/a/1"),
             (Method::PUT, "/v1/worker/jobs/train.a.1/artifacts/a/1"),
-            (Method::GET, "/healthz"),
         ] {
             assert_eq!(
                 status(method, path, bearer()).await,

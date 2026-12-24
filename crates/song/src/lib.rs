@@ -118,7 +118,7 @@ mod tests {
 
     #[test]
     fn the_server_image_downloads_the_same_weights() {
-        let image = include_str!("../../Dockerfile");
+        let image = include_str!("../../../backend/Dockerfile");
         assert!(image.contains(CODEC_URL) && image.contains(WEIGHTS_SHA256));
     }
 
@@ -128,7 +128,7 @@ mod tests {
             .lines()
             .find_map(|line| line.strip_prefix("channel = "))
             .map(|value| value.trim_matches('"'));
-        let image = include_str!("../../Dockerfile");
+        let image = include_str!("../../../backend/Dockerfile");
         assert!(channel.is_some_and(|version| image.contains(&format!("rust:{version}-"))));
     }
 

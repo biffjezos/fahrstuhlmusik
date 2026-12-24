@@ -10,18 +10,18 @@ Fahrstuhlmusik is an experimental, GPU-only music-model training workspace.
 ## Vast.ai deployment
 
 1. Deploy the frontend through the repository's GitHub Pages workflow.
-2. Build and publish the backend image from `backend/Dockerfile`. Use the tag `build-<short commit ID>` of the successful "Build and publish" run; the app and `/health` show the same ID.
+2. Build and publish the backend image from `backend/Dockerfile`. Use the tag `build-<short commit ID>` of the successful "Build and publish" run; the app and `/healthz` show the same ID.
 3. Create a Vast.ai template using that image. Copy the variables from `vast/template.env`.
 4. Attach persistent storage mounted at `/app/data`.
 5. Select an NVIDIA CUDA-capable GPU. The server, EnCodec worker and Transformer training worker require CUDA; CPU-only operation is not supported.
 6. Start the instance. With `CLOUDFLARE_TUNNEL=quick`, copy the temporary HTTPS URL printed in the instance log.
 7. Open the frontend and, under **Settings**, enter that URL and the configured `API_TOKEN`. The app saves them and tests the connection by itself.
 
-The template's `ALLOWED_ORIGIN` must exactly match the frontend origin, without a path or trailing slash. `API_TOKEN` is an application secret of at least 32 characters (the server does not start without it), not the Vast.ai account API key. Keep `/app/data` on persistent storage.
+The template's `ALLOWED_ORIGINS` must exactly match the frontend origin, without a path or trailing slash. `API_TOKEN` is an application secret of at least 32 characters (the server does not start without it), not the Vast.ai account API key. Keep `/app/data` on persistent storage.
 
 ## GPU check
 
-Training and generation can use different machines. **Settings → Training server** takes the backend for datasets and training; **Generation server** takes a second one, with its own API token, and stays empty to use the training server for both. Both need the app's address in `ALLOWED_ORIGIN`. Under **Model Library** choose a server, and **Send to …** copies a model to the other one through your browser. **Check GPUs** tests the training server.
+Training and generation can use different machines. **Settings → Training server** takes the backend for datasets and training; **Generation server** takes a second one, with its own API token, and stays empty to use the training server for both. Both need the app's address in `ALLOWED_ORIGINS`. Under **Model Library** choose a server, and **Send to …** copies a model to the other one through your browser. **Check GPUs** tests the training server.
 
 **Generate → Run on: This browser** makes a Transformer song on this computer's CPU, from a model on the server or a model file, without any server in the latter case. The browser downloads the EnCodec weights (76 MB) from their publisher once. It is slow: on a 4-core test machine a 7 M parameter model made audio at a third of real time and the default 129 M model at a twentieth, so use it for short samples. WebGPU is not available yet.
 

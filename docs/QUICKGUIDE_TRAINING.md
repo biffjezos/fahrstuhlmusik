@@ -4,7 +4,7 @@ This guide covers **training a model only**. Music generation is not part of thi
 
 ## 1. Deploy the GPU backend on Vast.ai
 
-1. Build and publish the backend image from the repository's backend Dockerfile. Use the tag `build-<short commit ID>` of the successful "Build and publish" run; the app and `/health` show the same ID.
+1. Build and publish the backend image from the repository's backend Dockerfile. Use the tag `build-<short commit ID>` of the successful "Build and publish" run; the app and `/healthz` show the same ID.
 2. Create a Vast.ai template using that image.
 3. Attach persistent storage and mount it at `/app/data`. This is where datasets, model artifacts, tokenized audio, jobs and checkpoints are stored.
 4. Select an NVIDIA CUDA-capable GPU. The server and codec/training workers are GPU-only; a CPU-only instance is not supported.
@@ -12,7 +12,7 @@ This guide covers **training a model only**. Music generation is not part of thi
    - `PORT=8080`
    - `DATA_DIR=/app/data`
    - `API_TOKEN`: a random secret of at least 32 characters (for example from `openssl rand -hex 32`). The server does not start without it.
-   - `ALLOWED_ORIGIN`: the exact GitHub Pages origin, without a path or trailing slash.
+   - `ALLOWED_ORIGINS`: the exact GitHub Pages origin, without a path or trailing slash.
    - `CLOUDFLARE_TUNNEL=quick` when using the temporary Cloudflare URL.
 6. Start the instance and copy the `https://…trycloudflare.com` address printed in its log.
 
@@ -22,7 +22,7 @@ Do not use your Vast.ai account API key as `API_TOKEN`.
 
 1. Open the deployed Fahrstuhlmusik frontend and go to **Settings**.
 2. Enter the Cloudflare backend URL and the same `API_TOKEN` configured on Vast.
-3. There is no save button: the app saves a field when you leave it and tests the connection. If the test fails, the message says why; check the URL, token, `ALLOWED_ORIGIN` and that the instance is running.
+3. There is no save button: the app saves a field when you leave it and tests the connection. If the test fails, the message says why; check the URL, token, `ALLOWED_ORIGINS` and that the instance is running.
 
 ## 3. Choose recordings
 

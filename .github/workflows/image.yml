@@ -5,7 +5,7 @@
 #     image:
 #       permissions: {contents: read, packages: write}
 #       uses: biffjezos/fahrstuhlmusik/.github/workflows/image.yml@<commit>
-#       with: {image: ghcr.io/<owner>/<name>, context: ./backend, file: ./backend/Dockerfile}
+#       with: {image: ghcr.io/<owner>/<name>, context: ., file: ./backend/Dockerfile}
 #
 # The build number is the short commit ID (7 characters). It tags the image
 # (build-<id>) and reaches the Dockerfile as the BUILD_NUMBER argument.

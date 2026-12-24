@@ -3,7 +3,7 @@ use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use axum::{
     extract::{Request, State},
-    http::{header::AUTHORIZATION, HeaderMap, StatusCode},
+    http::{header::AUTHORIZATION, HeaderMap, HeaderValue, StatusCode},
     middleware::{from_fn_with_state, Next},
     response::{IntoResponse, Response},
     Json, Router,
@@ -121,24 +121,44 @@ pub(crate) fn protected<S: Clone + Send + Sync + 'static>(
     routes.route_layer(from_fn_with_state(auth, authenticate))
 }
 
-/// The origin of `ALLOWED_ORIGIN`, so that a page address works too: browsers
-/// send scheme, host and port only.
-pub(crate) fn origin_of(address: &str) -> Result<String> {
+/// The pages that may call the server: `ALLOWED_ORIGINS`, addresses separated
+/// by commas. One bad entry refuses them all.
+pub(crate) fn origins_of(list: &str) -> Result<Vec<HeaderValue>> {
+    list.split(',')
+        .map(|address| {
+            HeaderValue::from_str(&origin_of(address)?)
+                .map_err(|e| anyhow!("Invalid ALLOWED_ORIGINS: {e}"))
+        })
+        .collect()
+}
+
+/// The origin of one address, so that a page address works too: browsers send
+/// scheme, host and port only.
+fn origin_of(address: &str) -> Result<String> {
     let address = address.trim();
     let (scheme, rest) = address
         .split_once("://")
         .filter(|(scheme, _)| matches!(*scheme, "http" | "https"))
-        .ok_or_else(|| anyhow!("ALLOWED_ORIGIN must start with http:// or https://"))?;
+        .ok_or_else(|| anyhow!("ALLOWED_ORIGINS entries must start with http:// or https://"))?;
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     if host.is_empty() || host.contains(['@', '*', ' ']) {
-        return Err(anyhow!("ALLOWED_ORIGIN names no host."));
+        return Err(anyhow!("An ALLOWED_ORIGINS entry names no host."));
     }
     Ok(format!("{scheme}://{}", host.to_ascii_lowercase()))
 }
 
 #[cfg(test)]
 mod origin_tests {
-    use super::origin_of;
+    use super::{origin_of, origins_of};
+
+    #[test]
+    fn takes_a_list_and_refuses_it_whole() {
+        let origins = origins_of("https://a.github.io/app/, http://localhost:8000").unwrap();
+        assert_eq!(origins, ["https://a.github.io", "http://localhost:8000"]);
+        for refused in ["", "https://a.github.io,", "https://a.github.io,*"] {
+            assert!(origins_of(refused).is_err(), "{refused}");
+        }
+    }
 
     #[test]
     fn keeps_scheme_host_and_port_only() {

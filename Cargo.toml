@@ -1,7 +1,7 @@
 [workspace]
 members = [
     "backend",
-    "backend/song",
+    "crates/song",
     "frontend/wasm/audio-preprocessor",
     "frontend/wasm/song",
 ]
