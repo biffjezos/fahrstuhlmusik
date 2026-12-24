@@ -20,7 +20,7 @@ pub(crate) fn routes() -> Router<AppState> {
             get(transformer_architecture),
         )
         .route(
-            "/models/transformer/:model_id/revisions/:job_id/artifact",
+            "/models/transformer/{model_id}/revisions/{job_id}/artifact",
             get(download_transformer_revision),
         )
 }

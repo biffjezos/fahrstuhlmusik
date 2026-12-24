@@ -56,6 +56,19 @@ async fn health(State(_s): State<AppState>) -> Json<serde_json::Value> {
     }))
 }
 
+/// Every route. Building it panics on a path the router does not accept.
+fn api() -> Router<AppState> {
+    Router::new()
+        .route("/health", get(health))
+        .merge(transformer::routes())
+        .merge(gpu_check::routes())
+        .merge(generation::routes())
+        .merge(models_api::routes())
+        .merge(spectral_api::routes())
+        .merge(datasets_api::routes())
+        .merge(transformer_api::routes())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     // A file tool: needs neither a token nor a GPU.
@@ -109,15 +122,7 @@ async fn main() -> Result<()> {
             axum::http::HeaderName::from_static("upload-offset"),
         ]);
 
-    let app = Router::new()
-        .route("/health", get(health))
-        .merge(transformer::routes())
-        .merge(gpu_check::routes())
-        .merge(generation::routes())
-        .merge(models_api::routes())
-        .merge(spectral_api::routes())
-        .merge(datasets_api::routes())
-        .merge(transformer_api::routes())
+    let app = api()
         .layer(RequestBodyLimitLayer::new(http::MAX_BODY_BYTES))
         .layer(cors)
         .with_state(state);
@@ -135,4 +140,12 @@ async fn main() -> Result<()> {
         .map_err(|e| anyhow!("HTTP server failed: {e}"))?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_route_path_is_accepted() {
+        let _ = super::api();
+    }
 }

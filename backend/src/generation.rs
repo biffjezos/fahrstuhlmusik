@@ -53,11 +53,11 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/models/transformer/generate", post(start))
         .route(
-            "/models/transformer/generation-jobs/:job_id",
+            "/models/transformer/generation-jobs/{job_id}",
             get(status).post(cancel),
         )
         .route(
-            "/models/transformer/generation-jobs/:job_id/segments/:index",
+            "/models/transformer/generation-jobs/{job_id}/segments/{index}",
             get(segment),
         )
 }

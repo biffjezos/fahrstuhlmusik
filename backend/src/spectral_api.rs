@@ -50,7 +50,7 @@ struct GenerateRequest {
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/training-sessions", post(create_training_session))
-        .route("/training-sessions/:session_id/frames", post(train))
+        .route("/training-sessions/{session_id}/frames", post(train))
         .route("/generate", post(generate))
 }
 

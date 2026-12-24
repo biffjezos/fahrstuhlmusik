@@ -20,9 +20,9 @@ use serde_json::json;
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/models", get(list).post(import))
-        .route("/models/:id", delete(remove))
-        .route("/models/:id/file", get(export))
-        .route("/models/:id/copy", post(copy))
+        .route("/models/{id}", delete(remove))
+        .route("/models/{id}/file", get(export))
+        .route("/models/{id}/copy", post(copy))
 }
 
 /// Run file work off the request threads; its failure answers `code`.

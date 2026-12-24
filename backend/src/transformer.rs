@@ -63,15 +63,15 @@ pub fn routes() -> Router<AppState> {
         .route("/models/transformer/initialize", post(initialize))
         .route("/models/transformer/train", post(start_training))
         .route(
-            "/models/transformer/training-jobs/:job_id",
+            "/models/transformer/training-jobs/{job_id}",
             get(training_status).post(cancel_training),
         )
         .route(
-            "/models/transformer/training-jobs/:job_id/settings",
+            "/models/transformer/training-jobs/{job_id}/settings",
             post(update_training_settings),
         )
         .route(
-            "/models/transformer/training-jobs/:job_id/checkpoint",
+            "/models/transformer/training-jobs/{job_id}/checkpoint",
             get(download_checkpoint),
         )
 }

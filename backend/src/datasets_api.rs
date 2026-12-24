@@ -19,38 +19,38 @@ use std::sync::Arc;
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/datasets/validate", post(validate_dataset_manifest))
-        .route("/datasets/:dataset_id", delete(delete_dataset))
-        .route("/datasets/:dataset_id/status", get(dataset_status))
+        .route("/datasets/{dataset_id}", delete(delete_dataset))
+        .route("/datasets/{dataset_id}/status", get(dataset_status))
         .route(
-            "/datasets/:dataset_id/splits/assign",
+            "/datasets/{dataset_id}/splits/assign",
             post(assign_dataset_splits),
         )
         .route(
-            "/datasets/:dataset_id/metadata/parse-filenames",
+            "/datasets/{dataset_id}/metadata/parse-filenames",
             post(parse_dataset_filenames),
         )
         .route(
-            "/datasets/:dataset_id/codec-evaluation/run",
+            "/datasets/{dataset_id}/codec-evaluation/run",
             post(evaluate_dataset_codecs),
         )
         .route(
-            "/datasets/:dataset_id/items/:item_id/availability",
+            "/datasets/{dataset_id}/items/{item_id}/availability",
             get(dataset_item_availability),
         )
         .route(
-            "/datasets/:dataset_id/items/:item_id/uploads",
+            "/datasets/{dataset_id}/items/{item_id}/uploads",
             post(create_dataset_upload),
         )
         .route(
-            "/datasets/:dataset_id/items/:item_id/uploads/:upload_id",
+            "/datasets/{dataset_id}/items/{item_id}/uploads/{upload_id}",
             get(dataset_upload_progress),
         )
         .route(
-            "/datasets/:dataset_id/items/:item_id/uploads/:upload_id/chunks",
+            "/datasets/{dataset_id}/items/{item_id}/uploads/{upload_id}/chunks",
             put(append_dataset_upload_chunk),
         )
         .route(
-            "/datasets/:dataset_id/items/:item_id/uploads/:upload_id/complete",
+            "/datasets/{dataset_id}/items/{item_id}/uploads/{upload_id}/complete",
             post(finalize_dataset_upload),
         )
 }
