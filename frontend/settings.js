@@ -133,7 +133,7 @@ populate(readSessionSettings());
 
 // The model library address outlives the browser session.
 $("modelLibraryUrl").value = localStorage.getItem("modelLibraryUrl") || "";
-$("modelLibraryUrl").placeholder = "https://github.com/biffjezos/fahrstuhlmusik/tree/main/models";
+$("modelLibraryUrl").placeholder = "./models/index.json";
 $("modelLibraryUrl").addEventListener("change", () => {
   const url = $("modelLibraryUrl").value.trim();
   if (url) localStorage.setItem("modelLibraryUrl", url);

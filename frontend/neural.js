@@ -2,7 +2,8 @@
 // model library. Loaded by studio.js, so the pages do not repeat this markup.
 import { blobRequest, save } from "./http.js?v=dev";
 
-export const DEFAULT_LIBRARY = "https://github.com/biffjezos/fahrstuhlmusik/tree/main/models";
+// Written at deploy from the repository's models folder.
+export const DEFAULT_LIBRARY = "./models/index.json";
 
 const $ = (id) => document.getElementById(id);
 let api = null;
@@ -115,6 +116,11 @@ function trainingPanel() {
   loadCapabilities();
 }
 
+async function sha256Hex(blob) {
+  const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export function libraryUrl() {
   return localStorage.getItem("modelLibraryUrl") || DEFAULT_LIBRARY;
 }
@@ -125,44 +131,17 @@ async function fetchChecked(url) {
   return response;
 }
 
-// The models in a folder of a GitHub repository: every `<id>.safetensors`
-// (or its parts `<id>.safetensors.part00`, …) is a Full-Song model and every
-// `<id>.json` a Spectral Analysis model.
-async function libraryModels(address) {
-  const match = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\/tree\/([^/]+)(?:\/(.+?))?)?\/?$/.exec(address);
-  if (!match) throw new Error("Use the address of a GitHub folder, like https://github.com/owner/repository/tree/main/models.");
-  const [, owner, repository, branch, folder = "models"] = match;
-  const query = branch ? `?ref=${encodeURIComponent(branch)}` : "";
-  const files = await (await fetchChecked(`https://api.github.com/repos/${owner}/${repository}/contents/${folder}${query}`)).json();
-  const models = new Map();
-  for (const file of [...files].sort((a, b) => a.name.localeCompare(b.name, "en", {numeric: true}))) {
-    const name = /^([A-Za-z0-9_-]{1,96})\.(safetensors(?:\.part\d+)?|json)$/.exec(file.name);
-    if (file.type !== "file" || !name) continue;
-    const trainer = name[2] === "json" ? "spectral_analysis" : "full_song";
-    const key = `${trainer} ${name[1]}`;
-    if (!models.has(key)) models.set(key, {id: name[1], trainer, bytes: 0, parts: []});
-    models.get(key).bytes += file.size;
-    models.get(key).parts.push(file);
-  }
-  return [...models.values()];
-}
-
-// Git names a file by the SHA-1 of "blob <length>\0<content>".
-async function gitSha(blob) {
-  const data = await new Blob([`blob ${blob.size}\0`, blob]).arrayBuffer();
-  const digest = await crypto.subtle.digest("SHA-1", data);
-  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
-}
-
-async function downloadLibraryModel(entry, say) {
+async function downloadLibraryModel(entry, indexUrl, say) {
   const chunks = [];
   for (const [index, part] of entry.parts.entries()) {
-    say(`Downloading ${entry.id}: file ${index + 1}/${entry.parts.length}…`);
-    const chunk = await (await fetchChecked(part.download_url)).blob();
-    if (await gitSha(chunk) !== part.sha) throw new Error(`${part.name} did not arrive as it is in the library.`);
-    chunks.push(chunk);
+    say(`Downloading ${entry.name}: part ${index + 1}/${entry.parts.length}…`);
+    const url = new URL(part, indexUrl);
+    if (url.protocol !== "https:" && url.origin !== location.origin) throw new Error("Library files must use HTTPS.");
+    chunks.push(await (await fetchChecked(url)).blob());
   }
-  return new Blob(chunks, {type: "application/octet-stream"});
+  const model = new Blob(chunks, {type: "application/octet-stream"});
+  if (await sha256Hex(model) !== String(entry.sha256).toLowerCase()) throw new Error("The downloaded file does not match the library's SHA-256.");
+  return model;
 }
 
 function libraryPanel() {
@@ -173,16 +152,16 @@ function libraryPanel() {
   const refresh = button("refreshGithubLibrary", "↻ Reload published models", "btn-outline-custom");
   section.append(element("div", {className: "panel mt-3"}, [
     element("div", {className: "panel-kicker", textContent: "PUBLISHED MODELS"}),
-    element("p", {className: "panel-description", textContent: `Library: ${libraryUrl()} (change it in Settings).`}),
+    element("p", {className: "panel-description", textContent: `Library: ${new URL(libraryUrl(), location.href)} (change it in Settings).`}),
     refresh, status, list
   ]));
   const say = (message, bad = false) => api.status("githubLibraryStatus", message, bad);
-  let models = null;
+  let library = null;
   const show = () => {
-    if (!models) return;
+    if (!library) return;
     const trainer = window.Trainers.selected().id;
-    const shown = models.filter(entry => entry.trainer === trainer);
-    list.replaceChildren(...shown.map(entry => {
+    const models = library.models.filter(entry => entry.trainer === trainer);
+    list.replaceChildren(...models.map(entry => {
       const load = button("", "Load onto server", "btn-outline-custom");
       const keep = button("", "Download to computer");
       const file = `${entry.id}.${trainer === "full_song" ? "safetensors" : "json"}`;
@@ -192,33 +171,34 @@ function libraryPanel() {
         control.disabled = false;
       });
       run(load, async () => {
-        const model = await downloadLibraryModel(entry, say);
-        say(`Uploading ${entry.id} to the server…`);
+        const model = await downloadLibraryModel(entry, library.url, say);
+        say(`Uploading ${entry.name} to the server…`);
         await api.request(trainer === "full_song" ? `/models/full-song/import/${encodeURIComponent(entry.id)}` : "/models",
           {method: "POST", headers: {"Content-Type": trainer === "full_song" ? "application/octet-stream" : "application/json"}, body: model});
-        say(`${entry.id} is on the server.`);
+        say(`${entry.name} is on the server as model "${entry.id}".`);
       });
       run(keep, async () => {
-        save(await downloadLibraryModel(entry, say), file);
-        say(`Downloaded ${file}.`);
+        save(await downloadLibraryModel(entry, library.url, say), file);
+        say(`Downloaded ${entry.name}.`);
       });
       return element("div", {className: "button-row"}, [
-        element("strong", {textContent: `${entry.id} · ${(entry.bytes / 1048576).toFixed(1)} MiB`}), load, keep
+        element("strong", {textContent: `${entry.name} · ${(Number(entry.bytes) / 1048576).toFixed(1)} MiB`}), load, keep
       ]);
     }));
-    say(shown.length ? `${shown.length} published model(s).` : "The library has no models for this trainer yet.");
+    say(models.length ? `${models.length} published model(s).` : "The library has no models for this trainer yet.");
   };
   const reload = async () => {
-    say("Reading the library…");
     try {
-      models = await libraryModels(libraryUrl());
+      const url = new URL(libraryUrl(), location.href);
+      const index = await (await fetchChecked(url)).json();
+      const models = (index.models || []).filter(entry => /^[A-Za-z0-9_-]{1,96}$/.test(entry.id) && Array.isArray(entry.parts) && entry.parts.length);
+      library = {url, models};
       show();
-    } catch (error) { say(`Could not read the library: ${error.message}`, true); }
+    } catch (error) { say(`Could not load the library: ${error.message}`, true); }
   };
   refresh.addEventListener("click", reload);
   document.addEventListener("trainerchange", show);
-  // Only where the panel is on screen: GitHub allows few requests an hour.
-  if (section.offsetParent) reload();
+  reload();
 }
 
 export function initNeural(shared) {
