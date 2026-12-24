@@ -1,4 +1,4 @@
-//! Full-Song generation: `hmmly-ml` samples frames on the GPU, its EnCodec
+//! Transformer generation: `hmmly-ml` samples frames on the GPU, its EnCodec
 //! decoder turns them into audio, and the job stores one WAV file per segment
 //! so that a song can be heard while it is being made.
 //!
@@ -8,7 +8,7 @@
 use crate::{
     api_error, authorized,
     capabilities::{self, Work},
-    full_song::{self, require_token, GpuLease},
+    transformer::{self, require_token, GpuLease},
     neural_artifact::{self, safe_id},
     training::replace,
     AppState,
@@ -55,9 +55,9 @@ const DEFAULT_TOP_K: usize = 250;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/models/full-song/generate", post(start))
-        .route("/models/full-song/generation-jobs/:job_id", get(status).post(cancel))
-        .route("/models/full-song/generation-jobs/:job_id/segments/:index", get(segment))
+        .route("/models/transformer/generate", post(start))
+        .route("/models/transformer/generation-jobs/:job_id", get(status).post(cancel))
+        .route("/models/transformer/generation-jobs/:job_id/segments/:index", get(segment))
 }
 
 /// Where a job's segments and status go.
@@ -81,7 +81,7 @@ impl Output {
     }
 
     fn status(&self, state: &str, seed: u64, error: Option<String>) -> Result<()> {
-        full_song::write_json(&self.directory.join("status.json"), &json!({
+        transformer::write_json(&self.directory.join("status.json"), &json!({
             "state": state, "seed": seed, "segments": self.segments,
             "seconds": self.samples as f64 / f64::from(SAMPLE_RATE), "error": error,
         }))
@@ -232,9 +232,9 @@ async fn start(
         Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_GENERATION_SETTINGS", error.to_string()),
     };
     if !safe_id(&request.model_id) {
-        return full_song::invalid_id();
+        return transformer::invalid_id();
     }
-    let model_path = s.dataset_dir.join("models").join("full-song").join(&request.model_id).join("weights.safetensors");
+    let model_path = s.dataset_dir.join("models").join("transformer").join(&request.model_id).join("weights.safetensors");
     let artifact = model_path.clone();
     let checked = tokio::task::spawn_blocking(move || {
         let manifest = neural_artifact::validate(&artifact, None)?;
@@ -242,12 +242,12 @@ async fn start(
     }).await;
     match checked {
         Ok(Ok(())) => {}
-        Ok(Err(error)) => return api_error(StatusCode::UNPROCESSABLE_ENTITY, "FULL_SONG_MODEL_NOT_USABLE", format!("{error:#}")),
+        Ok(Err(error)) => return api_error(StatusCode::UNPROCESSABLE_ENTITY, "TRANSFORMER_MODEL_NOT_USABLE", format!("{error:#}")),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "GENERATION_CHECK_FAILED", format!("{error:#}")),
     }
-    let Some(lease) = GpuLease::acquire() else { return full_song::gpu_busy_response() };
+    let Some(lease) = GpuLease::acquire() else { return transformer::gpu_busy_response() };
     let jobs = jobs_dir(&s);
-    let job_id = full_song::new_id("song");
+    let job_id = transformer::new_id("song");
     let mut output = Output { directory: jobs.join(&job_id), segments: 0, samples: 0, ahead: AHEAD, idle: IDLE };
     // Only the newest song is kept; the client saves what it wants to keep.
     let prepared = (|| -> Result<()> {
@@ -281,8 +281,8 @@ fn job_dir(state: &AppState, job_id: &str) -> Option<PathBuf> {
 
 async fn status(State(s): State<AppState>, headers: HeaderMap, Path(job_id): Path<String>) -> Response {
     require_token!(s, headers);
-    let Some(directory) = job_dir(&s, &job_id) else { return full_song::invalid_id() };
-    match full_song::job_status(&directory) {
+    let Some(directory) = job_dir(&s, &job_id) else { return transformer::invalid_id() };
+    match transformer::job_status(&directory) {
         Some(status) => Json(status).into_response(),
         None => api_error(StatusCode::NOT_FOUND, "JOB_NOT_FOUND", "Job does not exist."),
     }
@@ -290,22 +290,22 @@ async fn status(State(s): State<AppState>, headers: HeaderMap, Path(job_id): Pat
 
 async fn cancel(State(s): State<AppState>, headers: HeaderMap, Path(job_id): Path<String>) -> Response {
     require_token!(s, headers);
-    let Some(directory) = job_dir(&s, &job_id) else { return full_song::invalid_id() };
-    full_song::request_cancel(&directory)
+    let Some(directory) = job_dir(&s, &job_id) else { return transformer::invalid_id() };
+    transformer::request_cancel(&directory)
 }
 
 async fn segment(
     State(s): State<AppState>, headers: HeaderMap, Path((job_id, index)): Path<(String, u32)>,
 ) -> Response {
     require_token!(s, headers);
-    let Some(directory) = job_dir(&s, &job_id) else { return full_song::invalid_id() };
+    let Some(directory) = job_dir(&s, &job_id) else { return transformer::invalid_id() };
     // What a continuous song paces itself by.
     if directory.is_dir() {
         if let Err(error) = fs::write(directory.join("fetched"), index.to_string()) {
             eprintln!("Cannot record the fetched segment: {error}");
         }
     }
-    full_song::file_response(directory.join(format!("segment-{index}.wav")), "audio/wav").await
+    transformer::file_response(directory.join(format!("segment-{index}.wav")), "audio/wav").await
 }
 
 #[cfg(test)]

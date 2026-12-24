@@ -1,4 +1,4 @@
-//! Full-Song model jobs: initialization and training. Training runs on the GPU
+//! Transformer model jobs: initialization and training. Training runs on the GPU
 //! with hmmly-ml; one job owns the GPU at a time.
 use crate::{
     api_error, authorized,
@@ -52,11 +52,11 @@ pub fn gpu_busy() -> bool { GPU_BUSY.load(Ordering::Acquire) }
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/capabilities", get(capabilities_report))
-        .route("/models/full-song/initialize", post(initialize))
-        .route("/models/full-song/train", post(start_training))
-        .route("/models/full-song/training-jobs/:job_id", get(training_status).post(cancel_training))
-        .route("/models/full-song/training-jobs/:job_id/settings", post(update_training_settings))
-        .route("/models/full-song/training-jobs/:job_id/checkpoint", get(download_checkpoint))
+        .route("/models/transformer/initialize", post(initialize))
+        .route("/models/transformer/train", post(start_training))
+        .route("/models/transformer/training-jobs/:job_id", get(training_status).post(cancel_training))
+        .route("/models/transformer/training-jobs/:job_id/settings", post(update_training_settings))
+        .route("/models/transformer/training-jobs/:job_id/checkpoint", get(download_checkpoint))
 }
 
 macro_rules! require_token {
@@ -164,8 +164,8 @@ async fn initialize(
     }).await;
     match result {
         Ok(Ok(receipt)) => (StatusCode::CREATED, Json(receipt)).into_response(),
-        Ok(Err(error)) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "FULL_SONG_INITIALIZATION_FAILED", format!("{error:#}")),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "FULL_SONG_INITIALIZATION_TASK_FAILED", format!("{error:#}")),
+        Ok(Err(error)) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "TRANSFORMER_INITIALIZATION_FAILED", format!("{error:#}")),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRANSFORMER_INITIALIZATION_TASK_FAILED", format!("{error:#}")),
     }
 }
 
@@ -218,7 +218,7 @@ struct TrainingJob {
 
 impl TrainingJob {
     fn model_dir(&self) -> PathBuf {
-        self.root.join("models").join("full-song").join(&self.model_id)
+        self.root.join("models").join("transformer").join(&self.model_id)
     }
 
     fn status(&self, state: &str, extra: Value) {
@@ -363,7 +363,7 @@ async fn start_training(
     }).await;
     match checked {
         Ok(Ok(())) => {}
-        Ok(Err(error)) => return api_error(StatusCode::UNPROCESSABLE_ENTITY, "FULL_SONG_MODEL_NOT_TRAINABLE", format!("{error:#}")),
+        Ok(Err(error)) => return api_error(StatusCode::UNPROCESSABLE_ENTITY, "TRANSFORMER_MODEL_NOT_TRAINABLE", format!("{error:#}")),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRAINING_CHECK_FAILED", format!("{error:#}")),
     }
     if job.directory.exists() && !job.resume {

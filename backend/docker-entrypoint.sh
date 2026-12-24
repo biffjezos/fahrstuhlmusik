@@ -28,4 +28,4 @@ if [ "$CLOUDFLARE_TUNNEL" = "quick" ]; then
     echo 'The Cloudflare tunnel stopped' >&2
   ) &
 fi
-exec /app/trip-hop-backend
+exec /app/fahrstuhlmusik-backend

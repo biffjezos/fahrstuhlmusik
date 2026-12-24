@@ -39,7 +39,7 @@ jobs:
           dir=$(mktemp -d)
           printf AB > "$dir/a.safetensors.part00"; printf C > "$dir/a.safetensors.part01"; printf '{}' > "$dir/b.json"
           .github/model-index.sh "$dir" https://example.test > index.json
-          test "$(jq -c '[.models[] | [.id, .trainer, .bytes, (.parts | length)]]' index.json)" = '[["a","full_song",3,2],["b","spectral_analysis",2,1]]'
+          test "$(jq -c '[.models[] | [.id, .trainer, .bytes, (.parts | length)]]' index.json)" = '[["a","transformer",3,2],["b","spectral",2,1]]'
           test "$(jq -r '.models[0].sha256' index.json)" = "$(printf ABC | sha256sum | cut -d' ' -f1)"
           .github/model-index.sh models https://example.test
       - name: Check JavaScript syntax
@@ -52,7 +52,7 @@ jobs:
           node --check frontend/neural.js
           node --check frontend/http.js
           node --check frontend/gpu-check.js
-          node --check frontend/fullsong-generate.js
+          node --check frontend/transformer-generate.js
           node --check frontend/trainers.js
 
   frontend-wasm:

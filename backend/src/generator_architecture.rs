@@ -1,4 +1,4 @@
-//! Versioned, device-independent architecture contract for the Full-Song generator.
+//! Versioned, device-independent architecture contract for the Transformer generator.
 //! Training and generation on this contract come from hmmly-ml.
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};

@@ -35,7 +35,7 @@ function makeArtifact() {
   return {
     format_version: FORMAT_VERSION,
     model_id: id,
-    type: "spectral_analysis",
+    type: "spectral",
     name,
     created_at: new Date().toISOString(),
     training: {
@@ -68,7 +68,7 @@ $("initialize").addEventListener("click", async () => {
     let backend = sessionStorage.getItem("backendUrl") || "";
     while (backend.endsWith("/")) backend = backend.slice(0, -1);
     const token = sessionStorage.getItem("backendToken") || "";
-    if (!backend) throw new Error("Model created locally but not uploaded: configure the backend in Settings, then initialize again.");
+    if (!backend) throw new Error("Model created locally but not uploaded: configure the backend in Settings, then create it again.");
     const response = await fetch(`${backend}/models`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...(token ? { "Authorization": `Bearer ${token}` } : {}) },
@@ -78,10 +78,10 @@ $("initialize").addEventListener("click", async () => {
       const raw = await response.text();
       let detail = raw;
       try { const parsed = JSON.parse(raw); detail = parsed?.error?.message || parsed?.message || raw; } catch {}
-      throw new Error(`Model was initialized locally but server upload failed (${response.status}): ${detail}`);
+      throw new Error(`The model was created locally but server upload failed (${response.status}): ${detail}`);
     }
     download(artifact);
-    $("status").textContent = `Initialized and uploaded ${artifact.name} · ${artifact.weights.bins.toLocaleString()} values. It is now in the server model library.`;
+    $("status").textContent = `Created and uploaded ${artifact.name} · ${artifact.weights.bins.toLocaleString()} values. It is now in the server model library.`;
     $("status").className = "small text-success mt-3";
   } catch (error) {
     $("status").textContent = error.message;

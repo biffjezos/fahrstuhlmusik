@@ -1,4 +1,4 @@
-//! One Full-Song training job on an hmmly-ml engine: the examples, the
+//! One Transformer training job on an hmmly-ml engine: the examples, the
 //! job's checkpoint files, the settings that change while it runs, cancelling
 //! and the progress it reports.
 use crate::codec_training_data::TrainingExample;
@@ -232,7 +232,7 @@ mod tests {
         };
         // A model the app initialized, as a job finds it.
         crate::neural_artifact::initialize(&job, "tiny", config, 3).unwrap();
-        let weights = job.join("models/full-song/tiny/weights.safetensors");
+        let weights = job.join("models/transformer/tiny/weights.safetensors");
         let example = |split: &str| TrainingExample {
             split: split.to_owned(), item_id: "a".to_owned(), chunk_index: 0,
             input_ids: std::iter::once([1024; 4]).chain([[5, 6, 7, 8]; 8]).collect(),

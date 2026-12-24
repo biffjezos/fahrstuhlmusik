@@ -33,7 +33,7 @@ Do not use your Vast.ai account API key as `API_TOKEN`.
 5. Confirm that you have permission to use every recording for model training.
 6. Click **Validate manifest & upload audio**. The app validates the manifest, computes SHA-256 digests for the converted WAV files, and uploads those WAV files against their manifest entries.
 
-The Full-Song dataset validator requires all three splits and at least three independent artist/audio groups. Keep each artist in only one split. If your browser cannot decode a file's codec/container, the app will report a local conversion error; try a browser with support for that media format.
+The Transformer dataset validator requires all three splits and at least three independent artist/audio groups. Keep each artist in only one split. If your browser cannot decode a file's codec/container, the app will report a local conversion error; try a browser with support for that media format.
 
 ## 4. Initialize a model
 
@@ -63,8 +63,8 @@ Run it from the repository root; it needs no GPU. Commit and push the `models` f
 
 ## What this workflow does—and does not do
 
-- It trains the Full-Song model from the dataset you selected.
+- It trains the Transformer model from the dataset you selected.
 - Audio/video decoding and WAV conversion happen in the browser; EnCodec tokenization and model training happen on the GPU backend.
 - The manifest is generated automatically and remains editable in the app.
 - This guide does not cover music generation.
-- Full-Song training runs in Rust on the GPU (`hmmly-ml`) and has not been run on a real card yet. A successful build does not prove a Vast.ai training run. Before a long experiment, run **Settings → Check GPUs** and a small training run that reaches a completed state and writes a checkpoint.
+- Transformer training runs in Rust on the GPU (`hmmly-ml`) and has not been run on a real card yet. A successful build does not prove a Vast.ai training run. Before a long experiment, run **Settings → Check GPUs** and a small training run that reaches a completed state and writes a checkpoint.

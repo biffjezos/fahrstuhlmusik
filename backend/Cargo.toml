@@ -1,5 +1,5 @@
 [package]
-name = "trip-hop-backend"
+name = "fahrstuhlmusik-backend"
 version = "0.1.0"
 edition = "2021"
 

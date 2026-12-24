@@ -1,4 +1,4 @@
-# Full-Song Generator Architecture v1
+# Transformer Generator Architecture v1
 
 > The Python workers this document mentions are gone: tokenizing and training run in Rust with `hmmly-ml`. Passages about them are history.
 
@@ -51,9 +51,9 @@ The K/V cache estimate uses `layers × 2 × (context_frames + memory_tokens) × 
 
 ## Runtime contract
 
-`GET /models/full-song/architecture` returns the architecture ID, codec contract, reference configuration, parameter count, weight-byte estimate, single-batch K/V-cache estimate, and implementation caveats. The endpoint is descriptive and does not initialize weights or allocate device memory.
+`GET /models/transformer/architecture` returns the architecture ID, codec contract, reference configuration, parameter count, weight-byte estimate, single-batch K/V-cache estimate, and implementation caveats. The endpoint is descriptive and does not initialize weights or allocate device memory.
 
-The Rust contract lives in `backend/src/generator_architecture.rs`. Its validation rejects codec/token-layout mismatches, incompatible attention dimensions, and invalid chunk/context combinations. The architecture is deliberately separate from the existing Spectral Analysis runtime.
+The Rust contract lives in `backend/src/generator_architecture.rs`. Its validation rejects codec/token-layout mismatches, incompatible attention dimensions, and invalid chunk/context combinations. The architecture is deliberately separate from the existing Spectral model runtime.
 
 ## Not yet implemented
 
@@ -63,4 +63,4 @@ The Rust contract lives in `backend/src/generator_architecture.rs`. Its validati
 - Optimizer, mixed-precision policy selection, training jobs, checkpoints, and recovery.
 - Autoregressive sampling, EnCodec decoding integration, and generated-audio validation.
 
-These remain subsequent Milestone 1 tasks (primarily Tasks 3–5) and Milestone 2, Task 6. Do not describe Full-Song as trainable or generative until those paths exist and pass lifecycle tests.
+These remain subsequent Milestone 1 tasks (primarily Tasks 3–5) and Milestone 2, Task 6. Do not describe Transformer as trainable or generative until those paths exist and pass lifecycle tests.

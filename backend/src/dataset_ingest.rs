@@ -619,7 +619,7 @@ mod tests {
     }
     #[test] fn rejects_path_like_ids() {
         assert!(!valid_id("../outside")); assert!(!valid_id("..")); assert!(!valid_id(""));
-        assert!(valid_id("trip-hop_01.recording"));
+        assert!(valid_id("fahrstuhlmusik_01.recording"));
     }
     #[test] fn rejects_non_finite_float_wav_samples() {
         let root = std::env::temp_dir().join(format!("fahrstuhlmusik-invalid-wav-{}-{}",std::process::id(),TEMP_COUNTER.fetch_add(1,Ordering::Relaxed)));

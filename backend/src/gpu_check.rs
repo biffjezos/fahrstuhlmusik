@@ -1,6 +1,6 @@
 //! The installed-GPU check: runs hmmly-ml's CUDA check on every card and keeps
 //! its result lines, unchanged, as one log entry. The client sends no input.
-use crate::{api_error, authorized, full_song::GpuLease, AppState};
+use crate::{api_error, authorized, transformer::GpuLease, AppState};
 use axum::{
     extract::State,
     http::{HeaderMap, StatusCode},
@@ -116,7 +116,7 @@ mod tests {
 
     #[test]
     fn keeps_lines_unchanged_and_holds_the_gpu_while_running() {
-        let _serial = crate::full_song::GPU_TESTS.lock().unwrap();
+        let _serial = crate::transformer::GPU_TESTS.lock().unwrap();
         let root = std::env::temp_dir().join(format!("gpu-check-{}", std::process::id()));
         let path = log_path(&root);
         let (go, wait) = std::sync::mpsc::channel::<()>();

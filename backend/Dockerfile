@@ -12,7 +12,7 @@ COPY src ./src
 
 RUN cargo generate-lockfile \
     && cargo build --release --locked \
-    && file target/release/trip-hop-backend
+    && file target/release/fahrstuhlmusik-backend
 
 # --- Runtime stage ---
 FROM --platform=$PLATFORM nvidia/cuda:12.9.2-devel-ubuntu22.04
@@ -33,7 +33,7 @@ RUN curl -fsSL -o /usr/local/bin/cloudflared \
 
 WORKDIR /app
 
-COPY --from=builder /src/target/release/trip-hop-backend /app/trip-hop-backend
+COPY --from=builder /src/target/release/fahrstuhlmusik-backend /app/fahrstuhlmusik-backend
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 # The EnCodec weights that hmmly-ml accepts, pinned by digest.

@@ -344,7 +344,7 @@ mod tests {
     fn manifest() -> DatasetManifest {
         DatasetManifest {
             manifest_version: DATASET_MANIFEST_VERSION,
-            dataset_id: "trip-hop-seed-v1".into(),
+            dataset_id: "fahrstuhlmusik-seed-v1".into(),
             description: "Rights-reviewed seed corpus".into(),
             items: vec![
                 item("track-train", DatasetSplit::Train, 'a'),

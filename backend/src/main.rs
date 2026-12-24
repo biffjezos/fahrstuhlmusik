@@ -13,7 +13,7 @@ mod codec_training_data;
 mod neural_artifact;
 mod model_publish;
 mod capabilities;
-mod full_song;
+mod transformer;
 mod gpu_check;
 mod generation;
 
@@ -138,7 +138,7 @@ struct TrainRequest {
     training_session_id: String,
     #[serde(default)]
     frames: Option<Vec<Vec<f32>>>,
-    /// Model-specific training payload. Spectral Analysis uses an array of
+    /// Model-specific training payload. Spectral model uses an array of
     /// spectral frames; future runtimes may define token or tensor payloads.
     #[serde(default)]
     input: Option<serde_json::Value>,
@@ -410,16 +410,16 @@ trait ModelRuntime: Send + Sync {
     fn generate(&self, gpu: &GpuEngine, weights: &serde_json::Value, seconds: f32, temperature: f32) -> Result<Vec<f32>>;
 }
 
-struct SpectralAnalysisRuntime;
+struct SpectralRuntime;
 
-impl ModelRuntime for SpectralAnalysisRuntime {
-    fn model_type(&self) -> ModelType { ModelType::SpectralAnalysis }
+impl ModelRuntime for SpectralRuntime {
+    fn model_type(&self) -> ModelType { ModelType::Spectral }
     fn sample_rate(&self) -> u32 { 22050 }
 
     fn validate_weights(&self, weights: &serde_json::Value) -> Result<()> {
         let model: Model = serde_json::from_value(weights.clone())?;
         if !valid_spectral_model(&model) {
-            return Err(anyhow!("Invalid Spectral Analysis weights."));
+            return Err(anyhow!("Invalid Spectral model weights."));
         }
         Ok(())
     }
@@ -447,7 +447,7 @@ impl ModelRuntime for SpectralAnalysisRuntime {
         let frames: Vec<Vec<f32>> = serde_json::from_value(input.clone())?;
         let mut model: Model = serde_json::from_value(weights.clone())?;
         if !valid_spectral_model(&model) {
-            return Err(anyhow!("Invalid Spectral Analysis weights."));
+            return Err(anyhow!("Invalid Spectral model weights."));
         }
         let bins = frames[0].len();
         if model.bins != bins {
@@ -461,7 +461,7 @@ impl ModelRuntime for SpectralAnalysisRuntime {
     fn generate(&self, gpu: &GpuEngine, weights: &serde_json::Value, seconds: f32, temperature: f32) -> Result<Vec<f32>> {
         let model: Model = serde_json::from_value(weights.clone())?;
         if !valid_spectral_model(&model) {
-            return Err(anyhow!("Invalid Spectral Analysis weights."));
+            return Err(anyhow!("Invalid Spectral model weights."));
         }
         if model.frames_learned == 0 {
             return Err(anyhow!("Train the model before generating audio."));
@@ -477,7 +477,7 @@ struct ModelRuntimeRegistry {
 
 impl Default for ModelRuntimeRegistry {
     fn default() -> Self {
-        let spectral: Arc<dyn ModelRuntime> = Arc::new(SpectralAnalysisRuntime);
+        let spectral: Arc<dyn ModelRuntime> = Arc::new(SpectralRuntime);
         Self { runtimes: HashMap::from([(spectral.model_type(), spectral)]) }
     }
 }
@@ -770,7 +770,7 @@ async fn delete_dataset(
     let Ok(guard) = s.dataset_lock.clone().try_write_owned() else {
         return api_error(StatusCode::CONFLICT, "DATASET_BUSY", "Dataset work is in progress. Try again when it has finished.");
     };
-    if full_song::gpu_busy() {
+    if transformer::gpu_busy() {
         return api_error(StatusCode::CONFLICT, "DATASET_BUSY", "Training or generation is running. Cancel it or wait before deleting a dataset.");
     }
     if let Err(error) = dataset_ingest::load_manifest(&s.dataset_dir, &dataset_id).await {
@@ -885,7 +885,7 @@ async fn finalize_dataset_upload(
     }
 }
 
-async fn import_full_song_artifact(
+async fn import_transformer_artifact(
     State(s): State<AppState>, headers: HeaderMap, Path(model_id): Path<String>, body: Body,
 ) -> Response {
     if !authorized(&headers, &s.token) {
@@ -900,7 +900,7 @@ async fn import_full_song_artifact(
     };
     let root = s.dataset_dir.clone();
     match tokio::task::spawn_blocking(move || -> Result<neural_artifact::NeuralArtifactManifest> {
-        let directory = root.join("models").join("full-song").join(&model_id);
+        let directory = root.join("models").join("transformer").join(&model_id);
         fs::create_dir_all(&directory)?;
         let temporary = directory.join("import.safetensors.tmp");
         let destination = directory.join("weights.safetensors");
@@ -913,12 +913,12 @@ async fn import_full_song_artifact(
         Ok(manifest)
     }).await {
         Ok(Ok(manifest)) => Json(serde_json::json!({"imported": true, "manifest": manifest})).into_response(),
-        Ok(Err(error)) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "FULL_SONG_ARTIFACT_INVALID", format!("{error:#}")),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "FULL_SONG_ARTIFACT_IMPORT_TASK_FAILED", format!("{error:#}")),
+        Ok(Err(error)) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "TRANSFORMER_ARTIFACT_INVALID", format!("{error:#}")),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRANSFORMER_ARTIFACT_IMPORT_TASK_FAILED", format!("{error:#}")),
     }
 }
 
-async fn download_full_song_model(
+async fn download_transformer_model(
     State(s): State<AppState>, headers: HeaderMap, Path(model_id): Path<String>,
 ) -> Response {
     if !authorized(&headers, &s.token) {
@@ -927,7 +927,7 @@ async fn download_full_song_model(
     if !neural_artifact::safe_id(&model_id) {
         return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_ID", "Invalid model ID.");
     }
-    let path = s.dataset_dir.join("models").join("full-song").join(&model_id).join("weights.safetensors");
+    let path = s.dataset_dir.join("models").join("transformer").join(&model_id).join("weights.safetensors");
     let validation_path = path.clone();
     let expected_model_id = model_id.clone();
     match tokio::task::spawn_blocking(move || neural_artifact::validate(&validation_path, Some(&expected_model_id))).await {
@@ -949,7 +949,7 @@ async fn download_full_song_model(
     }
 }
 
-async fn validate_full_song_artifact(
+async fn validate_transformer_artifact(
     State(s): State<AppState>, headers: HeaderMap, Path(model_id): Path<String>,
 ) -> Response {
     if !authorized(&headers, &s.token) {
@@ -958,15 +958,15 @@ async fn validate_full_song_artifact(
     if !neural_artifact::safe_id(&model_id) {
         return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_ID", "Model ID contains unsupported characters.");
     }
-    let path = s.dataset_dir.join("models").join("full-song").join(&model_id).join("weights.safetensors");
+    let path = s.dataset_dir.join("models").join("transformer").join(&model_id).join("weights.safetensors");
     match tokio::task::spawn_blocking(move || neural_artifact::validate(&path, Some(&model_id))).await {
         Ok(Ok(manifest)) => Json(manifest).into_response(),
-        Ok(Err(error)) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "FULL_SONG_ARTIFACT_INVALID", format!("{error:#}")),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "FULL_SONG_ARTIFACT_VALIDATION_FAILED", format!("{error:#}")),
+        Ok(Err(error)) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "TRANSFORMER_ARTIFACT_INVALID", format!("{error:#}")),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRANSFORMER_ARTIFACT_VALIDATION_FAILED", format!("{error:#}")),
     }
 }
 
-async fn download_full_song_revision(
+async fn download_transformer_revision(
     State(s): State<AppState>, headers: HeaderMap, Path((model_id, job_id)): Path<(String, String)>,
 ) -> Response {
     if !authorized(&headers, &s.token) {
@@ -975,14 +975,14 @@ async fn download_full_song_revision(
     if !neural_artifact::safe_id(&model_id) || !neural_artifact::safe_id(&job_id) {
         return api_error(StatusCode::BAD_REQUEST, "INVALID_MODEL_OR_JOB_ID", "Invalid model or job ID.");
     }
-    let path = s.dataset_dir.join("models").join("full-song").join(&model_id)
+    let path = s.dataset_dir.join("models").join("transformer").join(&model_id)
         .join("revisions").join(&job_id).join("weights.safetensors");
     let validation_path = path.clone();
     let expected_model_id = model_id.clone();
     match tokio::task::spawn_blocking(move || neural_artifact::validate(&validation_path, Some(&expected_model_id))).await {
         Ok(Ok(_)) => {},
-        Ok(Err(error)) => return api_error(StatusCode::NOT_FOUND, "FULL_SONG_REVISION_NOT_FOUND", format!("{error:#}")),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "FULL_SONG_REVISION_VALIDATION_FAILED", format!("{error:#}")),
+        Ok(Err(error)) => return api_error(StatusCode::NOT_FOUND, "TRANSFORMER_REVISION_NOT_FOUND", format!("{error:#}")),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRANSFORMER_REVISION_VALIDATION_FAILED", format!("{error:#}")),
     }
     match tokio::fs::read(&path).await {
         Ok(bytes) => {
@@ -994,11 +994,11 @@ async fn download_full_song_revision(
             response.headers_mut().insert(axum::http::header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
             response
         }
-        Err(error) => api_error(StatusCode::NOT_FOUND, "FULL_SONG_REVISION_READ_FAILED", format!("{error:#}")),
+        Err(error) => api_error(StatusCode::NOT_FOUND, "TRANSFORMER_REVISION_READ_FAILED", format!("{error:#}")),
     }
 }
 
-async fn full_song_architecture() -> std::result::Result<Json<generator_architecture::ArchitectureReport>, Response> {
+async fn transformer_architecture() -> std::result::Result<Json<generator_architecture::ArchitectureReport>, Response> {
     generator_architecture::architecture_report()
         .map(Json)
         .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, "ARCHITECTURE_CONFIG_INVALID", error.to_string()))
@@ -1046,7 +1046,7 @@ async fn create_training_session(
 
 async fn health(State(_s): State<AppState>) -> Json<serde_json::Value> {
     // Health describes service readiness, not the revision of the legacy
-    // in-memory Spectral Analysis model. Model state belongs to /models.
+    // in-memory Spectral model. Model state belongs to /models.
     Json(serde_json::json!({
         "ok": true,
         "status": "ok",
@@ -1061,8 +1061,8 @@ fn model_artifact(model: &Model, model_id: &str) -> Result<ModelArtifact> {
         format_version: CURRENT_FORMAT_VERSION,
         // The default ID is used for the initial training slot; named snapshots receive unique IDs.
         model_id: model_id.into(),
-        model_type: ModelType::SpectralAnalysis,
-        name: "Spectral Analysis".into(),
+        model_type: ModelType::Spectral,
+        name: "Spectral model".into(),
         created_at: None,
         training: TrainingMetadata {
             sample_rate: Some(22050),
@@ -1080,7 +1080,7 @@ fn decode_model_file(bytes: &[u8], registry: &ModelRegistry) -> Result<Model> {
     let model = if value.get("format_version").is_some() {
         let artifact: ModelArtifact = serde_json::from_value(value)?;
         registry.validate_artifact(&artifact).map_err(|e| anyhow!(e))?;
-        if artifact.model_type != ModelType::SpectralAnalysis {
+        if artifact.model_type != ModelType::Spectral {
             return Err(anyhow!("This backend cannot load model type '{}'.", artifact.model_type.as_str()));
         }
         serde_json::from_value(artifact.weights)?
@@ -1090,7 +1090,7 @@ fn decode_model_file(bytes: &[u8], registry: &ModelRegistry) -> Result<Model> {
     };
 
     if !valid_spectral_model(&model) {
-        return Err(anyhow!("Spectral Analysis model weights have invalid dimensions or non-finite values."));
+        return Err(anyhow!("Spectral model weights have invalid dimensions or non-finite values."));
     }
     Ok(model)
 }
@@ -1234,7 +1234,7 @@ async fn models_list(State(s): State<AppState>, headers: HeaderMap) -> Response 
     if !authorized(&headers, &s.token) {
         return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
     }
-    let root = s.dataset_dir.join("models").join("full-song");
+    let root = s.dataset_dir.join("models").join("transformer");
     let active_id = s.active_model_id.read().await.clone();
     let frames_learned = s.model.read().await.frames_learned;
     match tokio::task::spawn_blocking(move || -> Result<Vec<serde_json::Value>> {
@@ -1254,8 +1254,8 @@ async fn models_list(State(s): State<AppState>, headers: HeaderMap) -> Response 
                 .unwrap_or(false);
             models.push(serde_json::json!({
                 "model_id": manifest.model_id,
-                "type": "full_song",
-                "name": "Full-Song Transformer",
+                "type": "transformer",
+                "name": "Transformer",
                 "created_at": null,
                 "trained": trained,
                 "parameter_count": manifest.parameter_count,
@@ -1279,16 +1279,16 @@ async fn models_list(State(s): State<AppState>, headers: HeaderMap) -> Response 
     }
 }
 
-/// The Spectral Analysis models a client can generate from: the one in memory,
+/// The Spectral models a client can generate from: the one in memory,
 /// then the stored ones.
 fn spectral_entries(stored: Vec<ModelArtifact>, active_id: &str, frames_learned: usize) -> Vec<serde_json::Value> {
     let entry = |id: &str, name: &str, trained: bool| serde_json::json!({
-        "model_id": id, "type": "spectral_analysis", "name": name,
+        "model_id": id, "type": "spectral", "name": name,
         "trained": trained, "active": id == active_id,
     });
-    let mut models = vec![entry(active_id, "Spectral Analysis (active)", frames_learned > 0)];
+    let mut models = vec![entry(active_id, "Spectral model (active)", frames_learned > 0)];
     models.extend(stored.iter()
-        .filter(|a| a.model_type == ModelType::SpectralAnalysis && a.model_id != active_id)
+        .filter(|a| a.model_type == ModelType::Spectral && a.model_id != active_id)
         .map(|a| entry(&a.model_id, &a.name, true)));
     models
 }
@@ -1334,7 +1334,7 @@ async fn models_activate(State(s): State<AppState>, headers: HeaderMap, axum::ex
         Ok(a) => a,
         Err(e) => return api_error(StatusCode::NOT_FOUND, "MODEL_NOT_FOUND", format!("{e:#}"))
     };
-    if artifact.model_type != ModelType::SpectralAnalysis {
+    if artifact.model_type != ModelType::Spectral {
         return api_error(StatusCode::NOT_IMPLEMENTED, "MODEL_TYPE_UNAVAILABLE", "This model type cannot yet be activated by this backend.");
     }
     let model: Model = match serde_json::from_value(artifact.weights) {
@@ -1418,7 +1418,7 @@ async fn train(
         Ok(value) => value,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "MODEL_SERIALIZATION_FAILED", format!("{error:#}")),
     };
-    let Some(_gpu) = full_song::GpuLease::acquire() else {
+    let Some(_gpu) = transformer::GpuLease::acquire() else {
         return api_error(StatusCode::CONFLICT, "GPU_BUSY", "The GPU is busy with another job or check.");
     };
     if let Err(error) = runtime.train(&s.gpu, &mut weights, &input) {
@@ -1491,7 +1491,7 @@ async fn generate(
     let active_id = s.active_model_id.read().await.clone();
     let (model_type, weights) = if req.model_id == active_id {
         let model = s.model.read().await.clone();
-        (ModelType::SpectralAnalysis, match serde_json::to_value(model) {
+        (ModelType::Spectral, match serde_json::to_value(model) {
             Ok(value) => value,
             Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "MODEL_SERIALIZATION_FAILED", format!("{error:#}")),
         })
@@ -1514,7 +1514,7 @@ async fn generate(
     let seconds = req.seconds.unwrap_or(12.0).clamp(2.0, 600.0);
     let temperature = req.temperature.unwrap_or(0.8).clamp(0.1, 2.0);
 
-    let Some(_gpu) = full_song::GpuLease::acquire() else {
+    let Some(_gpu) = transformer::GpuLease::acquire() else {
         return api_error(StatusCode::CONFLICT, "GPU_BUSY", "The GPU is busy with another job or check.");
     };
     let audio = match runtime.generate(&s.gpu, &weights, seconds, temperature) {
@@ -1598,12 +1598,12 @@ async fn main() -> Result<()> {
             let id = serde_json::from_slice::<serde_json::Value>(&bytes).ok()
                 .and_then(|value| value.get("model_id").and_then(|v| v.as_str()).map(str::to_owned))
                 .filter(|value| !value.trim().is_empty())
-                .unwrap_or_else(|| "spectral-analysis-default".into());
+                .unwrap_or_else(|| "spectral-default".into());
             let model = decode_model_file(&bytes, &ModelRegistry::default())
                 .map_err(|e| anyhow!("Could not parse model file {}: {:#}", path.display(), e))?;
             (model, id)
         },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Model::default(), "spectral-analysis-default".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Model::default(), "spectral-default".into()),
         Err(error) => return Err(anyhow!("Could not read model file {}: {}", path.display(), error)),
     };
 
@@ -1657,14 +1657,14 @@ async fn main() -> Result<()> {
     let app = Router::new()
         .route("/health", get(health))
         .route("/model-types", get(model_types))
-        .merge(full_song::routes())
+        .merge(transformer::routes())
         .merge(gpu_check::routes())
         .merge(generation::routes())
-        .route("/models/:id/download", get(download_full_song_model))
-        .route("/models/full-song/architecture", get(full_song_architecture))
-        .route("/models/full-song/import/:model_id", post(import_full_song_artifact))
-        .route("/models/full-song/:model_id/artifact", get(validate_full_song_artifact))
-        .route("/models/full-song/:model_id/revisions/:job_id/artifact", get(download_full_song_revision))
+        .route("/models/:id/download", get(download_transformer_model))
+        .route("/models/transformer/architecture", get(transformer_architecture))
+        .route("/models/transformer/import/:model_id", post(import_transformer_artifact))
+        .route("/models/transformer/:model_id/artifact", get(validate_transformer_artifact))
+        .route("/models/transformer/:model_id/revisions/:job_id/artifact", get(download_transformer_revision))
         .route("/datasets/validate", post(validate_dataset_manifest))
         .route("/datasets/:dataset_id/splits/assign", post(assign_dataset_splits))
         .route("/datasets/:dataset_id/metadata/parse-filenames", post(parse_dataset_filenames))
@@ -1698,7 +1698,7 @@ async fn main() -> Result<()> {
     .await
     .map_err(|e| anyhow!("Could not bind HTTP listener on port {port}: {e}"))?;
 
-    println!("CUDA-only Trip-Hop Lab backend listening on {port}");
+    println!("CUDA-only Fahrstuhlmusik Lab backend listening on {port}");
 
     axum::serve(listener, app)
         .await
@@ -1761,15 +1761,15 @@ mod model_runtime_tests {
     #[test]
     fn runtime_registry_exposes_every_executable_model_type() {
         let runtimes = ModelRuntimeRegistry::default();
-        assert!(runtimes.supports(ModelType::SpectralAnalysis));
-        assert!(!runtimes.supports(ModelType::FullSong));
-        assert_eq!(runtimes.resolve(ModelType::SpectralAnalysis).unwrap().sample_rate(), 22050);
-        assert!(runtimes.resolve(ModelType::FullSong).is_err());
+        assert!(runtimes.supports(ModelType::Spectral));
+        assert!(!runtimes.supports(ModelType::Transformer));
+        assert_eq!(runtimes.resolve(ModelType::Spectral).unwrap().sample_rate(), 22050);
+        assert!(runtimes.resolve(ModelType::Transformer).is_err());
     }
 
     #[test]
     fn spectral_runtime_validates_opaque_weight_payloads() {
-        let runtime = SpectralAnalysisRuntime;
+        let runtime = SpectralRuntime;
         let valid = json!({
             "version": 0, "bins": 3, "mean": [0.0, 0.1, 0.2],
             "transitions": [], "frames_learned": 0
