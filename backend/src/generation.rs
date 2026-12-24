@@ -26,8 +26,9 @@ use hmmly_audio::{
     wav, Planar,
 };
 use hmmly_compute_cuda::CudaRuntime;
+use hmmly_ml_audio_cuda::CudaEncodecDecoder;
 use hmmly_ml_audio::{
-    artifact::{self, FullSongModel},
+    artifact::{self, MusicTransformer},
     codec::{EncodecDecoder, SEGMENT_FRAMES},
     generate::{generate, Engine, GenerateOptions, MAX_SECONDS, MAX_TEMPERATURE, MIN_TEMPERATURE},
     model::Frame,
@@ -165,7 +166,7 @@ fn encodec_weights() -> PathBuf {
     std::env::var("ENCODEC_WEIGHTS").map_or_else(|_| "/app/encodec_48khz.safetensors".into(), PathBuf::from)
 }
 
-fn load_model(path: &FsPath) -> Result<FullSongModel> {
+fn load_model(path: &FsPath) -> Result<MusicTransformer> {
     let file = fs::File::open(path).context("Cannot open the model weights.")?;
     Ok(artifact::load(BufReader::new(file))?)
 }
@@ -176,6 +177,7 @@ fn run(model_path: &FsPath, options: GenerateOptions, output: &mut Output) -> Re
         fs::File::open(encodec_weights()).context("Cannot open the EnCodec weights.")?,
     ))?;
     let runtime = CudaRuntime::new(0)?;
+    let decoder = CudaEncodecDecoder::new(&runtime, &decoder)?;
     let mut engine = CudaEngine::new(&runtime, &model)?;
     produce(&mut engine, |frames| {
         let [left, right] = decoder.decode_segment(frames)?;

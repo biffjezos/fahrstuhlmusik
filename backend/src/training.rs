@@ -4,7 +4,7 @@
 use crate::codec_training_data::TrainingExample;
 use anyhow::{anyhow, Context, Result};
 use hmmly_ml_audio::{
-    artifact::{self, FullSongModel},
+    artifact::{self, MusicTransformer},
     train::{self, Data, Event, Example, RunEnd, Settings, TrainEngine},
 };
 use serde_json::{json, Value};
@@ -48,7 +48,7 @@ pub(crate) fn checkpoint_path(job: &Path) -> Option<PathBuf> {
 fn save_checkpoint(
     job: &Path,
     step: u64,
-    model: &FullSongModel,
+    model: &MusicTransformer,
     optimizer: impl FnOnce(&mut BufWriter<File>) -> Result<()>,
 ) -> Result<()> {
     let previous = latest_step(job);
@@ -63,7 +63,7 @@ fn save_checkpoint(
     Ok(())
 }
 
-pub(crate) fn load_model(path: &Path) -> Result<FullSongModel> {
+pub(crate) fn load_model(path: &Path) -> Result<MusicTransformer> {
     let file = File::open(path).with_context(|| format!("Cannot open {}", path.display()))?;
     artifact::load(BufReader::new(file)).with_context(|| format!("Cannot load {}", path.display()))
 }
@@ -78,7 +78,7 @@ pub(crate) fn replace(path: &Path, write: impl FnOnce(&mut BufWriter<File>) -> R
     Ok(())
 }
 
-pub(crate) fn save_model(model: &FullSongModel, path: &Path) -> Result<()> {
+pub(crate) fn save_model(model: &MusicTransformer, path: &Path) -> Result<()> {
     replace(path, |sink| Ok(model.save(sink)?))
 }
 
@@ -88,8 +88,8 @@ pub(crate) fn starting_point<O>(
     weights: &Path,
     job: &Path,
     resume: bool,
-    load_optimizer: impl FnOnce(&FullSongModel, BufReader<File>) -> Result<O>,
-) -> Result<(FullSongModel, Option<O>)> {
+    load_optimizer: impl FnOnce(&MusicTransformer, BufReader<File>) -> Result<O>,
+) -> Result<(MusicTransformer, Option<O>)> {
     if !resume {
         return Ok((load_model(weights)?, None));
     }
@@ -251,7 +251,7 @@ mod tests {
                 |state, status| states.borrow_mut().push((state.to_owned(), status)),
             ).unwrap()
         };
-        let load = |model: &FullSongModel, source| Ok(train::load_optimizer(model, source)?);
+        let load = |model: &MusicTransformer, source| Ok(train::load_optimizer(model, source)?);
 
         assert!(!can_resume(&job));
         let (model, optimizer) = starting_point(&weights, &job, false, load).unwrap();

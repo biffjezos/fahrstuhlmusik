@@ -7,8 +7,11 @@ use hmmly_audio::{
     encodec::{Frame as Segment, Framer},
     Planar,
 };
+use hmmly_compute_cuda::CudaRuntime;
 use hmmly_ml_audio::{codec::EncodecEncoder, model::Frame};
+use hmmly_ml_audio_cuda::CudaEncodecEncoder;
 use serde::Serialize;
+use std::cell::OnceCell;
 use std::{
     fs,
     io::{BufReader, Write},
@@ -174,6 +177,7 @@ fn write_container(
     Ok(Encoded { segment_count, token_frame_count: frames, audio_sample_count: samples })
 }
 
+/// The device part is the CUDA encoder; the weights are read once on the host.
 fn load_encoder() -> Result<EncodecEncoder> {
     let path = std::env::var("ENCODEC_WEIGHTS")
         .map_or_else(|_| PathBuf::from("/app/encodec_48khz.safetensors"), PathBuf::from);
@@ -188,7 +192,7 @@ fn tokenize_item(
     source_digest: &str,
     codec_input_digest: &str,
     codec_input_path: &Path,
-    encoder: &EncodecEncoder,
+    encoder: &CudaEncodecEncoder,
 ) -> Result<TokenizedAudioReceipt> {
     let spec = CodecSpec::default();
     spec.validate()?;
@@ -261,6 +265,7 @@ pub fn tokenize_dataset(
     fs::create_dir_all(&receipts)?;
     let mut items = Vec::with_capacity(manifest.items.len());
     // Loaded for the first item that has no stored tokens.
+    let (host, runtime) = (OnceCell::new(), OnceCell::new());
     let mut encoder = None;
 
     for item in &manifest.items {
@@ -276,7 +281,16 @@ pub fn tokenize_dataset(
             return Err(anyhow!("Audio for item '{}' is not on the server and it has no stored tokens. Upload the file again.", item.item_id));
         }
         if encoder.is_none() {
-            encoder = Some(load_encoder()?);
+            if host.get().is_none() {
+                let _ = host.set(load_encoder()?);
+            }
+            if runtime.get().is_none() {
+                let _ = runtime.set(CudaRuntime::new(0).context("Cannot use the GPU.")?);
+            }
+            let (Some(runtime), Some(host)) = (runtime.get(), host.get()) else {
+                return Err(anyhow!("No encoder."));
+            };
+            encoder = Some(CudaEncodecEncoder::new(runtime, host)?);
         }
         let encoder = encoder.as_ref().ok_or_else(|| anyhow!("No encoder."))?;
         let staging = root.join("codec-input-staging");
