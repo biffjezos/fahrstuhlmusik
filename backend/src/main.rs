@@ -18,6 +18,7 @@ mod transformer;
 
 mod datasets_api;
 mod http;
+mod jobs;
 mod models_api;
 mod spectral;
 mod spectral_api;
@@ -40,6 +41,7 @@ use tower_http::{cors::CorsLayer, limit::RequestBodyLimitLayer};
 struct AppState {
     pub(crate) gpu: Arc<GpuEngine>,
     pub(crate) dataset_dir: PathBuf,
+    pub(crate) jobs: jobs::Jobs,
     pub(crate) training_sessions: Arc<RwLock<HashMap<String, TrainingSession>>>,
     /// Read-held by work that writes dataset files; write-held by deletion.
     pub(crate) dataset_lock: Arc<RwLock<()>>,
@@ -97,7 +99,10 @@ async fn main() -> Result<()> {
     dataset_ingest::purge_unowned_data(&PathBuf::from(&data_dir).join("datasets"))
         .map_err(|e| anyhow!("Could not remove unowned dataset files: {e:#}"))?;
 
+    let jobs = jobs::Jobs::open(&PathBuf::from(&data_dir))?;
+
     let state = AppState {
+        jobs,
         gpu,
         dataset_dir: PathBuf::from(&data_dir).join("datasets"),
         training_sessions: Arc::new(RwLock::new(HashMap::new())),

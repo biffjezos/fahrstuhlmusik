@@ -57,7 +57,7 @@ pub(crate) const PUBLISHED_API_TOKENS: [&str; 3] = [
 ];
 
 /// The one holder of the server token, as the library's authenticator sees it.
-const SUBJECT: &str = "api";
+pub(crate) const SUBJECT: &str = "api";
 
 /// The server token. The server never runs without authentication.
 pub(crate) struct ApiToken(String);

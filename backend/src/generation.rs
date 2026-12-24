@@ -8,6 +8,7 @@
 use crate::{
     capabilities::{self, Work},
     http::api_error,
+    jobs::{Kind, Run},
     model_store,
     neural_artifact::{self, safe_id},
     training::replace,
@@ -34,7 +35,7 @@ use hmmly_ml_audio::{
 use hmmly_ml_audio_cuda::CudaEncodecDecoder;
 use hmmly_ml_audio_cuda::{CudaEngine, Matmul};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{
     fs,
     io::{BufReader, Write},
@@ -75,6 +76,7 @@ struct Output {
     started: Instant,
     waited: Duration,
     matmul: &'static str,
+    run: Run,
 }
 
 impl Output {
@@ -89,24 +91,39 @@ impl Output {
         Ok(())
     }
 
-    fn status(&self, state: &str, seed: u64, error: Option<String>) -> Result<()> {
+    fn record(&self, state: &str, seed: u64, error: Option<String>) -> Value {
         let report = Report::new(
             self.frames,
             self.samples,
             self.started.elapsed(),
             self.waited,
         );
-        transformer::write_json(
-            &self.directory.join("status.json"),
-            &json!({
-                "state": state, "seed": seed, "segments": self.segments,
-                "seconds": report.seconds, "error": error, "frames": report.frames,
-                "elapsed_seconds": report.elapsed_seconds,
-                "tokens_per_second": report.tokens_per_second,
-                "realtime_factor": report.realtime_factor,
-                "matmul": self.matmul,
-            }),
-        )
+        json!({
+            "state": state, "seed": seed, "segments": self.segments,
+            "seconds": report.seconds, "error": error, "frames": report.frames,
+            "elapsed_seconds": report.elapsed_seconds,
+            "tokens_per_second": report.tokens_per_second,
+            "realtime_factor": report.realtime_factor,
+            "matmul": self.matmul,
+        })
+    }
+
+    fn status(&self, seed: u64) -> Result<()> {
+        self.run
+            .report(self.segments as u64, self.record("running", seed, None))
+    }
+
+    /// Record how the song ended.
+    fn finish(&self, seed: u64, result: Result<()>) -> Result<()> {
+        match result {
+            Ok(()) => {
+                self.status(seed)?;
+                self.run.complete()
+            }
+            Err(error) => self
+                .run
+                .fail(self.record("failed", seed, Some(format!("{error:#}")))),
+        }
     }
 
     /// How many segments the client has fetched.
@@ -121,12 +138,12 @@ impl Output {
     fn keep_pace(&mut self) -> Result<()> {
         let began = Instant::now();
         let mut seen = (self.fetched(), Instant::now());
-        while !self.cancel_requested() && self.segments >= self.fetched() + self.ahead {
+        while !self.run.cancelled() && self.segments >= self.fetched() + self.ahead {
             let fetched = self.fetched();
             if fetched != seen.0 {
                 seen = (fetched, Instant::now());
             } else if seen.1.elapsed() > self.idle {
-                fs::write(self.directory.join("cancel"), b"abandoned")?;
+                self.abandon()?;
             }
             std::thread::sleep(Duration::from_millis(20).min(self.idle));
         }
@@ -137,8 +154,9 @@ impl Output {
         Ok(())
     }
 
-    fn cancel_requested(&self) -> bool {
-        self.directory.join("cancel").exists()
+    /// Nobody listens any more.
+    fn abandon(&self) -> Result<()> {
+        self.run.cancel()
     }
 }
 
@@ -150,23 +168,23 @@ fn produce(
     output: &mut Output,
 ) -> Result<()> {
     output.started = Instant::now();
-    let cancelled = output.directory.join("cancel");
+    let watched = output.run.watch();
     render(
         engine,
         decode,
         options,
-        || cancelled.exists(),
+        || watched.cancelled(),
         |audio, frames| {
             output.write(audio)?;
             output.frames = frames;
             // The closing piece comes after the job's last report.
-            if !output.cancel_requested() {
-                output.status("running", options.seed, None)?;
+            if !output.run.cancelled() {
+                output.status(options.seed)?;
                 if options.seconds == 0 {
                     output.keep_pace()?;
                 }
             }
-            Ok(if output.cancel_requested() {
+            Ok(if output.run.cancelled() {
                 ControlFlow::Break(())
             } else {
                 ControlFlow::Continue(())
@@ -301,40 +319,46 @@ async fn start(
     };
     let jobs = jobs_dir(&s);
     let job_id = transformer::new_id("song");
-    let mut output = Output {
-        directory: jobs.join(&job_id),
-        segments: 0,
-        samples: 0,
-        ahead: AHEAD,
-        idle: IDLE,
-        frames: 0,
-        started: Instant::now(),
-        waited: Duration::ZERO,
-        matmul: "",
-    };
     // Only the newest song is kept; the client saves what it wants to keep.
-    let prepared = (|| -> Result<()> {
+    let prepared = (|| -> Result<Output> {
         if jobs.exists() {
             fs::remove_dir_all(&jobs)?;
         }
-        fs::create_dir_all(&output.directory)?;
-        output.status("running", options.seed, None)
+        let directory = jobs.join(&job_id);
+        fs::create_dir_all(&directory)?;
+        let run = s
+            .jobs
+            .start(Kind::Song, &job_id, json!({"seed": options.seed}))?;
+        let output = Output {
+            directory,
+            segments: 0,
+            samples: 0,
+            ahead: AHEAD,
+            idle: IDLE,
+            frames: 0,
+            started: Instant::now(),
+            waited: Duration::ZERO,
+            matmul: "",
+            run,
+        };
+        output.run.begin()?;
+        output.status(options.seed)?;
+        Ok(output)
     })();
-    if let Err(error) = prepared {
-        return api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "GENERATION_JOB_CREATE_FAILED",
-            format!("{error:#}"),
-        );
-    }
+    let mut output = match prepared {
+        Ok(output) => output,
+        Err(error) => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "GENERATION_JOB_CREATE_FAILED",
+                format!("{error:#}"),
+            )
+        }
+    };
     tokio::task::spawn_blocking(move || {
         let _lease = lease;
         let result = run(&model_path, options, &mut output);
-        let recorded = match result {
-            Ok(()) if output.cancel_requested() => output.status("cancelled", options.seed, None),
-            Ok(()) => output.status("completed", options.seed, None),
-            Err(error) => output.status("failed", options.seed, Some(format!("{error:#}"))),
-        };
+        let recorded = output.finish(options.seed, result);
         if let Err(error) = recorded {
             eprintln!("Cannot record the generation result: {error:#}");
         }
@@ -354,21 +378,18 @@ async fn status(State(s): State<AppState>, Path(job_id): Path<String>) -> Respon
     let Some(directory) = job_dir(&s, &job_id) else {
         return transformer::invalid_id();
     };
-    match transformer::job_status(&directory) {
-        Some(status) => Json(status).into_response(),
-        None => api_error(
-            StatusCode::NOT_FOUND,
-            "JOB_NOT_FOUND",
-            "Job does not exist.",
-        ),
+    // Its audio goes when the next song starts.
+    if !directory.is_dir() {
+        return transformer::job_not_found();
     }
+    transformer::job_status(&s, Kind::Song, &job_id)
 }
 
 async fn cancel(State(s): State<AppState>, Path(job_id): Path<String>) -> Response {
-    let Some(directory) = job_dir(&s, &job_id) else {
+    if !safe_id(&job_id) {
         return transformer::invalid_id();
-    };
-    transformer::request_cancel(&directory)
+    }
+    transformer::cancel_job(&s, Kind::Song, &job_id)
 }
 
 async fn segment(
@@ -427,6 +448,7 @@ mod tests {
             top_k: 50,
             seed: 9,
         };
+        let jobs = crate::jobs::test_jobs(&root.join("store"));
         let mut output = Output {
             directory: root.join("job"),
             segments: 0,
@@ -437,7 +459,9 @@ mod tests {
             started: Instant::now(),
             waited: Duration::ZERO,
             matmul: "",
+            run: jobs.start(Kind::Song, "s", json!({})).unwrap(),
         };
+        output.run.begin().unwrap();
         fs::create_dir_all(&output.directory).unwrap();
         produce(
             &mut CpuEngine::new(&model),
@@ -455,7 +479,7 @@ mod tests {
         assert!(fs::read(output.directory.join("segment-0.wav"))
             .unwrap()
             .starts_with(b"RIFF"));
-        fs::write(output.directory.join("cancel"), b"").unwrap();
+        output.run.cancel().unwrap();
         let written = output.segments;
         produce(
             &mut CpuEngine::new(&model),
@@ -468,7 +492,8 @@ mod tests {
 
         // Continuous: it goes on as long as it is listened to, keeping only
         // the newest segments, and stops once nobody fetches any more.
-        fs::remove_file(output.directory.join("cancel")).unwrap();
+        output.run = jobs.start(Kind::Song, "s", json!({})).unwrap();
+        output.run.begin().unwrap();
         let endless = GenerateOptions {
             seconds: 0,
             ..options
@@ -488,7 +513,7 @@ mod tests {
             &mut output,
         )
         .unwrap();
-        assert!(output.segments > 10 && output.cancel_requested());
+        assert!(output.segments > 10 && output.run.cancelled());
         assert!(!output.directory.join("segment-0.wav").exists());
         assert!(output
             .directory

@@ -133,13 +133,14 @@ pub(crate) fn decode_scale(prepared: &[TrainingExample]) -> f32 {
     train::decode_scale(&scales)
 }
 
-/// Runs `engine` until its epochs are done or `job/cancel` appears.
+/// Runs `engine` until its epochs are done or `cancelled` says so.
 /// `settings` is read before every step; `report` gets every status.
 pub(crate) fn run(
     engine: &mut dyn TrainEngine,
     data: Data<'_>,
     job: &Path,
     settings: impl Fn() -> Option<Settings>,
+    cancelled: impl Fn() -> bool + Sync,
     report: impl Fn(&str, Value),
 ) -> Result<RunEnd> {
     let started = Instant::now();
@@ -174,15 +175,15 @@ pub(crate) fn run(
         );
         report(state, status);
     };
-    let cancel = AtomicBool::new(job.join("cancel").exists());
+    let cancel = AtomicBool::new(cancelled());
     let finished = AtomicBool::new(false);
     let mut last_in_epoch = false;
     send("running");
     let end = std::thread::scope(|scope| {
-        // Cancelling is a file; the library takes a flag.
+        // The job store says so; the library takes a flag.
         scope.spawn(|| {
             while !finished.load(Ordering::Acquire) {
-                if job.join("cancel").exists() {
+                if cancelled() {
                     cancel.store(true, Ordering::Release);
                 }
                 std::thread::park_timeout(CANCEL_POLL);
@@ -331,6 +332,7 @@ mod tests {
             validation: &split.1,
         };
         let states = RefCell::new(Vec::new());
+        let cancelled = AtomicBool::new(false);
         let go = |engine: &mut CpuTrainer, epochs| {
             run(
                 engine,
@@ -343,6 +345,7 @@ mod tests {
                         checkpoint_every: 100,
                     })
                 },
+                || cancelled.load(Ordering::Acquire),
                 |state, status| states.borrow_mut().push((state.to_owned(), status)),
             )
             .unwrap()
@@ -390,7 +393,7 @@ mod tests {
         fs::write(optimizer_file(&job, 4), b"half").unwrap();
         assert_eq!(latest_step(&job), Some(3));
 
-        fs::write(job.join("cancel"), b"cancel").unwrap();
+        cancelled.store(true, Ordering::Release);
         assert_eq!(go(&mut engine, 1), RunEnd::Cancelled);
         assert_eq!(
             (states.borrow().last().unwrap().0.as_str(), engine.steps()),
