@@ -46,10 +46,19 @@ async function connect() {
   url.value = url.value.trim().replace(/\/+$/, "");
   invalid(url, url.checkValidity() ? "" : url.validationMessage);
   if (!url.checkValidity()) return;
-  sessionStorage.setItem("backendUrl", url.value);
+  // A token is only sent to the server it was entered for, so another address
+  // drops it before anything is requested.
+  const origin = url.value ? new URL(url.value).origin : "";
+  const owner = sessionStorage.getItem("backendTokenOrigin");
+  const foreign = origin && owner && owner !== origin && token.value;
+  if (foreign) token.value = "";
   sessionStorage.setItem("backendToken", token.value.trim());
+  if (!token.value) sessionStorage.removeItem("backendTokenOrigin");
+  else if (origin) sessionStorage.setItem("backendTokenOrigin", origin);
+  sessionStorage.setItem("backendUrl", url.value);
   const current = ++attempt;
   if (!url.value) return connectionState("No backend configured.", "Not connected");
+  if (foreign) return connectionState("This is another server. Enter its API token.", "Not connected", true);
   connectionState("Testing the connection…", "Checking…");
   try {
     const health = await request("/health");
@@ -68,7 +77,11 @@ async function connect() {
 }
 
 url.addEventListener("change", connect);
-token.addEventListener("change", connect);
+token.addEventListener("change", () => {
+  // Typed now, so it belongs to the address shown.
+  sessionStorage.removeItem("backendTokenOrigin");
+  connect();
+});
 
 on("modelsloaded", (models) => {
   const trainer = window.Trainers.selected().id;
