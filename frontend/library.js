@@ -2,9 +2,6 @@
 import { blobRequest, request, save, separate, SERVERS } from "./http.js?v=dev";
 import { $, button, element, emit, on, status } from "./ui.js?v=dev";
 
-// Written at deploy from the repository's models folder.
-const DEFAULT_LIBRARY = "./models/index.json";
-
 // The server whose models are listed, and the other one.
 const shown = () => (separate() ? $("libraryServer").value : "train");
 const other = () => (shown() === "train" ? "generate" : "train");
@@ -178,8 +175,14 @@ function showPublished() {
 }
 
 async function loadPublished() {
+  const address = localStorage.getItem("modelLibraryUrl");
+  if (!address) {
+    published = null;
+    $("publishedList").replaceChildren();
+    return status("publishedStatus", "Enter a library address in Settings.");
+  }
   try {
-    const url = new URL(localStorage.getItem("modelLibraryUrl") || DEFAULT_LIBRARY, location.href);
+    const url = new URL(address, location.href);
     const index = await (await fetchChecked(url)).json();
     const models = (index.models || []).filter((entry) =>
       isName(entry.id) && Array.isArray(entry.parts) && entry.parts.length);

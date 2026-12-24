@@ -303,7 +303,7 @@ mod tests {
             context_frames: 32,
             chunk_frames: 8,
             memory_tokens: 2,
-            ..GeneratorConfig::default()
+            ..GeneratorConfig::example()
         };
         // A model the app initialized, as a job finds it.
         crate::neural_artifact::initialize(&job, "tiny", config, 3).unwrap();

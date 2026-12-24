@@ -1,7 +1,7 @@
 // Transformer training: what the server's machine can train, one button from
 // recordings to a running job, and the job's progress.
 import { blobRequest, request, save } from "./http.js?v=dev";
-import { $, element, emit, invalid, on, status } from "./ui.js?v=dev";
+import { $, emit, invalid, on, status } from "./ui.js?v=dev";
 import { ensureDataset } from "./datasets.js?v=dev";
 import { duration, gpuTiles, number, tiles } from "./metrics.js?v=dev";
 import { lossChart } from "./chart.js?v=dev";
@@ -13,6 +13,16 @@ const HISTORY_POINTS = 600;
 const ACTIVE = ["queued", "preparing", "running", "validating", "checkpointing"];
 const RESUMABLE = ["interrupted", "failed", "cancelled"];
 const LIVE_FIELDS = ["transformerEpochs", "transformerLearningRate", "checkpointEvery"];
+// The dimensions of a new model, by the names the server takes.
+const SHAPE_FIELDS = {
+  layers: "modelLayers",
+  hidden_size: "modelHidden",
+  attention_heads: "modelHeads",
+  feed_forward_size: "modelFeedForward",
+  context_frames: "modelContext",
+  chunk_frames: "modelChunk",
+  memory_tokens: "modelMemory",
+};
 
 const report = (message, bad = false) => status("transformerStatus", message, bad);
 const job = () => JSON.parse(localStorage.getItem(JOB_KEY) || "null");
@@ -161,9 +171,11 @@ async function ensureModel(modelId) {
   const existing = models.find((model) => model.model_id === modelId);
   if (existing && existing.type !== "transformer") throw new Error(`"${modelId}" is a ${existing.type} model. Choose another name.`);
   if (existing) return;
+  if (!valid(Object.values(SHAPE_FIELDS))) throw new Error("Enter the size of the new model.");
   report(`Creating model ${modelId}…`);
   await request("/models/transformer/initialize", { method: "POST", json: {
-    model_id: modelId, seed: Number($("transformerSeed").value), preset: $("modelPreset").value,
+    model_id: modelId, seed: Number($("transformerSeed").value),
+    shape: Object.fromEntries(Object.entries(SHAPE_FIELDS).map(([key, id]) => [key, Number($(id).value)])),
   } });
   emit("modelschanged");
 }
@@ -237,30 +249,14 @@ for (const id of LIVE_FIELDS) {
 }
 
 function showMachine(capabilities) {
-  const select = $("modelPreset");
   const gigabytes = (bytes) => (bytes / 1e9).toFixed(1);
-  select.replaceChildren(...capabilities.presets.map((preset) => element("option", {
-    value: preset.id,
-    disabled: !preset.can_train,
-    textContent: `${preset.id} · ${(preset.parameter_count / 1e6).toFixed(0)}M parameters · about ${gigabytes(preset.training_memory_bytes)} GB to train${preset.can_train ? "" : " (does not fit)"}`,
-  })));
-  // The size chosen last if it fits, otherwise the largest that does.
-  const trainable = capabilities.presets.filter((preset) => preset.can_train).map((preset) => preset.id);
-  const chosen = localStorage.getItem("field.modelPreset");
-  if (trainable.length) select.value = trainable.includes(chosen) ? chosen : trainable.at(-1);
   $("machineStatus").textContent = capabilities.gpu
     ? `${capabilities.gpu.name} · ${gigabytes(capabilities.gpu.memory_total_bytes)} GB · ${capabilities.note}`
-    : "The server could not read its GPU, so no model size is ruled out.";
+    : "The server could not read its GPU, so no model is ruled out.";
 }
 
 on("connected", ({ capabilities }) => {
   showMachine(capabilities);
-  attempt(async () => {
-    const architecture = await request("/models/transformer/architecture");
-    const config = architecture.config || architecture;
-    $("architectureSummary").replaceChildren(...[["LAYERS", config.layers], ["HIDDEN SIZE", config.hidden_size]].map(([label, value]) =>
-      element("div", {}, [element("small", { textContent: label }), element("strong", { textContent: String(value) })])));
-  });
   state = null;
   follow();
 });

@@ -4,7 +4,7 @@ use crate::{
     capabilities::{self, Work},
     codec_runtime, codec_training_data, dataset_ingest,
     dataset_manifest::DatasetManifest,
-    generator_architecture::GeneratorConfig,
+    generator_architecture::{GeneratorConfig, Shape},
     http::{api_error, require_token},
     model_store,
     neural_artifact::{self, safe_id},
@@ -162,12 +162,7 @@ pub(crate) async fn file_response(path: PathBuf, content_type: &'static str) -> 
 async fn capabilities_report(State(s): State<AppState>, headers: HeaderMap) -> Response {
     require_token!(s, headers);
     match tokio::task::spawn_blocking(capabilities::report).await {
-        Ok(Ok(report)) => Json(report).into_response(),
-        Ok(Err(error)) => api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "CAPABILITIES_FAILED",
-            format!("{error:#}"),
-        ),
+        Ok(report) => Json(report).into_response(),
         Err(error) => api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "CAPABILITIES_FAILED",
@@ -180,10 +175,7 @@ async fn capabilities_report(State(s): State<AppState>, headers: HeaderMap) -> R
 struct InitializeRequest {
     model_id: String,
     seed: u64,
-    #[serde(default)]
-    preset: Option<String>,
-    #[serde(default)]
-    config: Option<GeneratorConfig>,
+    shape: Shape,
 }
 
 async fn initialize(
@@ -204,14 +196,9 @@ async fn initialize(
         Ok(_) => {}
         Err(_) => return invalid_id(),
     }
-    let config = match (request.config, request.preset.as_deref()) {
-        (Some(config), None) => Ok(config),
-        (None, preset) => GeneratorConfig::preset(preset.unwrap_or("base")),
-        (Some(_), Some(_)) => Err(anyhow!("Send either a preset or a config, not both.")),
-    };
+    let config = GeneratorConfig::new(request.shape);
     let root = s.dataset_dir.clone();
     let result = tokio::task::spawn_blocking(move || {
-        let config = config?;
         config.validate()?;
         capabilities::check_fits(capabilities::detect_gpu().as_ref(), &config, Work::Train)?;
         neural_artifact::initialize(&root, &request.model_id, config, request.seed)

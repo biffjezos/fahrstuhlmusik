@@ -1,6 +1,5 @@
 //! Transformer model file routes.
 use crate::{
-    generator_architecture,
     http::{api_error, require_token},
     neural_artifact, AppState,
 };
@@ -10,19 +9,14 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode},
     response::Response,
     routing::get,
-    Json, Router,
+    Router,
 };
 
 pub(crate) fn routes() -> Router<AppState> {
-    Router::new()
-        .route(
-            "/models/transformer/architecture",
-            get(transformer_architecture),
-        )
-        .route(
-            "/models/transformer/{model_id}/revisions/{job_id}/artifact",
-            get(download_transformer_revision),
-        )
+    Router::new().route(
+        "/models/transformer/{model_id}/revisions/{job_id}/artifact",
+        get(download_transformer_revision),
+    )
 }
 
 /// The download header for a file name made of checked IDs.
@@ -98,17 +92,4 @@ async fn download_transformer_revision(
             format!("{error:#}"),
         ),
     }
-}
-
-async fn transformer_architecture(
-) -> std::result::Result<Json<generator_architecture::ArchitectureReport>, Response> {
-    generator_architecture::architecture_report()
-        .map(Json)
-        .map_err(|error| {
-            api_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "ARCHITECTURE_CONFIG_INVALID",
-                error.to_string(),
-            )
-        })
 }

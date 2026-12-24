@@ -58,12 +58,21 @@
 <div id="datasetFileList" class="file-list" aria-live="polite"></div>
 <div id="datasetStatus" class="inline-status" role="status">No recordings yet.</div>
 <div class="form-grid">
-<div><label class="field-label" for="transformerModelId">Model name</label><input type="text" id="transformerModelId" class="form-control dark-input" value="transformer-01" maxlength="96" pattern="[A-Za-z0-9_\-]{1,96}" required data-save></div>
-<div><label class="field-label" for="modelPreset">Model size</label><select id="modelPreset" class="form-control dark-input" data-save><option value="base">base</option></select></div>
+<div><label class="field-label" for="transformerModelId">Model name</label><input type="text" id="transformerModelId" class="form-control dark-input" maxlength="96" pattern="[A-Za-z0-9_\-]{1,96}" required data-save></div>
 <div><label class="field-label" for="transformerEpochs">Epochs</label><input id="transformerEpochs" class="form-control dark-input" required type="number" min="1" max="100" value="1" data-save></div>
 <div><label class="field-label" for="transformerLearningRate">Learning rate</label><input id="transformerLearningRate" class="form-control dark-input" required type="number" min="0.0000001" max="0.01" step="any" value="0.0001" data-save></div>
 <div><label class="field-label" for="checkpointEvery">Save a checkpoint every N steps</label><input id="checkpointEvery" class="form-control dark-input" required type="number" min="1" max="100000" value="200" data-save></div>
 <div><label class="field-label" for="downloadEvery">Download every Nth checkpoint (0 = off)</label><input id="downloadEvery" class="form-control dark-input" required type="number" min="0" max="1000" value="0" data-save></div>
+</div>
+<p class="panel-description">Size of a new model. An existing model keeps its own.</p>
+<div class="form-grid">
+<div><label class="field-label" for="modelLayers">Layers</label><input id="modelLayers" class="form-control dark-input" required type="number" min="1" step="1" data-save></div>
+<div><label class="field-label" for="modelHidden">Hidden size</label><input id="modelHidden" class="form-control dark-input" required type="number" min="1" step="1" data-save></div>
+<div><label class="field-label" for="modelHeads">Attention heads</label><input id="modelHeads" class="form-control dark-input" required type="number" min="1" step="1" data-save></div>
+<div><label class="field-label" for="modelFeedForward">Feed-forward size</label><input id="modelFeedForward" class="form-control dark-input" required type="number" min="1" step="1" data-save></div>
+<div><label class="field-label" for="modelContext">Context (frames, 150 per second)</label><input id="modelContext" class="form-control dark-input" required type="number" min="1" step="1" data-save></div>
+<div><label class="field-label" for="modelChunk">Chunk (frames)</label><input id="modelChunk" class="form-control dark-input" required type="number" min="1" step="1" data-save></div>
+<div><label class="field-label" for="modelMemory">Memory tokens</label><input id="modelMemory" class="form-control dark-input" required type="number" min="1" step="1" data-save></div>
 </div>
 <p id="machineStatus" class="panel-description"></p>
 <label class="check-line"><input id="datasetRightsConfirmed" type="checkbox"> I have the rights or permission to train on these recordings.</label>
@@ -79,7 +88,6 @@
 <div class="chart" id="lossChart"></div>
 <details class="advanced">
 <summary>Advanced</summary>
-<div class="architecture-stats" id="architectureSummary"></div>
 <div class="form-grid">
 <div><label class="field-label" for="transformerSeed">Random seed for a new model</label><input id="transformerSeed" class="form-control dark-input" required type="number" min="0" value="42" data-save></div>
 <div><label class="field-label" for="transformerDatasetId">Dataset ID</label><input type="text" id="transformerDatasetId" class="form-control dark-input" placeholder="chosen for you"></div>
@@ -99,7 +107,7 @@
 <label class="field-label" for="musicFiles">Recordings</label>
 <input id="musicFiles" class="form-control file-input" type="file" accept=".mp3,.mp4,.m4a,.mp4a,.mp4v,audio/*,video/mp4" multiple>
 <label class="field-label" for="spectralModelId">Model name (an existing model is trained further)</label>
-<input type="text" id="spectralModelId" class="form-control dark-input" value="spectral-01" pattern="[A-Za-z0-9_\-]{1,96}" required data-save>
+<input type="text" id="spectralModelId" class="form-control dark-input" pattern="[A-Za-z0-9_\-]{1,96}" required data-save>
 <div class="button-row"><button id="train" class="btn-primary-custom" type="button">Train ↗</button></div>
 <div id="trainStatus" class="inline-status" role="status">Choose recordings, then press Train.</div>
 <div class="progress custom-progress" aria-hidden="true"><div id="progress" class="progress-bar"></div></div>
@@ -173,7 +181,7 @@
 <div class="settings-actions" data-trainer="spectral"><button id="resetSettings" class="btn-outline-custom" type="button">Restore defaults</button></div>
 <div id="settingsStatus" class="inline-status" role="status"></div>
 <div class="settings-card"><h3>Published models</h3>
-<div><label class="field-label" for="modelLibraryUrl">Library index URL (index.json)</label><input id="modelLibraryUrl" class="form-control dark-input" type="text" placeholder="./models/index.json"></div>
+<div><label class="field-label" for="modelLibraryUrl">Library index URL (index.json)</label><input id="modelLibraryUrl" class="form-control dark-input" type="text" placeholder="https://…/index.json"></div>
 </div>
 <div class="settings-card"><h3>Installed graphics cards</h3>
 <p>Tests every NVIDIA card in the server and writes a log you can copy.</p>

@@ -431,7 +431,7 @@ mod tests {
             context_frames: 300,
             chunk_frames: 100,
             memory_tokens: 8,
-            ..GeneratorConfig::default()
+            ..GeneratorConfig::example()
         };
         let receipt = neural_artifact::initialize(&root, "tiny", config, 3).unwrap();
         let model = load_model(FsPath::new(&receipt.artifact_path)).unwrap();

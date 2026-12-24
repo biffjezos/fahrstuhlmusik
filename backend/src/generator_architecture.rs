@@ -1,9 +1,13 @@
 //! Versioned, device-independent architecture contract for the Transformer generator.
-//! Training and generation on this contract come from hmmly-ml.
+//! Training and generation on this contract come from hmmly-ml. No model size is
+//! built in: the user states every dimension.
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 
 pub use hmmly_ml_audio::config::ARCHITECTURE_ID;
+use hmmly_ml_audio::config::{
+    CODEBOOKS, CODEBOOK_SIZE, CODEC_FORMAT_VERSION, CODEC_ID, FRAME_RATE, SAMPLE_RATE,
+};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -41,16 +45,46 @@ pub struct GeneratorConfig {
     pub precision: Precision,
 }
 
-impl Default for GeneratorConfig {
-    fn default() -> Self {
+/// The dimensions of a new model, as the user states them.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shape {
+    pub layers: u32,
+    pub hidden_size: u32,
+    pub attention_heads: u32,
+    pub feed_forward_size: u32,
+    pub context_frames: u32,
+    pub chunk_frames: u32,
+    pub memory_tokens: u32,
+}
+
+impl GeneratorConfig {
+    /// A model of this shape. The codec and the stored precision have one
+    /// possible value each.
+    pub fn new(shape: Shape) -> Self {
         Self {
             architecture_id: ARCHITECTURE_ID.to_owned(),
-            codec_id: "facebook/encodec_48khz".to_owned(),
-            codec_format_version: 1,
-            sample_rate: 48_000,
-            codebook_count: 4,
-            codebook_size: 1_024,
-            code_frame_rate: 150,
+            codec_id: CODEC_ID.to_owned(),
+            codec_format_version: CODEC_FORMAT_VERSION,
+            sample_rate: SAMPLE_RATE,
+            codebook_count: CODEBOOKS as u32,
+            codebook_size: CODEBOOK_SIZE as u32,
+            code_frame_rate: FRAME_RATE,
+            layers: shape.layers,
+            hidden_size: shape.hidden_size,
+            attention_heads: shape.attention_heads,
+            feed_forward_size: shape.feed_forward_size,
+            context_frames: shape.context_frames,
+            chunk_frames: shape.chunk_frames,
+            memory_tokens: shape.memory_tokens,
+            precision: Precision::Float32,
+        }
+    }
+
+    /// The dimensions the tests work with.
+    #[cfg(test)]
+    pub(crate) fn example() -> Self {
+        Self::new(Shape {
             layers: 12,
             hidden_size: 768,
             attention_heads: 12,
@@ -58,33 +92,7 @@ impl Default for GeneratorConfig {
             context_frames: 4_500,
             chunk_frames: 300,
             memory_tokens: 256,
-            precision: Precision::Float32,
-        }
-    }
-}
-
-/// Model sizes offered to the user, smallest first.
-pub const PRESETS: [&str; 3] = ["tiny", "small", "base"];
-
-impl GeneratorConfig {
-    pub fn preset(id: &str) -> Result<Self> {
-        let sized = |layers, hidden_size, attention_heads, context_frames, memory_tokens| Self {
-            layers,
-            hidden_size,
-            attention_heads,
-            context_frames,
-            memory_tokens,
-            feed_forward_size: hidden_size * 4,
-            ..Self::default()
-        };
-        match id {
-            "tiny" => Ok(sized(4, 256, 4, 900, 32)),
-            "small" => Ok(sized(8, 512, 8, 2_250, 128)),
-            "base" => Ok(Self::default()),
-            _ => Err(anyhow!(
-                "Unknown model size '{id}'. Choose one of {PRESETS:?}."
-            )),
-        }
+        })
     }
 
     fn sequence_length(&self) -> u64 {
@@ -118,12 +126,12 @@ impl GeneratorConfig {
 
     pub fn validate(&self) -> Result<()> {
         if self.architecture_id != ARCHITECTURE_ID
-            || self.codec_id != "facebook/encodec_48khz"
-            || self.codec_format_version != 1
-            || self.sample_rate != 48_000
-            || self.codebook_count != 4
-            || self.codebook_size != 1_024
-            || self.code_frame_rate != 150
+            || self.codec_id != CODEC_ID
+            || self.codec_format_version != CODEC_FORMAT_VERSION
+            || self.sample_rate != SAMPLE_RATE
+            || self.codebook_count != CODEBOOKS as u32
+            || self.codebook_size != CODEBOOK_SIZE as u32
+            || self.code_frame_rate != FRAME_RATE
         {
             return Err(anyhow!("Generator configuration is incompatible with EnCodec 48 kHz stereo 6 kbps token format v1."));
         }
@@ -135,7 +143,7 @@ impl GeneratorConfig {
             || self.feed_forward_size < self.hidden_size
             || self.feed_forward_size > self.hidden_size.saturating_mul(8)
         {
-            return Err(anyhow!("Invalid transformer dimensions."));
+            return Err(anyhow!("Invalid transformer dimensions: 2 to 48 layers, hidden size 128 to 4096 divisible by the number of heads into even parts, feed-forward size 1 to 8 times the hidden size."));
         }
         if self.chunk_frames == 0
             || self.context_frames < self.chunk_frames
@@ -144,7 +152,7 @@ impl GeneratorConfig {
             || self.memory_tokens > 4_096
         {
             return Err(anyhow!(
-                "Invalid long-form context, chunk, or memory configuration."
+                "Invalid context: the chunk is at least 1 frame, the context at least one chunk and at most 18000 frames, and 1 to 4096 memory tokens."
             ));
         }
         Ok(())
@@ -195,55 +203,13 @@ impl GeneratorConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct ArchitectureReport {
-    pub architecture_id: &'static str,
-    pub family: &'static str,
-    pub token_layout: &'static str,
-    pub temporal_model: &'static str,
-    pub long_form_strategy: &'static str,
-    pub conditioning: &'static str,
-    pub prediction: &'static str,
-    pub config: GeneratorConfig,
-    pub parameter_count: u64,
-    pub estimated_weight_bytes: u64,
-    pub estimated_kv_cache_bytes_batch_1: u64,
-    pub caveats: Vec<&'static str>,
-}
-
-pub fn architecture_report() -> Result<ArchitectureReport> {
-    let config = GeneratorConfig::default();
-    let parameter_count = config.parameter_count()?;
-    let estimated_weight_bytes = config.weight_bytes()?;
-    let estimated_kv_cache_bytes_batch_1 = config.kv_cache_bytes(1)?;
-    Ok(ArchitectureReport {
-        architecture_id: ARCHITECTURE_ID,
-        family: "causal decoder-only frame Transformer",
-        token_layout: "one 150 Hz frame contains four EnCodec v1 codebook indices; independent 1,024-way embedding tables and output heads",
-        temporal_model: "pre-norm RMSNorm blocks with rotary positions, causal multi-head self-attention, and SwiGLU feed-forward layers",
-        long_form_strategy: "2-second autoregressive chunks; 30-second rolling frame context; 256 recurrent memory tokens updated at chunk boundaries",
-        conditioning: "global track metadata plus optional time-aligned section controls injected into frame hidden states",
-        prediction: "four categorical next-frame codebook losses, teacher-forced during training and sampled per frame at inference",
-        parameter_count,
-        estimated_weight_bytes,
-        estimated_kv_cache_bytes_batch_1,
-        config,
-        caveats: vec![
-            "Rust training and generation are not available yet; they come from hmmly-ml.",
-            "The reference dimensions are a portable starting configuration, not a hardware recommendation.",
-            "Memory update and conditioning targets must be represented in codec-specific training examples before training.",
-            "Memory and attention cache estimates exclude activations, gradients, optimizer states, and framework overhead.",
-        ],
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn default_architecture_is_codec_compatible_and_has_reproducible_estimates() {
-        let config = GeneratorConfig::default();
+    fn an_architecture_is_codec_compatible_and_has_reproducible_estimates() {
+        let config = GeneratorConfig::example();
         assert!(config.validate().is_ok());
         assert_eq!(config.parameter_count().unwrap(), 129_191_424);
         assert_eq!(config.weight_bytes().unwrap(), 516_765_696);
@@ -255,13 +221,13 @@ mod tests {
     fn rejects_codec_mismatch_and_invalid_attention_dimensions() {
         let config = GeneratorConfig {
             codebook_count: 8,
-            ..GeneratorConfig::default()
+            ..GeneratorConfig::example()
         };
         assert!(config.validate().is_err());
 
         let config = GeneratorConfig {
             hidden_size: 770,
-            ..GeneratorConfig::default()
+            ..GeneratorConfig::example()
         };
         assert!(config.validate().is_err());
     }
@@ -270,7 +236,7 @@ mod tests {
     fn rejects_empty_recurrent_memory() {
         let config = GeneratorConfig {
             memory_tokens: 0,
-            ..GeneratorConfig::default()
+            ..GeneratorConfig::example()
         };
         assert!(config.validate().is_err());
     }
@@ -279,7 +245,7 @@ mod tests {
     fn rejects_context_shorter_than_generation_chunk() {
         let config = GeneratorConfig {
             context_frames: 100,
-            ..GeneratorConfig::default()
+            ..GeneratorConfig::example()
         };
         assert!(config.validate().is_err());
     }

@@ -76,7 +76,7 @@ mod tests {
             context_frames: 300,
             chunk_frames: 300,
             memory_tokens: 8,
-            ..GeneratorConfig::default()
+            ..GeneratorConfig::example()
         };
         let receipt =
             neural_artifact::initialize(&root.join("data"), "published", config, 7).unwrap();

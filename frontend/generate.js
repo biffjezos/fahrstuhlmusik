@@ -87,6 +87,8 @@ function showModels() {
   const own = models.filter((model) => model.type === trainer() && (trainer() === "transformer" || model.trained));
   const options = own.map((model) =>
     new Option(`${model.model_id} · ${model.trained ? "trained" : "untrained"}`, model.model_id));
+  // With several models the user picks one; a single one needs no picking.
+  if (options.length > 1) options.unshift(new Option("Select a model", ""));
   fill($("generateModel"), options.length ? options : [new Option("Train a model first", "")]);
 }
 
@@ -285,7 +287,7 @@ $("generate").addEventListener("click", () => {
   const name = trainer();
   const model = $("generateModel").value;
   const ownFile = here() && $("generateModelFile").files.length;
-  if (!model && !ownFile) return status(`${name}GenerateStatus`, "Train a model first.", true);
+  if (!model && !ownFile) return status(`${name}GenerateStatus`, $("generateModel").length > 1 ? "Select a model." : "Train a model first.", true);
   const fields = [$("generateSeconds"), $("generateTemperature")].filter((field) => !field.disabled);
   if (!fields.every((field) => field.checkValidity())) return status(`${name}GenerateStatus`, "Correct the marked values first.", true);
   const start = name === "spectral" ? generateFile : here() ? generateHere : generateSong;

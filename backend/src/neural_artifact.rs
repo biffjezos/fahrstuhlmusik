@@ -271,7 +271,7 @@ mod tests {
             context_frames: 300,
             chunk_frames: 300,
             memory_tokens: 8,
-            ..GeneratorConfig::default()
+            ..GeneratorConfig::example()
         }
     }
     #[test]
