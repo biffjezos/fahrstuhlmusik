@@ -1,6 +1,6 @@
 // The single page: views, the server connection and the dashboard. Each view's
 // behaviour lives in its own module.
-import { request } from "./http.js?v=dev";
+import { request, SERVERS } from "./http.js?v=dev";
 import { $, emit, invalid, notify, on, status } from "./ui.js?v=dev";
 import "./settings.js?v=dev";
 import "./library.js?v=dev";
@@ -29,59 +29,87 @@ function showView() {
 
 window.addEventListener("hashchange", showView);
 
-const url = $("backendUrl");
-const token = $("backendToken");
-url.value = sessionStorage.getItem("backendUrl") || "";
-token.value = sessionStorage.getItem("backendToken") || "";
+// What each server's settings show and what its connection sets off.
+const PANELS = {
+  train: {
+    status: "connectionStatus",
+    empty: "No backend configured.",
+    shown: (text) => { $("dashboardBackend").textContent = text; },
+    event: "connected",
+  },
+  generate: {
+    status: "generationConnectionStatus",
+    empty: "Generation uses the training server.",
+    shown: () => {},
+    event: "generationconnected",
+  },
+};
 
-let attempt = 0;
+// Returns the function to run whenever this server's address or token changed.
+function serverFields(server) {
+  const panel = PANELS[server];
+  const keys = SERVERS[server];
+  const url = $(keys.url);
+  const token = $(keys.token);
+  const owner = `${keys.token}Origin`;
+  let attempt = 0;
+  url.value = sessionStorage.getItem(keys.url) || "";
+  token.value = sessionStorage.getItem(keys.token) || "";
 
-function connectionState(message, dashboard, bad = false) {
-  status("connectionStatus", message, bad);
-  $("dashboardBackend").textContent = dashboard;
-}
+  const show = (message, dashboard, bad = false) => {
+    status(panel.status, message, bad);
+    panel.shown(dashboard);
+  };
 
-// Runs whenever the address or the token was changed, and when the page opens.
-async function connect() {
-  url.value = url.value.trim().replace(/\/+$/, "");
-  invalid(url, url.checkValidity() ? "" : url.validationMessage);
-  if (!url.checkValidity()) return;
-  // A token is only sent to the server it was entered for, so another address
-  // drops it before anything is requested.
-  const origin = url.value ? new URL(url.value).origin : "";
-  const owner = sessionStorage.getItem("backendTokenOrigin");
-  const foreign = origin && owner && owner !== origin && token.value;
-  if (foreign) token.value = "";
-  sessionStorage.setItem("backendToken", token.value.trim());
-  if (!token.value) sessionStorage.removeItem("backendTokenOrigin");
-  else if (origin) sessionStorage.setItem("backendTokenOrigin", origin);
-  sessionStorage.setItem("backendUrl", url.value);
-  const current = ++attempt;
-  if (!url.value) return connectionState("No backend configured.", "Not connected");
-  if (foreign) return connectionState("This is another server. Enter its API token.", "Not connected", true);
-  connectionState("Testing the connection…", "Checking…");
-  try {
-    const health = await request("/health");
-    // An authorized route: a wrong token is found here.
-    const capabilities = await request("/capabilities");
-    if (current !== attempt) return;
-    connectionState(`Connected. Server build ${health.build}.`, "Connected");
-    emit("connected", { capabilities });
-  } catch (error) {
-    if (current !== attempt) return;
-    const reason = error instanceof TypeError
-      ? `the server cannot be reached (${error.message}). Check the address, that it is running and its allowed origin.`
-      : error.message;
-    connectionState(`Not connected: ${reason}`, "Not connected", true);
+  async function connect() {
+    url.value = url.value.trim().replace(/\/+$/, "");
+    invalid(url, url.checkValidity() ? "" : url.validationMessage);
+    if (!url.checkValidity()) return;
+    // A token is only sent to the server it was entered for, so another address
+    // drops it before anything is requested.
+    const origin = url.value ? new URL(url.value).origin : "";
+    const entered = sessionStorage.getItem(owner);
+    const foreign = origin && entered && entered !== origin && token.value;
+    if (foreign) token.value = "";
+    sessionStorage.setItem(keys.token, token.value.trim());
+    if (!token.value) sessionStorage.removeItem(owner);
+    else if (origin) sessionStorage.setItem(owner, origin);
+    sessionStorage.setItem(keys.url, url.value);
+    const current = ++attempt;
+    if (!url.value) {
+      show(panel.empty, "Not connected");
+      emit("serverschanged");
+      return;
+    }
+    emit("serverschanged");
+    if (foreign) return show("This is another server. Enter its API token.", "Not connected", true);
+    show("Testing the connection…", "Checking…");
+    try {
+      const health = await request("/healthz", { server });
+      // An authorized route: a wrong token is found here.
+      const capabilities = await request("/capabilities", { server });
+      if (current !== attempt) return;
+      show(`Connected. Server build ${health.build}.`, "Connected");
+      emit(panel.event, { capabilities });
+    } catch (error) {
+      if (current !== attempt) return;
+      const reason = error instanceof TypeError
+        ? `the server cannot be reached (${error.message}). Check the address, that it is running and its allowed origin.`
+        : error.message;
+      show(`Not connected: ${reason}`, "Not connected", true);
+    }
   }
+
+  url.addEventListener("change", connect);
+  token.addEventListener("change", () => {
+    // Typed now, so it belongs to the address shown.
+    sessionStorage.removeItem(owner);
+    connect();
+  });
+  return connect;
 }
 
-url.addEventListener("change", connect);
-token.addEventListener("change", () => {
-  // Typed now, so it belongs to the address shown.
-  sessionStorage.removeItem("backendTokenOrigin");
-  connect();
-});
+const connections = Object.keys(PANELS).map(serverFields);
 
 on("modelsloaded", (models) => {
   const trainer = window.Trainers.selected().id;
@@ -94,4 +122,4 @@ on("datasetschanged", (count) => {
 });
 
 showView();
-connect();
+for (const connect of connections) connect();

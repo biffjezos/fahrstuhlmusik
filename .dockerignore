@@ -1,0 +1,7 @@
+# Only what backend/Dockerfile copies.
+*
+!Cargo.toml
+!backend
+!crates
+!frontend/wasm
+**/target

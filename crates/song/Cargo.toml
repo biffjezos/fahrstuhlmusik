@@ -1,0 +1,11 @@
+[package]
+name = "fahrstuhlmusik-song"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+hmmly-audio = { git = "https://github.com/biffjezos/hmmly-media", rev = "372472585c42cd9543f9ccd9a23ae81731912562" }
+hmmly-ml-audio = { git = "https://github.com/biffjezos/hmmly-ml", rev = "4121b1a139eb20f998061b4c606dc8455c451efe" }

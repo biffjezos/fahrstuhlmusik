@@ -1,14 +1,9 @@
 //! The installed-GPU check: runs hmmly-ml's CUDA check on every card and keeps
 //! its result lines, unchanged, as one log entry. The client sends no input.
-use crate::{
-    capabilities,
-    http::{api_error, authorized, unauthorized},
-    transformer::GpuLease,
-    AppState,
-};
+use crate::{capabilities, http::api_error, transformer::GpuLease, AppState};
 use axum::{
     extract::State,
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -81,10 +76,7 @@ fn run(
     thread
 }
 
-async fn start(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state.token) {
-        return unauthorized();
-    }
+async fn start(State(state): State<AppState>) -> Response {
     let Some(lease) = GpuLease::acquire() else {
         return api_error(
             StatusCode::CONFLICT,
@@ -105,10 +97,7 @@ async fn start(State(state): State<AppState>, headers: HeaderMap) -> Response {
     }
 }
 
-async fn report(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state.token) {
-        return unauthorized();
-    }
+async fn report(State(state): State<AppState>) -> Response {
     // Read the state before the log, so "finished" never comes with a partial log.
     let running = RUNNING.load(Ordering::Acquire);
     let passed = *PASSED
@@ -119,10 +108,7 @@ async fn report(State(state): State<AppState>, headers: HeaderMap) -> Response {
 }
 
 /// Utilization, memory, temperature and power of the card in use.
-async fn load(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state.token) {
-        return unauthorized();
-    }
+async fn load() -> Response {
     match tokio::task::spawn_blocking(capabilities::gpu_load).await {
         Ok(Some(load)) => Json(load).into_response(),
         _ => api_error(
@@ -133,10 +119,7 @@ async fn load(State(state): State<AppState>, headers: HeaderMap) -> Response {
     }
 }
 
-async fn cancel(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state.token) {
-        return unauthorized();
-    }
+async fn cancel() -> Response {
     CANCEL.store(true, Ordering::Release);
     StatusCode::NO_CONTENT.into_response()
 }

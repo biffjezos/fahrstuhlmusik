@@ -100,7 +100,7 @@ The first Safetensors slice is implemented on this branch. Endpoints remain `POS
 - [x] Copy both transitional Python worker scripts into the runtime image at the same `/src/python` path embedded by `CARGO_MANIFEST_DIR`.
 - [x] Install an isolated Python environment in the CUDA runtime image with PyTorch, torchaudio, EnCodec, Safetensors, and their Python dependencies.
 - [x] Add image-build smoke checks that import the worker dependencies and compile both worker scripts.
-- [ ] Validate the complete CUDA image build and start the backend on a supported NVIDIA host; confirm `GET /health`, codec tokenization, and the Transformer worker launch.
+- [ ] Validate the complete CUDA image build and start the backend on a supported NVIDIA host; confirm `GET /healthz`, codec tokenization, and the Transformer worker launch.
 
 The previous image contained the Rust binary but omitted the Python scripts and runtime packages still invoked by the dataset codec and Transformer training endpoints. The packaging fix restores those transitional workflows without claiming Python has been removed. The backend remains GPU-only at startup; CPU-only service startup is not yet supported.
 
@@ -149,7 +149,7 @@ These remain deferred by project decision and are not counted as active engineer
 
 - [x] Include the Python codec and Transformer training worker scripts in the backend runtime image at the compile-time worker path (/src/python).
 - [x] Install the pinned EnCodec/Safetensors worker requirements in the backend image so the existing Python-backed dataset and training endpoints can start their workers.
-- [ ] Build and boot the published CUDA backend image on a supported GPU host; verify /health, authenticated dataset validation, EnCodec tokenization, and a minimal Transformer training job end to end.
+- [ ] Build and boot the published CUDA backend image on a supported GPU host; verify /healthz, authenticated dataset validation, EnCodec tokenization, and a minimal Transformer training job end to end.
 - [ ] Add a deployment smoke test to CI or the image workflow so missing runtime files/dependencies are caught before publishing.
 
 The runtime image previously copied only the Rust executable, although codec_runtime.rs and the Transformer job handler resolve Python scripts from CARGO_MANIFEST_DIR/python. The image now copies that directory into /src/python, installs Python 3/pip and the worker requirements, and preserves the existing operator-selected CUDA/PyTorch deployment model. This packaging change has not yet been validated by a Docker build or GPU-host smoke test. The backend still requires CUDA device 0 at startup; CPU-only server startup is not supported by this branch.

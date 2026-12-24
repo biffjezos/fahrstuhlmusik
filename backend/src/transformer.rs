@@ -4,8 +4,10 @@ use crate::{
     capabilities::{self, Work},
     codec_runtime, codec_training_data, dataset_ingest,
     dataset_manifest::DatasetManifest,
-    generator_architecture::GeneratorConfig,
-    http::{api_error, require_token},
+    generator_architecture::{GeneratorConfig, Shape},
+    http::api_error,
+    jobs::{self, Run},
+    model_store,
     neural_artifact::{self, safe_id},
     training, AppState,
 };
@@ -13,7 +15,7 @@ use anyhow::{anyhow, Context, Result};
 use axum::{
     body::Body,
     extract::{rejection::JsonRejection, Path, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -62,15 +64,15 @@ pub fn routes() -> Router<AppState> {
         .route("/models/transformer/initialize", post(initialize))
         .route("/models/transformer/train", post(start_training))
         .route(
-            "/models/transformer/training-jobs/:job_id",
+            "/models/transformer/training-jobs/{job_id}",
             get(training_status).post(cancel_training),
         )
         .route(
-            "/models/transformer/training-jobs/:job_id/settings",
+            "/models/transformer/training-jobs/{job_id}/settings",
             post(update_training_settings),
         )
         .route(
-            "/models/transformer/training-jobs/:job_id/checkpoint",
+            "/models/transformer/training-jobs/{job_id}/checkpoint",
             get(download_checkpoint),
         )
 }
@@ -127,20 +129,6 @@ fn read_json(path: &FsPath) -> Option<Value> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
 
-/// A status file that still says a job is active although nothing owns the GPU
-/// was left behind by a server restart.
-pub(crate) fn job_status(directory: &FsPath) -> Option<Value> {
-    let mut status = read_json(&directory.join("status.json"))?;
-    let active = matches!(
-        status.get("state").and_then(Value::as_str),
-        Some("queued" | "preparing" | "running" | "validating" | "checkpointing")
-    );
-    if active && !gpu_busy() {
-        training::set_field(&mut status, "state", json!("interrupted"));
-    }
-    Some(status)
-}
-
 pub(crate) async fn file_response(path: PathBuf, content_type: &'static str) -> Response {
     match tokio::fs::read(&path).await {
         Ok(bytes) => {
@@ -158,15 +146,9 @@ pub(crate) async fn file_response(path: PathBuf, content_type: &'static str) -> 
     }
 }
 
-async fn capabilities_report(State(s): State<AppState>, headers: HeaderMap) -> Response {
-    require_token!(s, headers);
+async fn capabilities_report() -> Response {
     match tokio::task::spawn_blocking(capabilities::report).await {
-        Ok(Ok(report)) => Json(report).into_response(),
-        Ok(Err(error)) => api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "CAPABILITIES_FAILED",
-            format!("{error:#}"),
-        ),
+        Ok(report) => Json(report).into_response(),
         Err(error) => api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "CAPABILITIES_FAILED",
@@ -179,27 +161,28 @@ async fn capabilities_report(State(s): State<AppState>, headers: HeaderMap) -> R
 struct InitializeRequest {
     model_id: String,
     seed: u64,
-    #[serde(default)]
-    preset: Option<String>,
-    #[serde(default)]
-    config: Option<GeneratorConfig>,
+    shape: Shape,
 }
 
 async fn initialize(
     State(s): State<AppState>,
-    headers: HeaderMap,
     payload: std::result::Result<Json<InitializeRequest>, JsonRejection>,
 ) -> Response {
-    require_token!(s, headers);
     let request = json_body!(payload);
-    let config = match (request.config, request.preset.as_deref()) {
-        (Some(config), None) => Ok(config),
-        (None, preset) => GeneratorConfig::preset(preset.unwrap_or("base")),
-        (Some(_), Some(_)) => Err(anyhow!("Send either a preset or a config, not both.")),
-    };
+    match model_store::folder(&s.dataset_dir, &request.model_id) {
+        Ok(folder) if folder.exists() => {
+            return api_error(
+                StatusCode::CONFLICT,
+                "MODEL_EXISTS",
+                "A model with this name already exists. Delete it first or choose another name.",
+            )
+        }
+        Ok(_) => {}
+        Err(_) => return invalid_id(),
+    }
+    let config = GeneratorConfig::new(request.shape);
     let root = s.dataset_dir.clone();
     let result = tokio::task::spawn_blocking(move || {
-        let config = config?;
         config.validate()?;
         capabilities::check_fits(capabilities::detect_gpu().as_ref(), &config, Work::Train)?;
         neural_artifact::initialize(&root, &request.model_id, config, request.seed)
@@ -271,17 +254,20 @@ struct TrainingJob {
     manifest: DatasetManifest,
     resume: bool,
     settings: TrainingSettings,
+    run: Run,
 }
 
 impl TrainingJob {
-    fn model_dir(&self) -> PathBuf {
-        self.root
-            .join("models")
-            .join("transformer")
-            .join(&self.model_id)
+    fn model_dir(&self) -> Result<PathBuf> {
+        model_store::folder(&self.root, &self.model_id)
     }
 
-    fn status(&self, state: &str, extra: Value) {
+    fn model_file(&self) -> Result<PathBuf> {
+        model_store::file(&self.root, &self.model_id)
+    }
+
+    /// Everything a status says, as of now.
+    fn record(&self, state: &str, extra: Value) -> Value {
         let mut status = json!({
             "state": state, "job_id": self.job_id, "model_id": self.model_id,
             "dataset_id": self.manifest.dataset_id, "settings": self.settings,
@@ -289,11 +275,18 @@ impl TrainingJob {
         if let (Some(target), Value::Object(extra)) = (status.as_object_mut(), extra) {
             target.extend(extra);
         }
-        let _ = write_json(&self.directory.join("status.json"), &status);
+        status
     }
 
-    fn cancelled(&self) -> bool {
-        self.directory.join("cancel").exists()
+    fn status(&self, state: &str, extra: Value) {
+        let status = self.record(state, extra);
+        let step = status
+            .get("completed_steps")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        if let Err(error) = self.run.report(step, status) {
+            eprintln!("Cannot record the training status: {error:#}");
+        }
     }
 
     /// Tokenize new items and pack the examples for the current manifest.
@@ -304,7 +297,7 @@ impl TrainingJob {
                 "preparing",
                 json!({"items_done": done, "items_total": total}),
             );
-            !self.cancelled()
+            !self.run.cancelled()
         })?;
         let request = codec_training_data::PrepareRequest { items };
         Ok(codec_training_data::prepare(&self.root, &self.manifest, request)?.examples)
@@ -325,7 +318,7 @@ impl TrainingJob {
         let train_split = training::examples(prepared, "train")?;
         let validation = training::examples(prepared, "validation")?;
         let (mut model, optimizer) = training::starting_point(
-            &self.model_dir().join("weights.safetensors"),
+            &self.model_file()?,
             &self.directory,
             self.resume,
             |model, source| Ok(train::load_optimizer(model, source)?),
@@ -348,6 +341,7 @@ impl TrainingJob {
             },
             &self.directory,
             || self.settings_now(),
+            || self.run.cancelled(),
             |state, mut progress| {
                 training::set_field(&mut progress, "matmul", json!(matmul.name()));
                 self.status(state, progress)
@@ -371,15 +365,16 @@ impl TrainingJob {
         model: &hmmly_ml_audio::artifact::MusicTransformer,
         mut outcome: Value,
     ) -> Result<()> {
-        let revision = self.model_dir().join("revisions").join(&self.job_id);
+        let revision = self.model_dir()?.join("revisions").join(&self.job_id);
         fs::create_dir_all(&revision)?;
-        let destination = revision.join("weights.safetensors");
-        let latest = self.model_dir().join("weights.safetensors");
+        let destination = revision.join("model.safetensors");
+        let latest = self.model_file()?;
         let pending = latest.with_extension("safetensors.pending");
         training::save_model(model, &destination)?;
         neural_artifact::validate(&destination, Some(&self.model_id))?;
         fs::copy(&destination, &pending)?;
         fs::rename(&pending, &latest)?;
+        model_store::mark_trained(&self.root, &self.model_id)?;
         let cleanup = match dataset_ingest::cleanup_trained_dataset_sources(
             &self.root,
             &self.manifest.dataset_id,
@@ -388,38 +383,34 @@ impl TrainingJob {
             Err(error) => json!({"completed": false, "error": format!("{error:#}")}),
         };
         training::set_field(&mut outcome, "source_audio_cleanup", cleanup);
-        self.status("completed", outcome);
-        Ok(())
+        self.status("running", outcome);
+        self.run.complete()
     }
 
-    fn run(&self) {
-        let result = self.prepare().and_then(|prepared| {
-            if self.cancelled() {
+    fn work(&self) {
+        let result = self.run.begin().and_then(|()| {
+            let prepared = self.prepare()?;
+            if self.run.cancelled() {
                 return Ok(());
             }
             self.train(&prepared)
         });
-        if self.cancelled() && self.read_state().as_deref() != Some("cancelled") {
-            self.status("cancelled", json!({}));
-        } else if let Err(error) = result {
-            self.status("failed", json!({"error": format!("{error:#}")}));
+        match result {
+            Err(error) if !self.run.cancelled() => {
+                let failed = self.record("failed", json!({"error": format!("{error:#}")}));
+                if let Err(error) = self.run.fail(failed) {
+                    eprintln!("Cannot record the training failure: {error:#}");
+                }
+            }
+            _ => {}
         }
-    }
-
-    fn read_state(&self) -> Option<String> {
-        read_json(&self.directory.join("status.json"))?
-            .get("state")?
-            .as_str()
-            .map(str::to_owned)
     }
 }
 
 async fn start_training(
     State(s): State<AppState>,
-    headers: HeaderMap,
     payload: std::result::Result<Json<TrainingRequest>, JsonRejection>,
 ) -> Response {
-    require_token!(s, headers);
     let request = json_body!(payload);
     let guard = s.dataset_lock.clone().read_owned().await;
     if let Err(error) = request.settings.validate() {
@@ -456,16 +447,18 @@ async fn start_training(
     let Some(lease) = GpuLease::acquire() else {
         return gpu_busy_response();
     };
-    let job = TrainingJob {
-        root: s.dataset_dir.clone(),
-        directory: s.dataset_dir.join("training-jobs").join(&job_id),
-        job_id: job_id.clone(),
-        model_id: request.model_id,
-        manifest,
-        resume: request.resume,
-        settings: request.settings,
+    if job_id.len() > jobs::MAX_NAME_BYTES {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_ID",
+            format!("A job ID has at most {} characters.", jobs::MAX_NAME_BYTES),
+        );
+    }
+    let directory = s.dataset_dir.join("training-jobs").join(&job_id);
+    let artifact = match model_store::file(&s.dataset_dir, &request.model_id) {
+        Ok(path) => path,
+        Err(_) => return invalid_id(),
     };
-    let artifact = job.model_dir().join("weights.safetensors");
     let checked = tokio::task::spawn_blocking(move || {
         let manifest = neural_artifact::validate(&artifact, None)?;
         // Examples are whole chunks with their start token.
@@ -492,37 +485,55 @@ async fn start_training(
             )
         }
     }
-    if job.directory.exists() && !job.resume {
+    if directory.exists() && !request.resume {
         return api_error(
             StatusCode::CONFLICT,
             "TRAINING_JOB_EXISTS",
             "Tick resume to continue this job, or leave the job ID empty.",
         );
     }
-    if job.resume && !training::can_resume(&job.directory) {
+    if request.resume && !training::can_resume(&directory) {
         return api_error(
             StatusCode::CONFLICT,
             "TRAINING_CHECKPOINT_NOT_FOUND",
             "No checkpoint exists for this job ID.",
         );
     }
-    let _ = fs::remove_file(job.directory.join("cancel"));
-    if let Err(error) = fs::create_dir_all(&job.directory)
+    let prepared = fs::create_dir_all(&directory)
         .map_err(anyhow::Error::from)
-        .and_then(|()| write_json(&job.directory.join("settings.json"), &job.settings))
-    {
-        return api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "TRAINING_JOB_CREATE_FAILED",
-            format!("{error:#}"),
-        );
-    }
-    job.status("queued", json!({}));
+        .and_then(|()| write_json(&directory.join("settings.json"), &request.settings))
+        .and_then(|()| {
+            let queued = json!({
+                "job_id": job_id, "model_id": request.model_id,
+                "dataset_id": manifest.dataset_id, "settings": request.settings,
+            });
+            s.jobs.start(jobs::Kind::Training, &job_id, queued)
+        });
+    let run = match prepared {
+        Ok(run) => run,
+        Err(error) => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "TRAINING_JOB_CREATE_FAILED",
+                format!("{error:#}"),
+            )
+        }
+    };
+    let job = TrainingJob {
+        root: s.dataset_dir.clone(),
+        directory,
+        job_id: job_id.clone(),
+        model_id: request.model_id,
+        manifest,
+        resume: request.resume,
+        settings: request.settings,
+        run,
+    };
     tokio::task::spawn_blocking(move || {
         let _lease = lease;
         // Preparation reads the dataset; the GPU lease covers it from then on.
         let _guard = guard;
-        job.run();
+        job.work();
     });
     (
         StatusCode::ACCEPTED,
@@ -535,63 +546,56 @@ fn training_dir(state: &AppState, job_id: &str) -> Option<PathBuf> {
     safe_id(job_id).then(|| state.dataset_dir.join("training-jobs").join(job_id))
 }
 
-async fn training_status(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Path(job_id): Path<String>,
-) -> Response {
-    require_token!(s, headers);
-    let Some(directory) = training_dir(&s, &job_id) else {
-        return invalid_id();
-    };
-    match job_status(&directory) {
-        Some(status) => Json(status).into_response(),
-        None => api_error(
-            StatusCode::NOT_FOUND,
-            "TRAINING_JOB_NOT_FOUND",
-            "Training job does not exist.",
-        ),
+/// Answer with what the newest run of `name` last reported.
+pub(crate) fn job_status(state: &AppState, kind: jobs::Kind, name: &str) -> Response {
+    match state.jobs.status(kind, name) {
+        Ok(Some(status)) => Json(status).into_response(),
+        Ok(None) => job_not_found(),
+        Err(error) => store_failed(&error),
     }
 }
 
-pub(crate) fn request_cancel(directory: &FsPath) -> Response {
-    let Some(status) = job_status(directory) else {
-        return api_error(
-            StatusCode::NOT_FOUND,
-            "JOB_NOT_FOUND",
-            "Job does not exist.",
-        );
-    };
-    if matches!(
-        status.get("state").and_then(Value::as_str),
-        Some("completed" | "failed" | "cancelled" | "interrupted")
-    ) {
-        return api_error(
+pub(crate) fn cancel_job(state: &AppState, kind: jobs::Kind, name: &str) -> Response {
+    match state.jobs.cancel(kind, name) {
+        Ok(jobs::Cancel::Requested) => Json(json!({"cancel_requested": true})).into_response(),
+        Ok(jobs::Cancel::Ended) => api_error(
             StatusCode::CONFLICT,
             "JOB_NOT_ACTIVE",
             "The job has already ended.",
-        );
-    }
-    match fs::write(directory.join("cancel"), b"cancel") {
-        Ok(()) => Json(json!({"cancel_requested": true})).into_response(),
-        Err(error) => api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "CANCEL_FAILED",
-            error.to_string(),
         ),
+        Ok(jobs::Cancel::Missing) => job_not_found(),
+        Err(error) => store_failed(&error),
     }
 }
 
-async fn cancel_training(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Path(job_id): Path<String>,
-) -> Response {
-    require_token!(s, headers);
-    let Some(directory) = training_dir(&s, &job_id) else {
+pub(crate) fn job_not_found() -> Response {
+    api_error(
+        StatusCode::NOT_FOUND,
+        "JOB_NOT_FOUND",
+        "Job does not exist.",
+    )
+}
+
+fn store_failed(error: &anyhow::Error) -> Response {
+    api_error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "JOB_STORE_FAILED",
+        format!("{error:#}"),
+    )
+}
+
+async fn training_status(State(s): State<AppState>, Path(job_id): Path<String>) -> Response {
+    if !safe_id(&job_id) {
         return invalid_id();
-    };
-    request_cancel(&directory)
+    }
+    job_status(&s, jobs::Kind::Training, &job_id)
+}
+
+async fn cancel_training(State(s): State<AppState>, Path(job_id): Path<String>) -> Response {
+    if !safe_id(&job_id) {
+        return invalid_id();
+    }
+    cancel_job(&s, jobs::Kind::Training, &job_id)
 }
 
 #[derive(Deserialize)]
@@ -618,11 +622,9 @@ impl SettingsUpdate {
 
 async fn update_training_settings(
     State(s): State<AppState>,
-    headers: HeaderMap,
     Path(job_id): Path<String>,
     payload: std::result::Result<Json<SettingsUpdate>, JsonRejection>,
 ) -> Response {
-    require_token!(s, headers);
     let update = json_body!(payload);
     let Some(directory) = training_dir(&s, &job_id) else {
         return invalid_id();
@@ -655,12 +657,7 @@ async fn update_training_settings(
     }
 }
 
-async fn download_checkpoint(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Path(job_id): Path<String>,
-) -> Response {
-    require_token!(s, headers);
+async fn download_checkpoint(State(s): State<AppState>, Path(job_id): Path<String>) -> Response {
     let Some(directory) = training_dir(&s, &job_id) else {
         return invalid_id();
     };

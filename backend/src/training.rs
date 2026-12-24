@@ -133,13 +133,14 @@ pub(crate) fn decode_scale(prepared: &[TrainingExample]) -> f32 {
     train::decode_scale(&scales)
 }
 
-/// Runs `engine` until its epochs are done or `job/cancel` appears.
+/// Runs `engine` until its epochs are done or `cancelled` says so.
 /// `settings` is read before every step; `report` gets every status.
 pub(crate) fn run(
     engine: &mut dyn TrainEngine,
     data: Data<'_>,
     job: &Path,
     settings: impl Fn() -> Option<Settings>,
+    cancelled: impl Fn() -> bool + Sync,
     report: impl Fn(&str, Value),
 ) -> Result<RunEnd> {
     let started = Instant::now();
@@ -174,15 +175,15 @@ pub(crate) fn run(
         );
         report(state, status);
     };
-    let cancel = AtomicBool::new(job.join("cancel").exists());
+    let cancel = AtomicBool::new(cancelled());
     let finished = AtomicBool::new(false);
     let mut last_in_epoch = false;
     send("running");
     let end = std::thread::scope(|scope| {
-        // Cancelling is a file; the library takes a flag.
+        // The job store says so; the library takes a flag.
         scope.spawn(|| {
             while !finished.load(Ordering::Acquire) {
-                if job.join("cancel").exists() {
+                if cancelled() {
                     cancel.store(true, Ordering::Release);
                 }
                 std::thread::park_timeout(CANCEL_POLL);
@@ -303,11 +304,11 @@ mod tests {
             context_frames: 32,
             chunk_frames: 8,
             memory_tokens: 2,
-            ..GeneratorConfig::default()
+            ..GeneratorConfig::example()
         };
         // A model the app initialized, as a job finds it.
         crate::neural_artifact::initialize(&job, "tiny", config, 3).unwrap();
-        let weights = job.join("models/transformer/tiny/weights.safetensors");
+        let weights = job.join("models/tiny/model.safetensors");
         let example = |split: &str| TrainingExample {
             split: split.to_owned(),
             item_id: "a".to_owned(),
@@ -331,6 +332,7 @@ mod tests {
             validation: &split.1,
         };
         let states = RefCell::new(Vec::new());
+        let cancelled = AtomicBool::new(false);
         let go = |engine: &mut CpuTrainer, epochs| {
             run(
                 engine,
@@ -343,6 +345,7 @@ mod tests {
                         checkpoint_every: 100,
                     })
                 },
+                || cancelled.load(Ordering::Acquire),
                 |state, status| states.borrow_mut().push((state.to_owned(), status)),
             )
             .unwrap()
@@ -390,7 +393,7 @@ mod tests {
         fs::write(optimizer_file(&job, 4), b"half").unwrap();
         assert_eq!(latest_step(&job), Some(3));
 
-        fs::write(job.join("cancel"), b"cancel").unwrap();
+        cancelled.store(true, Ordering::Release);
         assert_eq!(go(&mut engine, 1), RunEnd::Cancelled);
         assert_eq!(
             (states.borrow().last().unwrap().0.as_str(), engine.steps()),

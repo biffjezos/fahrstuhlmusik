@@ -1,6 +1,6 @@
 # fahrstuhlmusik
 
-Fahrstuhlmusik is an experimental, GPU-only music-model training workspace.
+Fahrstuhlmusik is an experimental music-model workspace: a web page, and a server that trains and generates on an NVIDIA GPU. The page can also generate on your own CPU.
 
 ## User guide
 
@@ -10,22 +10,40 @@ Fahrstuhlmusik is an experimental, GPU-only music-model training workspace.
 ## Vast.ai deployment
 
 1. Deploy the frontend through the repository's GitHub Pages workflow.
-2. Build and publish the backend image from `backend/Dockerfile`. Use the tag `build-<short commit ID>` of the successful "Build and publish" run; the app and `/health` show the same ID.
+2. Build and publish the backend image from `backend/Dockerfile`. Use the tag `build-<short commit ID>` of the successful "Build and publish" run; the app and `/healthz` show the same ID.
 3. Create a Vast.ai template using that image. Copy the variables from `vast/template.env`.
 4. Attach persistent storage mounted at `/app/data`.
-5. Select an NVIDIA CUDA-capable GPU. The server, EnCodec worker and Transformer training worker require CUDA; CPU-only operation is not supported.
+5. Select an NVIDIA CUDA-capable GPU. The server requires CUDA and does not start without it.
 6. Start the instance. With `CLOUDFLARE_TUNNEL=quick`, copy the temporary HTTPS URL printed in the instance log.
 7. Open the frontend and, under **Settings**, enter that URL and the configured `API_TOKEN`. The app saves them and tests the connection by itself.
 
-The template's `ALLOWED_ORIGIN` must exactly match the frontend origin, without a path or trailing slash. `API_TOKEN` is an application secret of at least 32 characters (the server does not start without it), not the Vast.ai account API key. Keep `/app/data` on persistent storage.
+`ALLOWED_ORIGINS` lists the frontend's origins, separated by commas; a wildcard is refused. `API_TOKEN` is an application secret of at least 32 characters (the server does not start without it), not the Vast.ai account API key. Keep `/app/data` on persistent storage.
+
+## Training and generation servers
+
+Training and generation can use different machines. **Settings → Training server** takes the backend for datasets and training; **Generation server** takes a second one, with its own API token, and stays empty to use the training server for both. Both need the app's address in `ALLOWED_ORIGINS`. Under **Model Library** choose a server, and **Send to …** copies a model to the other one through your browser. 
+
+**Generate → Run on: This browser** makes a Transformer song on this computer's CPU, from a model on the server or a model file, without any server in the latter case. The browser downloads the EnCodec weights (76 MB) from their publisher once. It is slow: on a 4-core test machine a 7 M parameter model made audio at a third of real time and a 129 M parameter model at a twentieth, so use it for short samples. WebGPU is not available yet.
 
 ## GPU check
 
-**Settings → Check GPUs** tests every NVIDIA card in the server with `hmmly-ml`'s CUDA check and shows a log to copy. Where cuBLAS is installed (the server image has it), the log lists the result and speed of each way to compute the matrix products; training and generation use the one `hmmly-ml` expects to be fastest on the card (`Matmul::best`). It holds the GPU while it runs, so training and generation are refused until it ends or is cancelled. The API is `POST`/`GET /diagnostics/gpu-check` and `POST /diagnostics/gpu-check/cancel`, with the same bearer token as every other call.
+**Settings → Check GPUs** tests every NVIDIA card in the training server with `hmmly-ml`'s CUDA check and shows a log to copy. Where cuBLAS is installed (the server image has it), the log lists the result and speed of each way to compute the matrix products; tokenizing, training and generation use the one `hmmly-ml` expects to be fastest on the card (`Matmul::best`), cuBLAS included. It holds the GPU while it runs, so training and generation are refused until it ends or is cancelled. The API is `POST`/`GET /diagnostics/gpu-check` and `POST /diagnostics/gpu-check/cancel`, with the same bearer token as every other call.
 
 ## Transformer generation
 
-**Generate** produces from the chosen model. With the Transformer it makes a fixed length of at most one hour, or continuously until stopped. A continuous song is made about a minute ahead of what plays, **Save audio** holds its last hour, and it stops by itself if the page has fetched nothing for ten minutes. The GPU samples the frames with `hmmly-ml`; its EnCodec decoder turns them into 48 kHz stereo audio on the CPU, one WAV segment at a time, so a slow CPU delays playback. The server keeps only the newest song: use **Save audio**. API: `POST /models/transformer/generate`, `GET`/`POST` (cancel) `/models/transformer/generation-jobs/<job>`, `GET …/segments/<n>`. The image holds the `facebook/encodec_48khz` weights (`ENCODEC_WEIGHTS`), which carry their publisher's licence.
+**Generate** produces from the chosen model. With the Transformer it makes a fixed length of at most one hour, or continuously until stopped. A continuous song is made about a minute ahead of what plays, **Save audio** holds its last hour, and it stops by itself if the page has fetched nothing for ten minutes. The GPU samples the frames with `hmmly-ml`; its EnCodec decoder turns them into 48 kHz stereo audio on the same GPU, one WAV segment at a time. The server keeps only the newest song: use **Save audio**. API: `POST /models/transformer/generate`, `GET`/`POST` (cancel) `/models/transformer/generation-jobs/<job>`, `GET …/segments/<n>`. The image holds the `facebook/encodec_48khz` weights (`ENCODEC_WEIGHTS`), which carry their publisher's licence.
+
+## Server API and jobs
+
+Every route but `GET /healthz` needs `Authorization: Bearer <API_TOKEN>`. `/healthz` also reports the build.
+
+Training and generation runs are jobs of `hmmly-ml`'s session store, in `DATA_DIR/jobs.db`. Besides the app's own routes, `GET /v1/jobs/<job>` and `GET /v1/sessions/<session>/events` show a job and its progress; the session is `train.<job id>` or `song.<job id>`, a job `<session>.<run number>`. These two routes only read. A job that a server restart cut off shows as interrupted once the app has asked for its status.
+
+## Code layout
+
+- `backend/`: the server and its image (`backend/Dockerfile`, built from the repository root).
+- `crates/song/`: song rendering shared by the server and the browser.
+- `frontend/`: the web page; `frontend/wasm/` holds its Rust parts.
 
 ## Trainers
 
@@ -45,7 +63,7 @@ You do not need to create a manifest file manually. The app generates it from th
 ## Current implementation status
 
 - The backend starts only when its CUDA runtime initializes successfully.
-- Tokenizing (EnCodec, on the CPU) and Transformer training (on the GPU) run in the server with `hmmly-ml`.
+- Tokenizing (EnCodec), Transformer training and generation run on the server's GPU with `hmmly-ml`.
 - Transformer training has not been run on a real card yet; validate with **Settings → Check GPUs** and a short run before a long experiment.
 - Browser support for MP3/M4A/MP4/M4V decoding depends on the browser's media decoder and the codecs inside the container. Unsupported media will fail during local conversion.
-- Published models live in `models/` and are listed by the app; change the library address in Settings.
+- Published models live in `models/`. The app lists none until you enter a library address (an `index.json`) in **Settings → Published models**.

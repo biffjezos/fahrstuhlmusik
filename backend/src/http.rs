@@ -1,25 +1,20 @@
 //! Errors, authentication and origins shared by every route.
 use anyhow::{anyhow, Result};
+use async_trait::async_trait;
 use axum::{
-    http::{HeaderMap, StatusCode},
+    extract::{Request, State},
+    http::{header::AUTHORIZATION, HeaderMap, HeaderValue, StatusCode},
+    middleware::{from_fn_with_state, Next},
     response::{IntoResponse, Response},
-    Json,
+    Json, Router,
 };
+use hmmly_ml_server::{Authenticator, Principal, PrincipalKind, MAX_TOKEN_BYTES};
 use serde::Serialize;
+use std::sync::Arc;
 use subtle::ConstantTimeEq;
 
 /// Largest request body a handler reads.
 pub(crate) const MAX_BODY_BYTES: usize = 512 * 1024 * 1024;
-
-/// Return 401 unless the request carries the server token.
-macro_rules! require_token {
-    ($state:ident, $headers:ident) => {
-        if !$crate::http::authorized(&$headers, &$state.token) {
-            return $crate::http::unauthorized();
-        }
-    };
-}
-pub(crate) use require_token;
 
 #[derive(Serialize)]
 pub(crate) struct ApiErrorBody {
@@ -61,40 +56,109 @@ pub(crate) const PUBLISHED_API_TOKENS: [&str; 3] = [
     "0123456789abcdef0123456789abcdef",
 ];
 
-/// The server never runs without authentication.
-pub(crate) fn require_api_token(value: Option<String>) -> Result<String> {
+/// The one holder of the server token, as the library's authenticator sees it.
+pub(crate) const SUBJECT: &str = "api";
+
+/// The server token. The server never runs without authentication.
+pub(crate) struct ApiToken(String);
+
+impl ApiToken {
+    pub(crate) fn new(value: Option<String>) -> Result<Self> {
+        value
+            .filter(|token| token.chars().count() >= MIN_API_TOKEN_CHARS)
+            .filter(|token| !PUBLISHED_API_TOKENS.contains(&token.as_str()))
+            .map(Self)
+            .ok_or_else(|| anyhow!("API_TOKEN must be a secret of your own with at least {MIN_API_TOKEN_CHARS} characters."))
+    }
+}
+
+#[async_trait]
+impl Authenticator for ApiToken {
+    async fn authenticate(&self, bearer: &str) -> Option<Principal> {
+        let matches: bool = bearer.as_bytes().ct_eq(self.0.as_bytes()).into();
+        matches.then(|| Principal {
+            subject: SUBJECT.to_owned(),
+            kind: PrincipalKind::User,
+        })
+    }
+}
+
+/// The token of the only `Authorization: Bearer` header, within the library's
+/// length limit.
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    let mut values = headers.get_all(AUTHORIZATION).iter();
+    let value = values.next()?;
+    if values.next().is_some() {
+        return None;
+    }
     value
-        .filter(|token| token.chars().count() >= MIN_API_TOKEN_CHARS)
-        .filter(|token| !PUBLISHED_API_TOKENS.contains(&token.as_str()))
-        .ok_or_else(|| anyhow!("API_TOKEN must be a secret of your own with at least {MIN_API_TOKEN_CHARS} characters."))
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+        .filter(|token| token.len() <= MAX_TOKEN_BYTES)
 }
 
-pub(crate) fn authorized(headers: &HeaderMap, token: &str) -> bool {
-    headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .is_some_and(|supplied| supplied.as_bytes().ct_eq(token.as_bytes()).into())
+async fn authenticate(
+    State(auth): State<Arc<dyn Authenticator>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let principal = match bearer(request.headers()) {
+        Some(token) => auth.authenticate(token).await,
+        None => None,
+    };
+    match principal {
+        Some(principal) if principal.kind == PrincipalKind::User => next.run(request).await,
+        _ => unauthorized(),
+    }
 }
 
-/// The origin of `ALLOWED_ORIGIN`, so that a page address works too: browsers
-/// send scheme, host and port only.
-pub(crate) fn origin_of(address: &str) -> Result<String> {
+/// Every route of `routes` answers only to whom `auth` lets in.
+pub(crate) fn protected<S: Clone + Send + Sync + 'static>(
+    routes: Router<S>,
+    auth: Arc<dyn Authenticator>,
+) -> Router<S> {
+    routes.route_layer(from_fn_with_state(auth, authenticate))
+}
+
+/// The pages that may call the server: `ALLOWED_ORIGINS`, addresses separated
+/// by commas. One bad entry refuses them all.
+pub(crate) fn origins_of(list: &str) -> Result<Vec<HeaderValue>> {
+    list.split(',')
+        .map(|address| {
+            HeaderValue::from_str(&origin_of(address)?)
+                .map_err(|e| anyhow!("Invalid ALLOWED_ORIGINS: {e}"))
+        })
+        .collect()
+}
+
+/// The origin of one address, so that a page address works too: browsers send
+/// scheme, host and port only.
+fn origin_of(address: &str) -> Result<String> {
     let address = address.trim();
     let (scheme, rest) = address
         .split_once("://")
         .filter(|(scheme, _)| matches!(*scheme, "http" | "https"))
-        .ok_or_else(|| anyhow!("ALLOWED_ORIGIN must start with http:// or https://"))?;
+        .ok_or_else(|| anyhow!("ALLOWED_ORIGINS entries must start with http:// or https://"))?;
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     if host.is_empty() || host.contains(['@', '*', ' ']) {
-        return Err(anyhow!("ALLOWED_ORIGIN names no host."));
+        return Err(anyhow!("An ALLOWED_ORIGINS entry names no host."));
     }
     Ok(format!("{scheme}://{}", host.to_ascii_lowercase()))
 }
 
 #[cfg(test)]
 mod origin_tests {
-    use super::origin_of;
+    use super::{origin_of, origins_of};
+
+    #[test]
+    fn takes_a_list_and_refuses_it_whole() {
+        let origins = origins_of("https://a.github.io/app/, http://localhost:8000").unwrap();
+        assert_eq!(origins, ["https://a.github.io", "http://localhost:8000"]);
+        for refused in ["", "https://a.github.io,", "https://a.github.io,*"] {
+            assert!(origins_of(refused).is_err(), "{refused}");
+        }
+    }
 
     #[test]
     fn keeps_scheme_host_and_port_only() {
@@ -121,6 +185,8 @@ mod origin_tests {
 #[cfg(test)]
 mod auth_tests {
     use super::*;
+    use axum::{body::Body, routing::get};
+    use tower::ServiceExt;
 
     /// Generated per run, so no accepted token is written in the repository.
     fn test_token() -> String {
@@ -128,40 +194,50 @@ mod auth_tests {
         format!("{nanos:032x}")
     }
 
-    fn headers(value: &str) -> HeaderMap {
-        let mut headers = HeaderMap::new();
-        headers.insert("authorization", value.parse().unwrap());
-        headers
-    }
-
     #[test]
     fn refuses_missing_or_short_tokens() {
         let token = test_token();
-        assert!(require_api_token(None).is_err());
-        assert!(require_api_token(Some(String::new())).is_err());
-        assert!(require_api_token(Some(token[1..].into())).is_err());
-        assert_eq!(require_api_token(Some(token.clone())).unwrap(), token);
+        assert!(ApiToken::new(None).is_err());
+        assert!(ApiToken::new(Some(String::new())).is_err());
+        assert!(ApiToken::new(Some(token[1..].into())).is_err());
+        assert!(ApiToken::new(Some(token)).is_ok());
     }
 
     #[test]
     fn refuses_published_tokens() {
         for token in PUBLISHED_API_TOKENS {
-            assert!(require_api_token(Some(token.into())).is_err(), "{token}");
+            assert!(ApiToken::new(Some(token.into())).is_err(), "{token}");
         }
     }
 
-    #[test]
-    fn accepts_only_the_matching_bearer_token() {
+    #[tokio::test]
+    async fn only_the_matching_bearer_token_reaches_a_route() {
         let token = test_token();
-        assert!(authorized(&headers(&format!("Bearer {token}")), &token));
-        assert!(!authorized(&HeaderMap::new(), &token));
-        assert!(!authorized(&headers(&token), &token));
-        assert!(!authorized(&headers(&format!("bearer {token}")), &token));
-        assert!(!authorized(&headers(&format!("Bearer {token}x")), &token));
-        assert!(!authorized(
-            &headers(&format!("Bearer {}", &token[1..])),
-            &token
-        ));
+        let auth = Arc::new(ApiToken::new(Some(token.clone())).unwrap());
+        let app: Router = protected(Router::new().route("/x", get(|| async {})), auth);
+        let status = |values: Vec<String>| {
+            let app = app.clone();
+            async move {
+                let mut request = axum::http::Request::get("/x");
+                for value in values {
+                    request = request.header(AUTHORIZATION, value);
+                }
+                let request = request.body(Body::empty()).unwrap();
+                app.oneshot(request).await.unwrap().status()
+            }
+        };
+        let good = format!("Bearer {token}");
+        assert_eq!(status(vec![good.clone()]).await, StatusCode::OK);
+        for refused in [
+            vec![],
+            vec![token.clone()],
+            vec![format!("bearer {token}")],
+            vec![format!("{good}x")],
+            vec![format!("Bearer {}", &token[1..])],
+            vec![good.clone(), good.clone()],
+        ] {
+            assert_eq!(status(refused).await, StatusCode::UNAUTHORIZED);
+        }
     }
 }
 

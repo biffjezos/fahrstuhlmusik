@@ -1,0 +1,7 @@
+# The exact compiler CI, the pages build and the server image use (the image
+# names it again in `backend/Dockerfile`).
+[toolchain]
+channel = "1.97.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown"]

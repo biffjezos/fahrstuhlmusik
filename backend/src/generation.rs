@@ -7,7 +7,9 @@
 //! runs. If nobody fetches it any more, it stops and frees the GPU.
 use crate::{
     capabilities::{self, Work},
-    http::{api_error, require_token},
+    http::api_error,
+    jobs::{Kind, Run},
+    model_store,
     neural_artifact::{self, safe_id},
     training::replace,
     transformer::{self, GpuLease},
@@ -16,30 +18,29 @@ use crate::{
 use anyhow::{anyhow, Context, Result};
 use axum::{
     extract::{rejection::JsonRejection, Path, State},
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
-use hmmly_audio::{encodec::Joiner, wav, Planar};
+use fahrstuhlmusik_song::{render, stereo, wav_bytes, Report, DEFAULT_TOP_K};
+use hmmly_audio::Planar;
 use hmmly_compute_cuda::CudaRuntime;
 use hmmly_ml_audio::{
     artifact::{self, MusicTransformer},
-    codec::{EncodecDecoder, SEGMENT_FRAMES},
-    config::CODEBOOKS,
-    generate::{generate, Engine, GenerateOptions, MAX_SECONDS, MAX_TEMPERATURE, MIN_TEMPERATURE},
+    codec::EncodecDecoder,
+    generate::{Engine, GenerateOptions, MAX_SECONDS, MAX_TEMPERATURE, MIN_TEMPERATURE},
     model::Frame,
 };
 use hmmly_ml_audio_cuda::CudaEncodecDecoder;
 use hmmly_ml_audio_cuda::{CudaEngine, Matmul};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{
     fs,
     io::{BufReader, Write},
     ops::ControlFlow,
     path::{Path as FsPath, PathBuf},
-    sync::atomic::AtomicBool,
     time::{Duration, Instant},
 };
 
@@ -48,19 +49,16 @@ use std::{
 const AHEAD: usize = 60;
 /// A continuous song that nobody has fetched from for this long is stopped.
 const IDLE: Duration = Duration::from_secs(600);
-const SAMPLE_RATE: u32 = 48_000;
-/// The most frequent tokens to sample from, when the client names none.
-const DEFAULT_TOP_K: usize = 250;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/models/transformer/generate", post(start))
         .route(
-            "/models/transformer/generation-jobs/:job_id",
+            "/models/transformer/generation-jobs/{job_id}",
             get(status).post(cancel),
         )
         .route(
-            "/models/transformer/generation-jobs/:job_id/segments/:index",
+            "/models/transformer/generation-jobs/{job_id}/segments/{index}",
             get(segment),
         )
 }
@@ -78,12 +76,12 @@ struct Output {
     started: Instant,
     waited: Duration,
     matmul: &'static str,
+    run: Run,
 }
 
 impl Output {
     fn write(&mut self, audio: &Planar) -> Result<()> {
-        let mut bytes = Vec::new();
-        wav::write(&mut bytes, audio, SAMPLE_RATE, wav::SampleFormat::Pcm16)?;
+        let bytes = wav_bytes(audio)?;
         let path = self
             .directory
             .join(format!("segment-{}.wav", self.segments));
@@ -93,25 +91,39 @@ impl Output {
         Ok(())
     }
 
-    fn status(&self, state: &str, seed: u64, error: Option<String>) -> Result<()> {
-        let seconds = self.samples as f64 / f64::from(SAMPLE_RATE);
-        let busy = self
-            .started
-            .elapsed()
-            .saturating_sub(self.waited)
-            .as_secs_f64();
-        let rate = |amount: f64| (self.frames > 0 && busy > 0.0).then(|| amount / busy);
-        transformer::write_json(
-            &self.directory.join("status.json"),
-            &json!({
-                "state": state, "seed": seed, "segments": self.segments,
-                "seconds": seconds, "error": error, "frames": self.frames,
-                "elapsed_seconds": self.started.elapsed().as_secs_f64(),
-                "tokens_per_second": rate((self.frames * CODEBOOKS) as f64),
-                "realtime_factor": rate(seconds),
-                "matmul": self.matmul,
-            }),
-        )
+    fn record(&self, state: &str, seed: u64, error: Option<String>) -> Value {
+        let report = Report::new(
+            self.frames,
+            self.samples,
+            self.started.elapsed(),
+            self.waited,
+        );
+        json!({
+            "state": state, "seed": seed, "segments": self.segments,
+            "seconds": report.seconds, "error": error, "frames": report.frames,
+            "elapsed_seconds": report.elapsed_seconds,
+            "tokens_per_second": report.tokens_per_second,
+            "realtime_factor": report.realtime_factor,
+            "matmul": self.matmul,
+        })
+    }
+
+    fn status(&self, seed: u64) -> Result<()> {
+        self.run
+            .report(self.segments as u64, self.record("running", seed, None))
+    }
+
+    /// Record how the song ended.
+    fn finish(&self, seed: u64, result: Result<()>) -> Result<()> {
+        match result {
+            Ok(()) => {
+                self.status(seed)?;
+                self.run.complete()
+            }
+            Err(error) => self
+                .run
+                .fail(self.record("failed", seed, Some(format!("{error:#}")))),
+        }
     }
 
     /// How many segments the client has fetched.
@@ -126,12 +138,12 @@ impl Output {
     fn keep_pace(&mut self) -> Result<()> {
         let began = Instant::now();
         let mut seen = (self.fetched(), Instant::now());
-        while !self.cancel_requested() && self.segments >= self.fetched() + self.ahead {
+        while !self.run.cancelled() && self.segments >= self.fetched() + self.ahead {
             let fetched = self.fetched();
             if fetched != seen.0 {
                 seen = (fetched, Instant::now());
             } else if seen.1.elapsed() > self.idle {
-                fs::write(self.directory.join("cancel"), b"abandoned")?;
+                self.abandon()?;
             }
             std::thread::sleep(Duration::from_millis(20).min(self.idle));
         }
@@ -142,8 +154,9 @@ impl Output {
         Ok(())
     }
 
-    fn cancel_requested(&self) -> bool {
-        self.directory.join("cancel").exists()
+    /// Nobody listens any more.
+    fn abandon(&self) -> Result<()> {
+        self.run.cancel()
     }
 }
 
@@ -154,43 +167,30 @@ fn produce(
     options: GenerateOptions,
     output: &mut Output,
 ) -> Result<()> {
-    let mut joiner = Joiner::new(engine.model().decode_scale())?;
-    let mut waiting: Vec<Frame> = Vec::new();
-    let mut failure = None;
     output.started = Instant::now();
-    let cancel = AtomicBool::new(false);
-    generate(engine, options, &cancel, |frames| {
-        waiting.extend_from_slice(frames);
-        let step = (|| -> Result<()> {
-            while waiting.len() >= SEGMENT_FRAMES && !output.cancel_requested() {
-                let segment: Vec<Frame> = waiting.drain(..SEGMENT_FRAMES).collect();
-                let audio = joiner.push(&decode(&segment)?)?;
-                output.write(&audio)?;
-                output.frames += SEGMENT_FRAMES;
-                output.status("running", options.seed, None)?;
+    let watched = output.run.watch();
+    render(
+        engine,
+        decode,
+        options,
+        || watched.cancelled(),
+        |audio, frames| {
+            output.write(audio)?;
+            output.frames = frames;
+            // The closing piece comes after the job's last report.
+            if !output.run.cancelled() {
+                output.status(options.seed)?;
                 if options.seconds == 0 {
                     output.keep_pace()?;
                 }
             }
-            Ok(())
-        })();
-        match step {
-            Ok(()) if !output.cancel_requested() => ControlFlow::Continue(()),
-            Ok(()) => ControlFlow::Break(()),
-            Err(error) => {
-                failure = Some(error);
+            Ok(if output.run.cancelled() {
                 ControlFlow::Break(())
-            }
-        }
-    })?;
-    if let Some(error) = failure {
-        return Err(error);
-    }
-    let tail = joiner.finish()?;
-    if tail.frames() > 0 {
-        output.write(&tail)?;
-    }
-    Ok(())
+            } else {
+                ControlFlow::Continue(())
+            })
+        },
+    )
 }
 
 fn encodec_weights() -> PathBuf {
@@ -209,16 +209,13 @@ fn run(model_path: &FsPath, options: GenerateOptions, output: &mut Output) -> Re
         fs::File::open(encodec_weights()).context("Cannot open the EnCodec weights.")?,
     ))?;
     let runtime = CudaRuntime::new(0)?;
-    let decoder = CudaEncodecDecoder::new(&runtime, &decoder)?;
     let matmul = Matmul::best(&runtime)?;
+    let decoder = CudaEncodecDecoder::with_matmul(&runtime, &decoder, matmul)?;
     output.matmul = matmul.name();
     let mut engine = CudaEngine::with_matmul(&runtime, &model, matmul)?;
     produce(
         &mut engine,
-        |frames| {
-            let [left, right] = decoder.decode_segment(frames)?;
-            Ok(Planar::from_channels(vec![left, right])?)
-        },
+        |frames| stereo(decoder.decode_segment(frames)?),
         options,
         output,
     )
@@ -267,10 +264,8 @@ fn jobs_dir(state: &AppState) -> PathBuf {
 
 async fn start(
     State(s): State<AppState>,
-    headers: HeaderMap,
     payload: std::result::Result<Json<GenerateRequest>, JsonRejection>,
 ) -> Response {
-    require_token!(s, headers);
     let request = match payload {
         Ok(Json(value)) => value,
         Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", error.to_string()),
@@ -288,12 +283,10 @@ async fn start(
     if !safe_id(&request.model_id) {
         return transformer::invalid_id();
     }
-    let model_path = s
-        .dataset_dir
-        .join("models")
-        .join("transformer")
-        .join(&request.model_id)
-        .join("weights.safetensors");
+    let model_path = match model_store::file(&s.dataset_dir, &request.model_id) {
+        Ok(path) => path,
+        Err(_) => return transformer::invalid_id(),
+    };
     let artifact = model_path.clone();
     let checked = tokio::task::spawn_blocking(move || {
         let manifest = neural_artifact::validate(&artifact, None)?;
@@ -326,40 +319,46 @@ async fn start(
     };
     let jobs = jobs_dir(&s);
     let job_id = transformer::new_id("song");
-    let mut output = Output {
-        directory: jobs.join(&job_id),
-        segments: 0,
-        samples: 0,
-        ahead: AHEAD,
-        idle: IDLE,
-        frames: 0,
-        started: Instant::now(),
-        waited: Duration::ZERO,
-        matmul: "",
-    };
     // Only the newest song is kept; the client saves what it wants to keep.
-    let prepared = (|| -> Result<()> {
+    let prepared = (|| -> Result<Output> {
         if jobs.exists() {
             fs::remove_dir_all(&jobs)?;
         }
-        fs::create_dir_all(&output.directory)?;
-        output.status("running", options.seed, None)
+        let directory = jobs.join(&job_id);
+        fs::create_dir_all(&directory)?;
+        let run = s
+            .jobs
+            .start(Kind::Song, &job_id, json!({"seed": options.seed}))?;
+        let output = Output {
+            directory,
+            segments: 0,
+            samples: 0,
+            ahead: AHEAD,
+            idle: IDLE,
+            frames: 0,
+            started: Instant::now(),
+            waited: Duration::ZERO,
+            matmul: "",
+            run,
+        };
+        output.run.begin()?;
+        output.status(options.seed)?;
+        Ok(output)
     })();
-    if let Err(error) = prepared {
-        return api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "GENERATION_JOB_CREATE_FAILED",
-            format!("{error:#}"),
-        );
-    }
+    let mut output = match prepared {
+        Ok(output) => output,
+        Err(error) => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "GENERATION_JOB_CREATE_FAILED",
+                format!("{error:#}"),
+            )
+        }
+    };
     tokio::task::spawn_blocking(move || {
         let _lease = lease;
         let result = run(&model_path, options, &mut output);
-        let recorded = match result {
-            Ok(()) if output.cancel_requested() => output.status("cancelled", options.seed, None),
-            Ok(()) => output.status("completed", options.seed, None),
-            Err(error) => output.status("failed", options.seed, Some(format!("{error:#}"))),
-        };
+        let recorded = output.finish(options.seed, result);
         if let Err(error) = recorded {
             eprintln!("Cannot record the generation result: {error:#}");
         }
@@ -375,43 +374,28 @@ fn job_dir(state: &AppState, job_id: &str) -> Option<PathBuf> {
     safe_id(job_id).then(|| jobs_dir(state).join(job_id))
 }
 
-async fn status(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Path(job_id): Path<String>,
-) -> Response {
-    require_token!(s, headers);
+async fn status(State(s): State<AppState>, Path(job_id): Path<String>) -> Response {
     let Some(directory) = job_dir(&s, &job_id) else {
         return transformer::invalid_id();
     };
-    match transformer::job_status(&directory) {
-        Some(status) => Json(status).into_response(),
-        None => api_error(
-            StatusCode::NOT_FOUND,
-            "JOB_NOT_FOUND",
-            "Job does not exist.",
-        ),
+    // Its audio goes when the next song starts.
+    if !directory.is_dir() {
+        return transformer::job_not_found();
     }
+    transformer::job_status(&s, Kind::Song, &job_id)
 }
 
-async fn cancel(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Path(job_id): Path<String>,
-) -> Response {
-    require_token!(s, headers);
-    let Some(directory) = job_dir(&s, &job_id) else {
+async fn cancel(State(s): State<AppState>, Path(job_id): Path<String>) -> Response {
+    if !safe_id(&job_id) {
         return transformer::invalid_id();
-    };
-    transformer::request_cancel(&directory)
+    }
+    transformer::cancel_job(&s, Kind::Song, &job_id)
 }
 
 async fn segment(
     State(s): State<AppState>,
-    headers: HeaderMap,
     Path((job_id, index)): Path<(String, u32)>,
 ) -> Response {
-    require_token!(s, headers);
     let Some(directory) = job_dir(&s, &job_id) else {
         return transformer::invalid_id();
     };
@@ -429,6 +413,7 @@ mod tests {
     use super::*;
     use crate::generator_architecture::GeneratorConfig;
     use hmmly_audio::encodec::STRIDE;
+    use hmmly_ml_audio::codec::SEGMENT_FRAMES;
     use hmmly_ml_audio::generate::CpuEngine;
 
     fn segment(seed: u64) -> Planar {
@@ -453,7 +438,7 @@ mod tests {
             context_frames: 300,
             chunk_frames: 100,
             memory_tokens: 8,
-            ..GeneratorConfig::default()
+            ..GeneratorConfig::example()
         };
         let receipt = neural_artifact::initialize(&root, "tiny", config, 3).unwrap();
         let model = load_model(FsPath::new(&receipt.artifact_path)).unwrap();
@@ -463,6 +448,7 @@ mod tests {
             top_k: 50,
             seed: 9,
         };
+        let jobs = crate::jobs::test_jobs(&root.join("store"));
         let mut output = Output {
             directory: root.join("job"),
             segments: 0,
@@ -473,7 +459,9 @@ mod tests {
             started: Instant::now(),
             waited: Duration::ZERO,
             matmul: "",
+            run: jobs.start(Kind::Song, "s", json!({})).unwrap(),
         };
+        output.run.begin().unwrap();
         fs::create_dir_all(&output.directory).unwrap();
         produce(
             &mut CpuEngine::new(&model),
@@ -491,7 +479,7 @@ mod tests {
         assert!(fs::read(output.directory.join("segment-0.wav"))
             .unwrap()
             .starts_with(b"RIFF"));
-        fs::write(output.directory.join("cancel"), b"").unwrap();
+        output.run.cancel().unwrap();
         let written = output.segments;
         produce(
             &mut CpuEngine::new(&model),
@@ -504,7 +492,8 @@ mod tests {
 
         // Continuous: it goes on as long as it is listened to, keeping only
         // the newest segments, and stops once nobody fetches any more.
-        fs::remove_file(output.directory.join("cancel")).unwrap();
+        output.run = jobs.start(Kind::Song, "s", json!({})).unwrap();
+        output.run.begin().unwrap();
         let endless = GenerateOptions {
             seconds: 0,
             ..options
@@ -524,7 +513,7 @@ mod tests {
             &mut output,
         )
         .unwrap();
-        assert!(output.segments > 10 && output.cancel_requested());
+        assert!(output.segments > 10 && output.run.cancelled());
         assert!(!output.directory.join("segment-0.wav").exists());
         assert!(output
             .directory

@@ -4,20 +4,26 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-axum = { version = "0.7", features = ["macros"] }
+axum = { version = "0.8", features = ["macros"] }
 tokio = { version = "1", features = ["full"] }
-tower-http = { version = "0.5", features = ["cors", "limit"] }
+tower-http = { version = "0.6", features = ["cors", "limit"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 futures-util = "0.3"
+futures-executor = "0.3"
 sha2 = "0.10"
 subtle = "2.6"
 safetensors = "0.8"
 anyhow = "1"
+async-trait = "0.1"
+fahrstuhlmusik-song = { path = "../crates/song" }
 hound = "3.5"
-hmmly-ml-audio = { git = "https://github.com/biffjezos/hmmly-ml", rev = "30ea0be69e192e655d3b87a30ee2d8f3d9b0b98c" }
-hmmly-ml-audio-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "30ea0be69e192e655d3b87a30ee2d8f3d9b0b98c" }
-hmmly-compute-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "30ea0be69e192e655d3b87a30ee2d8f3d9b0b98c" }
+hmmly-ml-audio = { git = "https://github.com/biffjezos/hmmly-ml", rev = "4121b1a139eb20f998061b4c606dc8455c451efe" }
+hmmly-ml-server = { git = "https://github.com/biffjezos/hmmly-ml", rev = "4121b1a139eb20f998061b4c606dc8455c451efe" }
+hmmly-ml-session = { git = "https://github.com/biffjezos/hmmly-ml", rev = "4121b1a139eb20f998061b4c606dc8455c451efe" }
+hmmly-ml-store-sqlite = { git = "https://github.com/biffjezos/hmmly-ml", rev = "4121b1a139eb20f998061b4c606dc8455c451efe" }
+hmmly-ml-audio-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "4121b1a139eb20f998061b4c606dc8455c451efe" }
+hmmly-compute-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "4121b1a139eb20f998061b4c606dc8455c451efe" }
 hmmly-audio = { git = "https://github.com/biffjezos/hmmly-media", rev = "372472585c42cd9543f9ccd9a23ae81731912562", features = ["decode"] }
 
 cudarc = {
@@ -31,3 +37,6 @@ cudarc = {
         "dynamic-loading"
     ]
 }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

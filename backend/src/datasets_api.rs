@@ -2,7 +2,7 @@
 use crate::{
     codec_evaluation, dataset_ingest,
     dataset_manifest::{self, DatasetManifest},
-    http::{api_error, require_token},
+    http::api_error,
     transformer, AppState,
 };
 use axum::{
@@ -19,38 +19,38 @@ use std::sync::Arc;
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/datasets/validate", post(validate_dataset_manifest))
-        .route("/datasets/:dataset_id", delete(delete_dataset))
-        .route("/datasets/:dataset_id/status", get(dataset_status))
+        .route("/datasets/{dataset_id}", delete(delete_dataset))
+        .route("/datasets/{dataset_id}/status", get(dataset_status))
         .route(
-            "/datasets/:dataset_id/splits/assign",
+            "/datasets/{dataset_id}/splits/assign",
             post(assign_dataset_splits),
         )
         .route(
-            "/datasets/:dataset_id/metadata/parse-filenames",
+            "/datasets/{dataset_id}/metadata/parse-filenames",
             post(parse_dataset_filenames),
         )
         .route(
-            "/datasets/:dataset_id/codec-evaluation/run",
+            "/datasets/{dataset_id}/codec-evaluation/run",
             post(evaluate_dataset_codecs),
         )
         .route(
-            "/datasets/:dataset_id/items/:item_id/availability",
+            "/datasets/{dataset_id}/items/{item_id}/availability",
             get(dataset_item_availability),
         )
         .route(
-            "/datasets/:dataset_id/items/:item_id/uploads",
+            "/datasets/{dataset_id}/items/{item_id}/uploads",
             post(create_dataset_upload),
         )
         .route(
-            "/datasets/:dataset_id/items/:item_id/uploads/:upload_id",
+            "/datasets/{dataset_id}/items/{item_id}/uploads/{upload_id}",
             get(dataset_upload_progress),
         )
         .route(
-            "/datasets/:dataset_id/items/:item_id/uploads/:upload_id/chunks",
+            "/datasets/{dataset_id}/items/{item_id}/uploads/{upload_id}/chunks",
             put(append_dataset_upload_chunk),
         )
         .route(
-            "/datasets/:dataset_id/items/:item_id/uploads/:upload_id/complete",
+            "/datasets/{dataset_id}/items/{item_id}/uploads/{upload_id}/complete",
             post(finalize_dataset_upload),
         )
 }
@@ -75,10 +75,8 @@ pub(crate) struct AssignDatasetSplitsRequest {
 
 async fn validate_dataset_manifest(
     State(s): State<AppState>,
-    headers: HeaderMap,
     payload: std::result::Result<Json<DatasetManifest>, JsonRejection>,
 ) -> Response {
-    require_token!(s, headers);
     let _guard = s.dataset_lock.clone().read_owned().await;
     let Json(mut manifest) = match payload {
         Ok(value) => value,
@@ -134,11 +132,9 @@ async fn validate_dataset_manifest(
 
 async fn parse_dataset_filenames(
     State(s): State<AppState>,
-    headers: HeaderMap,
     Path(dataset_id): Path<String>,
     payload: std::result::Result<Json<ParseFilenameMetadataRequest>, JsonRejection>,
 ) -> Response {
-    require_token!(s, headers);
     let _guard = s.dataset_lock.clone().read_owned().await;
     let Json(request) = match payload {
         Ok(value) => value,
@@ -226,11 +222,9 @@ async fn parse_dataset_filenames(
 
 async fn assign_dataset_splits(
     State(s): State<AppState>,
-    headers: HeaderMap,
     Path(dataset_id): Path<String>,
     payload: std::result::Result<Json<AssignDatasetSplitsRequest>, JsonRejection>,
 ) -> Response {
-    require_token!(s, headers);
     let guard = Arc::new(s.dataset_lock.clone().read_owned().await);
     let Json(request) = match payload {
         Ok(value) => value,
@@ -325,12 +319,7 @@ async fn assign_dataset_splits(
     })).into_response()
 }
 
-async fn dataset_status(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Path(dataset_id): Path<String>,
-) -> Response {
-    require_token!(s, headers);
+async fn dataset_status(State(s): State<AppState>, Path(dataset_id): Path<String>) -> Response {
     match dataset_ingest::dataset_status(&s.dataset_dir, &dataset_id).await {
         Ok(status) => Json(status).into_response(),
         Err(error) => api_error(
@@ -343,10 +332,8 @@ async fn dataset_status(
 
 async fn evaluate_dataset_codecs(
     State(s): State<AppState>,
-    headers: HeaderMap,
     Path(dataset_id): Path<String>,
 ) -> Response {
-    require_token!(s, headers);
     let guard = Arc::new(s.dataset_lock.clone().read_owned().await);
     let manifest = match dataset_ingest::load_manifest(&s.dataset_dir, &dataset_id).await {
         Ok(value) => value,
@@ -379,12 +366,7 @@ async fn evaluate_dataset_codecs(
     }
 }
 
-async fn delete_dataset(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Path(dataset_id): Path<String>,
-) -> Response {
-    require_token!(s, headers);
+async fn delete_dataset(State(s): State<AppState>, Path(dataset_id): Path<String>) -> Response {
     let Ok(guard) = s.dataset_lock.clone().try_write_owned() else {
         return api_error(
             StatusCode::CONFLICT,
@@ -429,10 +411,8 @@ async fn delete_dataset(
 
 async fn dataset_item_availability(
     State(s): State<AppState>,
-    headers: HeaderMap,
     Path((dataset_id, item_id)): Path<(String, String)>,
 ) -> Response {
-    require_token!(s, headers);
     let _guard = s.dataset_lock.clone().read_owned().await;
     let item = match dataset_ingest::load_manifest_item(&s.dataset_dir, &dataset_id, &item_id).await
     {
@@ -461,10 +441,8 @@ async fn dataset_item_availability(
 
 async fn create_dataset_upload(
     State(s): State<AppState>,
-    headers: HeaderMap,
     Path((dataset_id, item_id)): Path<(String, String)>,
 ) -> Response {
-    require_token!(s, headers);
     let _guard = s.dataset_lock.clone().read_owned().await;
     let item = match dataset_ingest::load_manifest_item(&s.dataset_dir, &dataset_id, &item_id).await
     {
@@ -489,10 +467,8 @@ async fn create_dataset_upload(
 
 async fn dataset_upload_progress(
     State(s): State<AppState>,
-    headers: HeaderMap,
     Path((dataset_id, item_id, upload_id)): Path<(String, String, String)>,
 ) -> Response {
-    require_token!(s, headers);
     match dataset_ingest::upload_progress(&s.dataset_dir, &dataset_id, &item_id, &upload_id).await {
         Ok(progress) => Json(progress).into_response(),
         Err(error) => api_error(
@@ -509,7 +485,6 @@ async fn append_dataset_upload_chunk(
     Path((dataset_id, item_id, upload_id)): Path<(String, String, String)>,
     body: Body,
 ) -> Response {
-    require_token!(s, headers);
     let _guard = s.dataset_lock.clone().read_owned().await;
     let offset = match headers
         .get("upload-offset")
@@ -564,10 +539,8 @@ async fn append_dataset_upload_chunk(
 
 async fn finalize_dataset_upload(
     State(s): State<AppState>,
-    headers: HeaderMap,
     Path((dataset_id, item_id, upload_id)): Path<(String, String, String)>,
 ) -> Response {
-    require_token!(s, headers);
     let _guard = s.dataset_lock.clone().read_owned().await;
     let item = match dataset_ingest::load_manifest_item(&s.dataset_dir, &dataset_id, &item_id).await
     {

@@ -3,15 +3,19 @@
 # --- Builder stage ---
 # The CUDA image is built for x86-64 hosts only.
 ARG PLATFORM=linux/amd64
-FROM --platform=$PLATFORM rust:1-bookworm AS builder
+FROM --platform=$PLATFORM rust:1.97.0-bookworm AS builder
 
+# The build context is the repository root: the server is one member of the
+# workspace, and Cargo needs every member's files.
 WORKDIR /src
 
-COPY Cargo.* ./
-COPY src ./src
+COPY Cargo.toml ./
+COPY backend ./backend
+COPY crates ./crates
+COPY frontend/wasm ./frontend/wasm
 
 RUN cargo generate-lockfile \
-    && cargo build --release --locked \
+    && cargo build --release --locked -p fahrstuhlmusik-backend \
     && file target/release/fahrstuhlmusik-backend
 
 # --- Runtime stage ---
@@ -34,7 +38,7 @@ RUN curl -fsSL -o /usr/local/bin/cloudflared \
 WORKDIR /app
 
 COPY --from=builder /src/target/release/fahrstuhlmusik-backend /app/fahrstuhlmusik-backend
-COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY backend/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 # The EnCodec weights that hmmly-ml accepts, pinned by digest.
 ADD --checksum=sha256:47a15ffbaf7bb76176d0833e10590de0a8988a7848748608cefc36a1c88adfdc --chmod=644 \

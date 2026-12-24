@@ -1,14 +1,24 @@
 // The one authorized backend request and browser download, shared by the pages' scripts.
-export function connection() {
-  const base = (sessionStorage.getItem("backendUrl") || "").replace(/\/+$/, "");
-  const token = sessionStorage.getItem("backendToken") || "";
+// Where the address and token of the two servers are kept. Without a
+// generation server of its own, generation uses the training server.
+export const SERVERS = {
+  train: { url: "backendUrl", token: "backendToken", name: "training server" },
+  generate: { url: "generationUrl", token: "generationToken", name: "generation server" },
+};
+
+export const separate = () => !!sessionStorage.getItem(SERVERS.generate.url);
+
+export function connection(server = "train") {
+  const keys = SERVERS[server === "generate" && !separate() ? "train" : server];
+  const base = (sessionStorage.getItem(keys.url) || "").replace(/\/+$/, "");
+  const token = sessionStorage.getItem(keys.token) || "";
   if (!base) throw new Error("Add your backend URL in Settings first.");
   return { base, token };
 }
 
 // JSON responses are returned parsed; anything else as the Response.
-export async function request(path, options = {}) {
-  const { base, token } = connection();
+export async function request(path, { server = "train", ...options } = {}) {
+  const { base, token } = connection(server);
   const headers = new Headers(options.headers || {});
   if (token) headers.set("Authorization", `Bearer ${token}`);
   if (options.json !== undefined) {

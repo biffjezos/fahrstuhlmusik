@@ -4,7 +4,7 @@ This guide covers **training a model only**. Music generation is not part of thi
 
 ## 1. Deploy the GPU backend on Vast.ai
 
-1. Build and publish the backend image from the repository's backend Dockerfile. Use the tag `build-<short commit ID>` of the successful "Build and publish" run; the app and `/health` show the same ID.
+1. Build and publish the backend image from the repository's backend Dockerfile. Use the tag `build-<short commit ID>` of the successful "Build and publish" run; the app and `/healthz` show the same ID.
 2. Create a Vast.ai template using that image.
 3. Attach persistent storage and mount it at `/app/data`. This is where datasets, model artifacts, tokenized audio, jobs and checkpoints are stored.
 4. Select an NVIDIA CUDA-capable GPU. The server and codec/training workers are GPU-only; a CPU-only instance is not supported.
@@ -12,7 +12,7 @@ This guide covers **training a model only**. Music generation is not part of thi
    - `PORT=8080`
    - `DATA_DIR=/app/data`
    - `API_TOKEN`: a random secret of at least 32 characters (for example from `openssl rand -hex 32`). The server does not start without it.
-   - `ALLOWED_ORIGIN`: the exact GitHub Pages origin, without a path or trailing slash.
+   - `ALLOWED_ORIGINS`: the exact GitHub Pages origin, without a path or trailing slash.
    - `CLOUDFLARE_TUNNEL=quick` when using the temporary Cloudflare URL.
 6. Start the instance and copy the `https://…trycloudflare.com` address printed in its log.
 
@@ -22,17 +22,17 @@ Do not use your Vast.ai account API key as `API_TOKEN`.
 
 1. Open the deployed Fahrstuhlmusik frontend and go to **Settings**.
 2. Enter the Cloudflare backend URL and the same `API_TOKEN` configured on Vast.
-3. There is no save button: the app saves a field when you leave it and tests the connection. If the test fails, the message says why; check the URL, token, `ALLOWED_ORIGIN` and that the instance is running.
+3. There is no save button: the app saves a field when you leave it and tests the connection. If the test fails, the message says why; check the URL, token, `ALLOWED_ORIGINS` and that the instance is running.
 
 ## 3. Choose recordings
 
 1. On **Train**, select multiple MP3, M4A, WAV, FLAC, OGG, MP4 or M4V files.
 2. The browser reads them at once. For MP4/M4V only the audio track is used; the video is not uploaded. If a file cannot be decoded the app says so; remove it, or use a browser that supports its format.
-3. Name the model and pick a **model size**. The server reads its GPU and disables sizes that do not fit. The memory figures are estimates. `tiny` (about 30 MB) is the quickest to train, `base` (about 500 MB) is the full model.
+3. Name the model and, for a new one, enter its size: layers, hidden size, attention heads, feed-forward size, context and chunk in frames (150 per second), and memory tokens. No size is built in. The server refuses a model that does not fit its GPU; the memory figures are estimates. For comparison, 4 layers, hidden size 256, 4 heads, feed-forward 1024, context 900, chunk 300 and 32 memory tokens is about 30 MB; 12, 768, 12, 3072, 4500, 300 and 256 is about 500 MB.
 4. Set epochs, learning rate and **save a checkpoint every N steps**.
 5. Confirm that you have permission to use every recording for model training.
 
-Under **Advanced** you can edit the dataset manifest (provenance, rights, artist IDs, splits), set the seed, check a model file and delete the dataset. Model files are imported and exported under **Model Library**. Filenames in the form `Artist - Track.ext` are read for the artist. The dataset needs at least three independent artist or audio groups.
+Under **Advanced** you can edit the dataset manifest (provenance, rights, artist IDs, splits), set the seed and delete the dataset. Under **Model Library** every model, of any type, can be exported, copied and deleted, and a `.safetensors` model file can be imported. Filenames in the form `Artist - Track.ext` are read for the artist. The dataset needs at least three independent artist or audio groups.
 
 ## 4. Train
 
@@ -47,7 +47,7 @@ To add tracks later, choose them on **Train** and press **Train** again.
 ## 6. Publish a model
 
 ```sh
-cargo run --release --manifest-path backend/Cargo.toml -- add-model ~/Downloads/model.safetensors "Display name"
+cargo run --release --manifest-path backend/Cargo.toml -- add-model ~/Downloads/model.safetensors
 ```
 
 Run it from the repository root; it needs no GPU. Commit and push the `models` folder to `main`. The app lists it under **Model Library → Published models**. Published files in a public repository can be downloaded by anyone.

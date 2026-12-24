@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, 'feature/**', 'feat/**']
+    branches: [main, 'feature/**', 'feat/**', 'claude/**']
 
 permissions:
   contents: read
@@ -14,19 +14,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
-        with:
-          toolchain: stable
-          components: clippy, rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Check formatting
         run: cargo fmt --all --check
       - name: Lint backend with Clippy
-        run: cargo clippy --manifest-path backend/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy -p fahrstuhlmusik-backend -p fahrstuhlmusik-song --all-targets -- -D warnings
       - name: No panicking calls outside tests
         run: cargo clippy --workspace -- -D warnings -D clippy::unwrap_used -D clippy::expect_used -D clippy::indexing_slicing
       - name: Test backend
-        run: cargo test --manifest-path backend/Cargo.toml
+        run: cargo test -p fahrstuhlmusik-backend -p fahrstuhlmusik-song
 
   frontend:
     name: Frontend syntax
@@ -42,9 +38,9 @@ jobs:
       - name: Model library index
         run: |
           dir=$(mktemp -d)
-          printf AB > "$dir/a.safetensors.part00"; printf C > "$dir/a.safetensors.part01"; printf '{}' > "$dir/b.json"
+          printf AB > "$dir/a.safetensors.part00"; printf C > "$dir/a.safetensors.part01"; printf D > "$dir/b.safetensors"
           .github/model-index.sh "$dir" https://example.test > index.json
-          test "$(jq -c '[.models[] | [.id, .trainer, .bytes, (.parts | length)]]' index.json)" = '[["a","transformer",3,2],["b","spectral",2,1]]'
+          test "$(jq -c '[.models[] | [.id, .bytes, (.parts | length)]]' index.json)" = '[["a",3,2],["b",1,1]]'
           test "$(jq -r '.models[0].sha256' index.json)" = "$(printf ABC | sha256sum | cut -d' ' -f1)"
           .github/model-index.sh models https://example.test
       - name: Install the frontend linters
@@ -59,22 +55,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
-        with:
-          toolchain: stable
-          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Lint frontend WASM with Clippy
-        run: cargo clippy --manifest-path frontend/wasm/audio-preprocessor/Cargo.toml --target wasm32-unknown-unknown --all-targets -- -D warnings
+        run: cargo clippy -p audio-preprocessor -p song-wasm --target wasm32-unknown-unknown --all-targets -- -D warnings
 
   audit:
     name: Dependency audit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
-        with:
-          toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Check dependencies against the RustSec advisories
         run: |

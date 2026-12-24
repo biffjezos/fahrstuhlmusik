@@ -1,10 +1,23 @@
 //! The Spectral model: its weights, preprocessing and runtime.
-use crate::{model_registry::ModelType, spectral_gpu::GpuEngine};
+use crate::spectral_gpu::GpuEngine;
 use anyhow::{anyhow, Result};
+use safetensors::{tensor::TensorView, Dtype, SafeTensors};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
-#[derive(Clone, Serialize, Deserialize)]
+/// Names a Spectral model file's manifest in its Safetensors metadata.
+pub(crate) const MANIFEST_KEY: &str = "fahrstuhl_spectral";
+pub(crate) const SAMPLE_RATE: u32 = 22050;
+
+#[derive(Serialize, Deserialize)]
+struct Manifest {
+    model_id: String,
+    version: u64,
+    bins: usize,
+    frames_learned: usize,
+}
+
+#[derive(Clone)]
 pub(crate) struct Model {
     pub(crate) version: u64,
     pub(crate) bins: usize,
@@ -35,7 +48,7 @@ impl PreprocessingConfig {
     fn validate(&self) -> Result<()> {
         // The current spectral synthesis kernel emits 22.05 kHz audio and
         // derives its hop from NFFT/4. Reject configurations it cannot honor.
-        if self.sample_rate != 22050
+        if self.sample_rate != SAMPLE_RATE
             || !(256..=4096).contains(&self.fft_size)
             || !self.fft_size.is_power_of_two()
             || self.hop_size != self.fft_size / 4
@@ -44,27 +57,6 @@ impl PreprocessingConfig {
         }
         Ok(())
     }
-}
-
-/// Model-specific execution contract. Each model family owns its weight schema,
-/// validation, training and generation implementation; HTTP handlers only
-/// dispatch through this interface. New model families can be added without
-/// adding model-specific branches to the request handlers.
-pub(crate) trait ModelRuntime: Send + Sync {
-    fn model_type(&self) -> ModelType;
-    fn sample_rate(&self) -> u32;
-    fn validate_weights(&self, weights: &serde_json::Value) -> Result<()>;
-    fn validate_preprocessing(&self, config: &serde_json::Value) -> Result<()>;
-    /// The frames of a request: finite values, one frame after the other.
-    fn frames(&self, bytes: &[u8], config: &serde_json::Value) -> Result<Frames>;
-    fn train(&self, gpu: &GpuEngine, model: &mut Model, frames: &Frames) -> Result<()>;
-    fn generate(
-        &self,
-        gpu: &GpuEngine,
-        model: &Model,
-        seconds: f32,
-        temperature: f32,
-    ) -> Result<Vec<f32>>;
 }
 
 /// Spectral frames of `bins` values each.
@@ -79,26 +71,16 @@ impl Frames {
     }
 }
 
+/// Preprocessing, training and generation of the Spectral model.
 pub(crate) struct SpectralRuntime;
 
-impl ModelRuntime for SpectralRuntime {
-    fn model_type(&self) -> ModelType {
-        ModelType::Spectral
-    }
-    fn sample_rate(&self) -> u32 {
-        22050
-    }
-
-    fn validate_weights(&self, weights: &serde_json::Value) -> Result<()> {
-        Model::from_weights(weights.clone()).map(|_| ())
-    }
-
-    fn validate_preprocessing(&self, config: &serde_json::Value) -> Result<()> {
+impl SpectralRuntime {
+    pub(crate) fn validate_preprocessing(&self, config: &serde_json::Value) -> Result<()> {
         let config: PreprocessingConfig = serde_json::from_value(config.clone())?;
         config.validate()
     }
 
-    fn frames(&self, bytes: &[u8], config: &serde_json::Value) -> Result<Frames> {
+    pub(crate) fn frames(&self, bytes: &[u8], config: &serde_json::Value) -> Result<Frames> {
         let config: PreprocessingConfig = serde_json::from_value(config.clone())?;
         config.validate()?;
         let bins = config.fft_size as usize / 2 + 1;
@@ -118,7 +100,7 @@ impl ModelRuntime for SpectralRuntime {
         Ok(Frames { bins, values })
     }
 
-    fn train(&self, gpu: &GpuEngine, model: &mut Model, frames: &Frames) -> Result<()> {
+    pub(crate) fn train(&self, gpu: &GpuEngine, model: &mut Model, frames: &Frames) -> Result<()> {
         if model.bins != frames.bins {
             *model = Model {
                 bins: frames.bins,
@@ -129,7 +111,7 @@ impl ModelRuntime for SpectralRuntime {
         gpu.train(model, frames)
     }
 
-    fn generate(
+    pub(crate) fn generate(
         &self,
         gpu: &GpuEngine,
         model: &Model,
@@ -143,48 +125,81 @@ impl ModelRuntime for SpectralRuntime {
     }
 }
 
-#[derive(Clone)]
-pub(crate) struct ModelRuntimeRegistry {
-    runtimes: HashMap<ModelType, Arc<dyn ModelRuntime>>,
+fn bytes_of(values: impl Iterator<Item = f32>) -> Vec<u8> {
+    values.flat_map(f32::to_le_bytes).collect()
 }
 
-impl Default for ModelRuntimeRegistry {
-    fn default() -> Self {
-        let spectral: Arc<dyn ModelRuntime> = Arc::new(SpectralRuntime);
-        Self {
-            runtimes: HashMap::from([(spectral.model_type(), spectral)]),
-        }
+fn floats(tensors: &SafeTensors<'_>, name: &str) -> Result<Vec<f32>> {
+    let tensor = tensors.tensor(name)?;
+    if tensor.dtype() != Dtype::F32 {
+        return Err(anyhow!("Spectral model weights must be f32."));
     }
-}
-
-impl ModelRuntimeRegistry {
-    pub(crate) fn resolve(&self, model_type: ModelType) -> Result<Arc<dyn ModelRuntime>> {
-        self.runtimes.get(&model_type).cloned().ok_or_else(|| {
-            anyhow!(
-                "Model type '{}' has no registered execution runtime.",
-                model_type.as_str()
-            )
-        })
-    }
-
-    #[cfg(test)]
-    fn supports(&self, model_type: ModelType) -> bool {
-        self.runtimes.contains_key(&model_type)
-    }
+    let (values, _) = tensor.data().as_chunks::<4>();
+    Ok(values.iter().map(|v| f32::from_le_bytes(*v)).collect())
 }
 
 impl Model {
-    /// The model in the `weights` of a model file.
-    pub(crate) fn from_weights(weights: serde_json::Value) -> Result<Self> {
-        let model: Self = serde_json::from_value(weights)?;
+    pub(crate) fn parameter_count(&self) -> u64 {
+        ((self.transitions.len() + 1) * self.bins) as u64
+    }
+
+    /// The model file of this model under the name `model_id`.
+    pub(crate) fn save(&self, model_id: &str) -> Result<Vec<u8>> {
+        let manifest = Manifest {
+            model_id: model_id.to_owned(),
+            version: self.version,
+            bins: self.bins,
+            frames_learned: self.frames_learned,
+        };
+        let metadata =
+            HashMap::from([(MANIFEST_KEY.to_owned(), serde_json::to_string(&manifest)?)]);
+        let mean = bytes_of(self.mean.iter().copied());
+        let transitions = bytes_of(self.transitions.iter().flatten().copied());
+        let tensors = [
+            ("mean", TensorView::new(Dtype::F32, vec![self.bins], &mean)?),
+            (
+                "transitions",
+                TensorView::new(
+                    Dtype::F32,
+                    vec![self.transitions.len(), self.bins],
+                    &transitions,
+                )?,
+            ),
+        ];
+        Ok(safetensors::serialize(tensors, Some(metadata))?)
+    }
+
+    /// A model file's name and model.
+    pub(crate) fn load(bytes: &[u8]) -> Result<(String, Self)> {
+        let (_, header) = SafeTensors::read_metadata(bytes)?;
+        let manifest = header
+            .metadata()
+            .as_ref()
+            .and_then(|values| values.get(MANIFEST_KEY))
+            .ok_or_else(|| anyhow!("Not a Spectral model."))?;
+        let manifest: Manifest = serde_json::from_str(manifest)?;
+        if !(2..=2049).contains(&manifest.bins) {
+            return Err(anyhow!("Invalid Spectral model weights."));
+        }
+        let tensors = SafeTensors::deserialize(bytes)?;
+        let model = Self {
+            version: manifest.version,
+            bins: manifest.bins,
+            mean: floats(&tensors, "mean")?,
+            transitions: floats(&tensors, "transitions")?
+                .chunks(manifest.bins)
+                .map(<[f32]>::to_vec)
+                .collect(),
+            frames_learned: manifest.frames_learned,
+        };
         if !valid_spectral_model(&model) {
             return Err(anyhow!("Invalid Spectral model weights."));
         }
-        Ok(model)
+        Ok((manifest.model_id, model))
     }
 }
 
-pub(crate) fn valid_spectral_model(model: &Model) -> bool {
+fn valid_spectral_model(model: &Model) -> bool {
     model.bins >= 2
         && model.bins <= 2049
         && model.mean.len() == model.bins
@@ -202,29 +217,26 @@ mod model_runtime_tests {
     use serde_json::json;
 
     #[test]
-    fn runtime_registry_exposes_every_executable_model_type() {
-        let runtimes = ModelRuntimeRegistry::default();
-        assert!(runtimes.supports(ModelType::Spectral));
-        assert!(!runtimes.supports(ModelType::Transformer));
+    fn a_model_file_keeps_its_name_and_weights() {
+        let model = Model {
+            version: 2,
+            bins: 3,
+            mean: vec![0.0, 0.1, 0.2],
+            transitions: vec![vec![1.0, 2.0, 3.0]],
+            frames_learned: 5,
+        };
+        let (id, loaded) = Model::load(&model.save("name").unwrap()).unwrap();
+        assert_eq!((id.as_str(), loaded.version), ("name", 2));
         assert_eq!(
-            runtimes.resolve(ModelType::Spectral).unwrap().sample_rate(),
-            22050
+            (loaded.mean, loaded.transitions),
+            (model.mean, model.transitions)
         );
-        assert!(runtimes.resolve(ModelType::Transformer).is_err());
+        assert!(Model::load(b"unexpected").is_err());
     }
 
     #[test]
-    fn spectral_runtime_validates_opaque_weight_payloads() {
+    fn frames_must_match_the_preprocessing() {
         let runtime = SpectralRuntime;
-        let valid = json!({
-            "version": 0, "bins": 3, "mean": [0.0, 0.1, 0.2],
-            "transitions": [], "frames_learned": 0
-        });
-        assert!(runtime.validate_weights(&valid).is_ok());
-        assert!(runtime
-            .validate_weights(&json!({"unexpected": true}))
-            .is_err());
-
         let preprocessing = json!({
             "sample_rate": 22050, "fft_size": 256, "hop_size": 64
         });

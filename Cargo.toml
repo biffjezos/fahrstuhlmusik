@@ -1,7 +1,9 @@
 [workspace]
 members = [
     "backend",
+    "crates/song",
     "frontend/wasm/audio-preprocessor",
+    "frontend/wasm/song",
 ]
 resolver = "2"
 
