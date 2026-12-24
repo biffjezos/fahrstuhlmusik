@@ -1,12 +1,23 @@
 // The models on the server and the published models.
-import { blobRequest, request, save } from "./http.js?v=dev";
+import { request, save, separate, SERVERS } from "./http.js?v=dev";
 import { $, button, element, emit, on, status } from "./ui.js?v=dev";
 
 // Written at deploy from the repository's models folder.
 const DEFAULT_LIBRARY = "./models/index.json";
 
-const connected = () => !!sessionStorage.getItem("backendUrl");
+// The server whose models are listed, and the other one.
+const shown = () => (separate() ? $("libraryServer").value : "train");
+const other = () => (shown() === "train" ? "generate" : "train");
+const connected = () => !!sessionStorage.getItem(SERVERS[shown()].url);
+const api = (path, options) => request(path, { server: shown(), ...options });
 const fail = (error) => status("libraryStatus", error.message, true);
+
+// What was just done; the list reloaded after it shows this instead of a count.
+let note = "";
+function changed(message) {
+  note = message;
+  emit("modelschanged");
+}
 
 // Saving, loading, copying and deleting are the same for every model; its type
 // is only shown.
@@ -14,26 +25,36 @@ const path = (model) => `/models/${encodeURIComponent(model.model_id)}`;
 const typeName = (type) => window.Trainers.list.find((trainer) => trainer.id === type)?.name ?? type;
 const isName = (name) => /^[A-Za-z0-9_-]{1,96}$/.test(name);
 
+const modelFile = async (model) => (await api(`${path(model)}/file`)).blob();
+
 async function exportModel(model) {
-  save(await blobRequest(`${path(model)}/file`), `${model.model_id}.safetensors`);
+  save(await modelFile(model), `${model.model_id}.safetensors`);
+}
+
+// Through the browser, so that the servers need not reach each other.
+async function sendModel(model) {
+  const to = other();
+  status("libraryStatus", `Sending ${model.model_id} to the ${SERVERS[to].name}…`);
+  await upload(await modelFile(model), to);
+  changed(`${model.model_id} is on the ${SERVERS[to].name}.`);
 }
 
 async function copyModel(model) {
   const name = prompt("Name of the copy:", `${model.model_id}-copy`)?.trim();
   if (!name) return;
   if (!isName(name)) throw new Error("A name may hold letters, digits, - and _.");
-  await request(`${path(model)}/copy`, { method: "POST", json: { model_id: name } });
-  emit("modelschanged");
+  await api(`${path(model)}/copy`, { method: "POST", json: { model_id: name } });
+  changed(`Copied to ${name}.`);
 }
 
 async function deleteModel(model) {
   if (!confirm(`Delete the model "${model.model_id}" from the server?`)) return;
-  await request(path(model), { method: "DELETE" });
-  emit("modelschanged");
+  await api(path(model), { method: "DELETE" });
+  changed(`Deleted ${model.model_id}.`);
 }
 
-function upload(body) {
-  return request("/models", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body });
+function upload(body, server = shown()) {
+  return api("/models", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body, server });
 }
 
 function row(model) {
@@ -59,20 +80,26 @@ function row(model) {
     element("div", { className: "row-actions" }, [
       action("Export", exportModel, "btn-outline-custom"),
       action("Copy", copyModel),
+      ...(separate() ? [action(`Send to ${SERVERS[other()].name}`, sendModel)] : []),
       action("Delete", deleteModel, "btn-danger-quiet"),
     ]),
   ]);
 }
 
 async function refresh() {
+  $("libraryServerChoice").hidden = !separate();
   if (!connected()) return status("libraryStatus", "Connect a server in Settings first.");
   try {
-    const all = await request("/models");
-    emit("modelsloaded", all);
+    const server = shown();
+    const all = await api("/models");
+    if (server !== shown()) return;
+    // The dashboard counts the training server's models.
+    if (server === "train") emit("modelsloaded", all);
     $("modelLibraryList").replaceChildren(...all.map(row));
-    status("libraryStatus", all.length
+    status("libraryStatus", note || (all.length
       ? `${all.length} model(s).`
-      : "No models stored yet. Train a model or import a model file.");
+      : "No models stored yet. Train a model or import a model file."));
+    note = "";
   } catch (error) { fail(error); }
 }
 
@@ -82,8 +109,7 @@ $("libraryModelFile").addEventListener("change", async (event) => {
   try {
     status("libraryStatus", `Importing ${file.name}…`);
     const { model_id: name } = await upload(file);
-    emit("modelschanged");
-    status("libraryStatus", `Imported ${name}.`);
+    changed(`Imported ${name}.`);
   } catch (error) { fail(error); }
   event.target.value = "";
 });
@@ -167,6 +193,9 @@ async function loadPublished() {
 }
 
 on("connected", refresh);
+on("generationconnected", refresh);
+on("serverschanged", refresh);
+$("libraryServer").addEventListener("change", refresh);
 on("modelschanged", refresh);
 on("librarychanged", loadPublished);
 // Generate and the dashboard list the selected trainer's models.

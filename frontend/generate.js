@@ -1,8 +1,12 @@
 // One panel generates with either trainer. A Transformer song is a job whose
 // segments play as they appear; the Spectral model returns one finished file.
-import { request, blobRequest, save } from "./http.js?v=dev";
+import { request, save } from "./http.js?v=dev";
 import { $, fill, invalid, keepOnChange, on, status } from "./ui.js?v=dev";
 import { duration, gpuTiles, number, tiles } from "./metrics.js?v=dev";
+
+// Everything here goes to the generation server.
+const api = (path, options) => request(path, { ...options, server: "generate" });
+const blobApi = async (path, options) => (await api(path, options)).blob();
 
 // What each trainer allows: its length and temperature.
 const LIMITS = {
@@ -64,9 +68,19 @@ for (const id of ["generateModel", "generateSeconds", "generateTemperature"]) {
 }
 $("generateContinuous").addEventListener("change", showTrainer);
 on("trainerchange", showTrainer);
-on("modelsloaded", (all) => {
-  models = all;
+async function loadModels() {
+  try {
+    models = await api("/models");
+  } catch {
+    // Not connected: Settings says why.
+    models = [];
+  }
   showModels();
+}
+
+for (const event of ["connected", "generationconnected", "serverschanged", "modelschanged"]) on(event, loadModels);
+on("viewshown", (view) => {
+  if (view === "generate") loadModels();
 });
 
 async function play(blob) {
@@ -98,10 +112,10 @@ function finished() {
 async function follow(id) {
   if (id !== job) return;
   try {
-    const report = await request(`/models/transformer/generation-jobs/${id}`);
+    const report = await api(`/models/transformer/generation-jobs/${id}`);
     const due = () => !continuous || report.state !== "running" || playAt - audio.currentTime < LEAD_SECONDS;
     while (fetched < report.segments && id === job && due()) {
-      const blob = await blobRequest(`/models/transformer/generation-jobs/${id}/segments/${fetched}`);
+      const blob = await blobApi(`/models/transformer/generation-jobs/${id}/segments/${fetched}`);
       if (id !== job) return;
       fetched += 1;
       segments.push(blob);
@@ -109,7 +123,7 @@ async function follow(id) {
       buttons();
       await play(blob);
     }
-    const load = report.state === "running" ? await gpuTiles() : [];
+    const load = report.state === "running" ? await gpuTiles("generate") : [];
     if (id !== job) return;
     tiles($("transformerGenerateMetrics"), [
       ["STATE", report.state],
@@ -155,7 +169,7 @@ async function generateSong(model, seconds, temperature) {
     audio = new AudioContext({ sampleRate: 48000 });
     playAt = 0;
     const seed = $("generateSeed").value.trim();
-    const started = await request("/models/transformer/generate", { method: "POST", json: {
+    const started = await api("/models/transformer/generate", { method: "POST", json: {
       model_id: model, seconds: continuous ? 0 : seconds, temperature, ...(seed ? { seed: Number(seed) } : {}),
     } });
     job = started.job_id;
@@ -173,7 +187,7 @@ async function generateFile(model, seconds, temperature) {
   status("spectralGenerateStatus", "Generating…");
   try {
     const began = performance.now();
-    spectralAudio = await blobRequest("/generate", { method: "POST", json: { model_id: model, seconds, temperature } });
+    spectralAudio = await blobApi("/generate", { method: "POST", json: { model_id: model, seconds, temperature } });
     const took = (performance.now() - began) / 1000;
     URL.revokeObjectURL($("player").src);
     $("player").src = URL.createObjectURL(spectralAudio);
@@ -206,7 +220,7 @@ $("generate").addEventListener("click", () => {
 $("generateStop").addEventListener("click", async () => {
   try {
     await audio?.suspend();
-    await request(`/models/transformer/generation-jobs/${job}`, { method: "POST" });
+    await api(`/models/transformer/generation-jobs/${job}`, { method: "POST" });
   } catch (error) {
     status("transformerGenerateStatus", error.message, true);
   }

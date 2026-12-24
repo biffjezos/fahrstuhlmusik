@@ -137,6 +137,7 @@
 <div class="section-heading"><div><h2>Model Library</h2></div></div>
 <div class="panel">
 <div class="panel-kicker">ON THE SERVER</div>
+<div id="libraryServerChoice" hidden><label class="field-label" for="libraryServer">Server</label><select id="libraryServer" class="form-select dark-input"><option value="train">Training server</option><option value="generate">Generation server</option></select></div>
 <div id="libraryStatus" class="inline-status" role="status"></div>
 <div id="modelLibraryList" class="model-list" aria-live="polite"></div>
 <label class="field-label" for="libraryModelFile">Import a model file</label>
@@ -151,12 +152,19 @@
 
 <section data-view="settings" class="section-block">
 <div class="section-heading"><div><h2>Settings</h2><p>Saved as soon as a field loses focus.</p></div></div>
-<div class="settings-card"><h3>Server connection</h3>
+<div class="settings-card"><h3>Training server</h3>
 <div class="form-grid">
 <div><label class="field-label" for="backendUrl">Backend URL</label><input id="backendUrl" class="form-control dark-input" type="url" placeholder="https://your-backend.example" autocomplete="off"></div>
 <div><label class="field-label" for="backendToken">API token</label><input id="backendToken" class="form-control dark-input" type="password" autocomplete="new-password"></div>
 </div>
 <div id="connectionStatus" class="inline-status" role="status">No backend configured.</div>
+<h3>Generation server</h3>
+<p class="panel-description">Leave empty to generate on the training server.</p>
+<div class="form-grid">
+<div><label class="field-label" for="generationUrl">Backend URL</label><input id="generationUrl" class="form-control dark-input" type="url" placeholder="same as training" autocomplete="off"></div>
+<div><label class="field-label" for="generationToken">API token</label><input id="generationToken" class="form-control dark-input" type="password" autocomplete="new-password"></div>
+</div>
+<div id="generationConnectionStatus" class="inline-status" role="status"></div>
 </div>
 <div id="trainerSettings"></div>
 <div class="settings-actions" data-trainer="spectral"><button id="resetSettings" class="btn-outline-custom" type="button">Restore defaults</button></div>

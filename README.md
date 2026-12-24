@@ -21,6 +21,8 @@ The template's `ALLOWED_ORIGIN` must exactly match the frontend origin, without 
 
 ## GPU check
 
+Training and generation can use different machines. **Settings → Training server** takes the backend for datasets and training; **Generation server** takes a second one, with its own API token, and stays empty to use the training server for both. Both need the app's address in `ALLOWED_ORIGIN`. Under **Model Library** choose a server, and **Send to …** copies a model to the other one through your browser. **Check GPUs** tests the training server.
+
 **Settings → Check GPUs** tests every NVIDIA card in the server with `hmmly-ml`'s CUDA check and shows a log to copy. Where cuBLAS is installed (the server image has it), the log lists the result and speed of each way to compute the matrix products; training and generation use the one `hmmly-ml` expects to be fastest on the card (`Matmul::best`). It holds the GPU while it runs, so training and generation are refused until it ends or is cancelled. The API is `POST`/`GET /diagnostics/gpu-check` and `POST /diagnostics/gpu-check/cancel`, with the same bearer token as every other call.
 
 ## Transformer generation

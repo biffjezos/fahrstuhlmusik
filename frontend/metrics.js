@@ -21,10 +21,10 @@ export function tiles(host, values) {
 }
 
 // What the card is doing now; empty if the server cannot tell.
-export async function gpuTiles() {
+export async function gpuTiles(server = "train") {
   let load;
   try {
-    load = await request("/diagnostics/gpu-load");
+    load = await request("/diagnostics/gpu-load", { server });
   } catch {
     return [];
   }
