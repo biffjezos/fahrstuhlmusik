@@ -37,7 +37,7 @@ impl Report {
     pub fn new(frames: usize, samples: u64, elapsed: Duration, waited: Duration) -> Self {
         let seconds = samples as f64 / f64::from(SAMPLE_RATE);
         let busy = elapsed.saturating_sub(waited).as_secs_f64();
-        let rate = |amount: f64| (frames > 0 && busy > 0.0).then(|| amount / busy);
+        let rate = |amount: f64| (frames > 0 && busy > 0.0).then_some(amount / busy);
         Self {
             frames,
             seconds,
