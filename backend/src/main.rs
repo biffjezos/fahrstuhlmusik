@@ -1049,6 +1049,7 @@ async fn health(State(_s): State<AppState>) -> Json<serde_json::Value> {
     Json(serde_json::json!({
         "ok": true,
         "status": "ok",
+        "build": std::env::var("BUILD_NUMBER").unwrap_or_else(|_| "dev".to_owned()),
         "cuda_device": "CUDA device 0",
         "cuda_required": true
     }))

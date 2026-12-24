@@ -43,5 +43,9 @@ ADD --checksum=sha256:47a15ffbaf7bb76176d0833e10590de0a8988a7848748608cefc36a1c8
 RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
     && chmod 755 /usr/local/bin/docker-entrypoint.sh
 
+# Set by the image workflow; last, so a new number reuses every layer.
+ARG BUILD_NUMBER=dev
+ENV BUILD_NUMBER=$BUILD_NUMBER
+
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]

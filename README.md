@@ -10,7 +10,7 @@ Fahrstuhlmusik is an experimental, GPU-only music-model training workspace.
 ## Vast.ai deployment
 
 1. Deploy the frontend through the repository's GitHub Pages workflow.
-2. Build and publish the backend image from `backend/Dockerfile`. Use the image tag from the successful image-build workflow.
+2. Build and publish the backend image from `backend/Dockerfile`. Use the tag `build-<short commit ID>` of the successful "Build and publish" run; the app and `/health` show the same ID.
 3. Create a Vast.ai template using that image. Copy the variables from `vast/template.env`.
 4. Attach persistent storage mounted at `/app/data`.
 5. Select an NVIDIA CUDA-capable GPU. The server, EnCodec worker and Full-Song training worker require CUDA; CPU-only operation is not supported.
