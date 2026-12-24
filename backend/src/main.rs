@@ -154,7 +154,6 @@ async fn main() -> Result<()> {
         .allow_headers([
             axum::http::header::CONTENT_TYPE,
             axum::http::header::AUTHORIZATION,
-            axum::http::header::CONTENT_TYPE,
             axum::http::HeaderName::from_static("upload-offset"),
         ]);
 
