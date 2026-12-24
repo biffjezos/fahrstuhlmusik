@@ -1,5 +1,5 @@
 // The models on the server and the published models.
-import { request, save, separate, SERVERS } from "./http.js?v=dev";
+import { blobRequest, request, save, separate, SERVERS } from "./http.js?v=dev";
 import { $, button, element, emit, on, status } from "./ui.js?v=dev";
 
 // Written at deploy from the repository's models folder.
@@ -25,7 +25,7 @@ const path = (model) => `/models/${encodeURIComponent(model.model_id)}`;
 const typeName = (type) => window.Trainers.list.find((trainer) => trainer.id === type)?.name ?? type;
 const isName = (name) => /^[A-Za-z0-9_-]{1,96}$/.test(name);
 
-const modelFile = async (model) => (await api(`${path(model)}/file`)).blob();
+const modelFile = (model) => blobRequest(`${path(model)}/file`, { server: shown() });
 
 async function exportModel(model) {
   save(await modelFile(model), `${model.model_id}.safetensors`);

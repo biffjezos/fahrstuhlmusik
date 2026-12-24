@@ -1,6 +1,6 @@
 // One panel generates with either trainer. A Transformer song is a job whose
 // segments play as they appear; the Spectral model returns one finished file.
-import { request, save } from "./http.js?v=dev";
+import { blobRequest, request, save } from "./http.js?v=dev";
 import { $, fill, invalid, keepOnChange, on, status } from "./ui.js?v=dev";
 import { duration, gpuTiles, number, tiles } from "./metrics.js?v=dev";
 import { browserSong } from "./browser-song.js?v=dev";
@@ -18,7 +18,6 @@ const BACKENDS = {
 
 // Everything on a server goes to the generation server.
 const api = (path, options) => request(path, { ...options, server: "generate" });
-const blobApi = async (path, options) => (await api(path, options)).blob();
 
 // What each trainer allows: its length and temperature.
 const LIMITS = {
@@ -181,7 +180,7 @@ async function follow(id) {
     const report = await api(`/models/transformer/generation-jobs/${id}`);
     const due = () => !continuous || report.state !== "running" || playAt - audio.currentTime < LEAD_SECONDS;
     while (fetched < report.segments && id === job && due()) {
-      const blob = await blobApi(`/models/transformer/generation-jobs/${id}/segments/${fetched}`);
+      const blob = await blobRequest(`/models/transformer/generation-jobs/${id}/segments/${fetched}`, { server: "generate" });
       if (id !== job) return;
       fetched += 1;
       segments.push(blob);
@@ -233,7 +232,7 @@ async function generateHere(model, seconds, temperature) {
   try {
     await newSong();
     const file = $("generateModelFile").files[0];
-    const bytes = await (file ?? await blobApi(`/models/${encodeURIComponent(model)}/file`)).arrayBuffer();
+    const bytes = await (file ?? await blobRequest(`/models/${encodeURIComponent(model)}/file`, { server: "generate" })).arrayBuffer();
     const seed = Number($("generateSeed").value.trim() || crypto.getRandomValues(new Uint32Array(1))[0]);
     songName = `${file ? file.name.replace(/\.safetensors$/i, "") : model}-${seed}`;
     const began = performance.now();
@@ -275,7 +274,7 @@ async function generateFile(model, seconds, temperature) {
   status("spectralGenerateStatus", "Generating…");
   try {
     const began = performance.now();
-    spectralAudio = await blobApi("/generate", { method: "POST", json: { model_id: model, seconds, temperature } });
+    spectralAudio = await blobRequest("/generate", { server: "generate", method: "POST", json: { model_id: model, seconds, temperature } });
     const took = (performance.now() - began) / 1000;
     URL.revokeObjectURL($("player").src);
     $("player").src = URL.createObjectURL(spectralAudio);
