@@ -134,14 +134,17 @@ pub fn initialize(
     }
     let payload = initialized_payload(&config, parameter_count, seed)?;
     let payload_sha256 = digest(&payload);
-    let directory = crate::model_store::folder(root, model_id);
-    fs::create_dir_all(&directory)?;
+    let directory = crate::model_store::folder(root, model_id)?;
+    let destination = crate::model_store::file(root, model_id)?;
+    fs::create_dir_all(root.join("models"))?;
+    // Claims the name: a stored model is never replaced.
+    fs::create_dir(&directory)
+        .with_context(|| format!("A model named '{model_id}' already exists."))?;
     let nonce = COUNTER.fetch_add(1, Ordering::Relaxed);
     let temporary = directory.join(format!(
         ".artifact-{}-{nonce}.safetensors.tmp",
         std::process::id()
     ));
-    let destination = crate::model_store::file(root, model_id);
     let manifest = NeuralArtifactManifest {
         format: "safetensors".to_owned(),
         format_version: FORMAT_VERSION,
@@ -186,7 +189,8 @@ pub fn initialize(
         })
     })();
     if result.is_err() {
-        let _ = fs::remove_file(&temporary);
+        // Nothing was stored, so the name is free again.
+        let _ = fs::remove_dir_all(&directory);
     }
     result
 }
@@ -279,7 +283,7 @@ mod tests {
         let checked = validate(Path::new(&first.artifact_path), Some("seeded-test")).unwrap();
         assert_eq!(checked.architecture_id, ARCHITECTURE_ID);
         assert_eq!(checked.parameter_count, first.manifest.parameter_count);
-        let second = initialize(&root, "seeded-test", small_config(), 42).unwrap();
+        let second = initialize(&root.join("again"), "seeded-test", small_config(), 42).unwrap();
         assert_eq!(first.artifact_sha256, second.artifact_sha256);
         let _ = fs::remove_dir_all(root);
     }

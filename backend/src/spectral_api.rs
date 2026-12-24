@@ -3,12 +3,12 @@
 
 use crate::{
     http::{api_error, require_token, MAX_BODY_BYTES},
-    model_store, neural_artifact,
+    model_store,
     spectral::{Model, SpectralRuntime, SAMPLE_RATE},
     transformer::GpuLease,
     AppState,
 };
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use axum::{
     body::{to_bytes, Body},
     extract::{rejection::JsonRejection, Path, State},
@@ -33,12 +33,7 @@ pub(crate) struct TrainingSession {
 
 /// The stored Spectral model `id`, or `None` if there is no model of that name.
 fn stored(state: &AppState, id: &str) -> Result<Option<Model>> {
-    if !neural_artifact::safe_id(id) {
-        return Err(anyhow!(
-            "A model name may hold ASCII letters, digits, '-' and '_', at most 96 characters."
-        ));
-    }
-    match std::fs::read(model_store::file(&state.dataset_dir, id)) {
+    match std::fs::read(model_store::file(&state.dataset_dir, id)?) {
         Ok(bytes) => Ok(Some(Model::load(&bytes)?.1)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),

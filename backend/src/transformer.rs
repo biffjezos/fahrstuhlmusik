@@ -193,6 +193,17 @@ async fn initialize(
 ) -> Response {
     require_token!(s, headers);
     let request = json_body!(payload);
+    match model_store::folder(&s.dataset_dir, &request.model_id) {
+        Ok(folder) if folder.exists() => {
+            return api_error(
+                StatusCode::CONFLICT,
+                "MODEL_EXISTS",
+                "A model with this name already exists. Delete it first or choose another name.",
+            )
+        }
+        Ok(_) => {}
+        Err(_) => return invalid_id(),
+    }
     let config = match (request.config, request.preset.as_deref()) {
         (Some(config), None) => Ok(config),
         (None, preset) => GeneratorConfig::preset(preset.unwrap_or("base")),
@@ -275,8 +286,12 @@ struct TrainingJob {
 }
 
 impl TrainingJob {
-    fn model_dir(&self) -> PathBuf {
+    fn model_dir(&self) -> Result<PathBuf> {
         model_store::folder(&self.root, &self.model_id)
+    }
+
+    fn model_file(&self) -> Result<PathBuf> {
+        model_store::file(&self.root, &self.model_id)
     }
 
     fn status(&self, state: &str, extra: Value) {
@@ -323,7 +338,7 @@ impl TrainingJob {
         let train_split = training::examples(prepared, "train")?;
         let validation = training::examples(prepared, "validation")?;
         let (mut model, optimizer) = training::starting_point(
-            &model_store::file(&self.root, &self.model_id),
+            &self.model_file()?,
             &self.directory,
             self.resume,
             |model, source| Ok(train::load_optimizer(model, source)?),
@@ -369,10 +384,10 @@ impl TrainingJob {
         model: &hmmly_ml_audio::artifact::MusicTransformer,
         mut outcome: Value,
     ) -> Result<()> {
-        let revision = self.model_dir().join("revisions").join(&self.job_id);
+        let revision = self.model_dir()?.join("revisions").join(&self.job_id);
         fs::create_dir_all(&revision)?;
         let destination = revision.join("model.safetensors");
-        let latest = model_store::file(&self.root, &self.model_id);
+        let latest = self.model_file()?;
         let pending = latest.with_extension("safetensors.pending");
         training::save_model(model, &destination)?;
         neural_artifact::validate(&destination, Some(&self.model_id))?;
@@ -464,7 +479,10 @@ async fn start_training(
         resume: request.resume,
         settings: request.settings,
     };
-    let artifact = model_store::file(&job.root, &job.model_id);
+    let artifact = match job.model_file() {
+        Ok(path) => path,
+        Err(_) => return invalid_id(),
+    };
     let checked = tokio::task::spawn_blocking(move || {
         let manifest = neural_artifact::validate(&artifact, None)?;
         // Examples are whole chunks with their start token.

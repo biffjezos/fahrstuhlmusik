@@ -98,8 +98,8 @@ async fn export(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<St
     let root = s.dataset_dir.clone();
     let name = id.clone();
     let read = blocking("MODEL_NOT_FOUND", StatusCode::NOT_FOUND, move || {
-        let path = model_store::file(&root, &name);
-        // Also keeps a crafted name from leaving the store.
+        let path = model_store::file(&root, &name)?;
+        // Only a model is handed out.
         model_store::inspect(&path)?;
         Ok(std::fs::read(path)?)
     });
