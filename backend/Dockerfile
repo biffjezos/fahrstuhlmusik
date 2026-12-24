@@ -3,7 +3,7 @@
 # --- Builder stage ---
 # The CUDA image is built for x86-64 hosts only.
 ARG PLATFORM=linux/amd64
-FROM --platform=$PLATFORM rust:1-bookworm AS builder
+FROM --platform=$PLATFORM rust:1.97.0-bookworm AS builder
 
 WORKDIR /src
 

@@ -123,6 +123,16 @@ mod tests {
     }
 
     #[test]
+    fn the_server_image_uses_the_pinned_compiler() {
+        let channel = include_str!("../../../rust-toolchain.toml")
+            .lines()
+            .find_map(|line| line.strip_prefix("channel = "))
+            .map(|value| value.trim_matches('"'));
+        let image = include_str!("../../Dockerfile");
+        assert!(channel.is_some_and(|version| image.contains(&format!("rust:{version}-"))));
+    }
+
+    #[test]
     fn speed_leaves_the_waiting_out() {
         let second = Duration::from_secs(1);
         let report = Report::new(150, u64::from(SAMPLE_RATE), 3 * second, second);
