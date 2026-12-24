@@ -348,7 +348,10 @@ impl TrainingJob {
             },
             &self.directory,
             || self.settings_now(),
-            |state, progress| self.status(state, progress),
+            |state, mut progress| {
+                training::set_field(&mut progress, "matmul", json!(matmul.name()));
+                self.status(state, progress)
+            },
         )?;
         match end {
             RunEnd::Cancelled => Ok(()),

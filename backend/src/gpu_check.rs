@@ -1,6 +1,7 @@
 //! The installed-GPU check: runs hmmly-ml's CUDA check on every card and keeps
 //! its result lines, unchanged, as one log entry. The client sends no input.
 use crate::{
+    capabilities,
     http::{api_error, authorized, unauthorized},
     transformer::GpuLease,
     AppState,
@@ -32,6 +33,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/diagnostics/gpu-check", get(report).post(start))
         .route("/diagnostics/gpu-check/cancel", post(cancel))
+        .route("/diagnostics/gpu-load", get(load))
 }
 
 fn log_path(dataset_dir: &Path) -> PathBuf {
@@ -114,6 +116,21 @@ async fn report(State(state): State<AppState>, headers: HeaderMap) -> Response {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let log = fs::read_to_string(log_path(&state.dataset_dir)).unwrap_or_default();
     Json(json!({"running": running, "passed": passed, "log": log})).into_response()
+}
+
+/// Utilization, memory, temperature and power of the card in use.
+async fn load(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !authorized(&headers, &state.token) {
+        return unauthorized();
+    }
+    match tokio::task::spawn_blocking(capabilities::gpu_load).await {
+        Ok(Some(load)) => Json(load).into_response(),
+        _ => api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "GPU_LOAD_UNAVAILABLE",
+            "The driver does not report the GPU's load.",
+        ),
+    }
 }
 
 async fn cancel(State(state): State<AppState>, headers: HeaderMap) -> Response {

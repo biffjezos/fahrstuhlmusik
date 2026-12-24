@@ -40,3 +40,12 @@
 .model-row { justify-content: space-between; border-bottom: 1px solid var(--line); padding: 10px 0; }
 .brand-mark { display: flex; align-items: center; justify-content: center; }
 .inline-status + .form-grid { margin-top: 16px; }
+.job-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.chart svg { width: 100%; height: auto; touch-action: pan-y; }
+.chart-grid { stroke: var(--line); }
+.chart-cursor { stroke: var(--muted); }
+.chart-text { fill: var(--muted); font-size: 11px; }
+.chart-legend { display: flex; gap: 16px; font-size: 12px; margin-top: 16px; }
+.chart-key { display: inline-block; width: 12px; height: 3px; margin-right: 6px; vertical-align: middle; }
+.chart-readout { color: var(--muted); font-size: 12px; min-height: 18px; }
+.row-actions { display: flex; gap: 8px; }

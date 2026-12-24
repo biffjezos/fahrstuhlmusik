@@ -3,8 +3,13 @@
 import { blobRequest, request, save } from "./http.js?v=dev";
 import { $, element, emit, invalid, on, status } from "./ui.js?v=dev";
 import { ensureDataset } from "./datasets.js?v=dev";
+import { duration, gpuTiles, number, tiles } from "./metrics.js?v=dev";
+import { lossChart } from "./chart.js?v=dev";
 
 const JOB_KEY = "transformerJob";
+const HISTORY_KEY = "transformerHistory";
+// The curve keeps at most this many points; older ones are thinned out.
+const HISTORY_POINTS = 600;
 const ACTIVE = ["queued", "preparing", "running", "validating", "checkpointing"];
 const RESUMABLE = ["interrupted", "failed", "cancelled"];
 const LIVE_FIELDS = ["transformerEpochs", "transformerLearningRate", "checkpointEvery"];
@@ -19,6 +24,8 @@ let state = null;
 let starting = false;
 let lastCheckpoint = null;
 let checkpoints = 0;
+// The last report of the job followed; its values outlive the final status.
+let latest = null;
 
 const settings = () => ({
   epochs: Number($("transformerEpochs").value),
@@ -62,18 +69,54 @@ async function downloadDueCheckpoint(current) {
   }
 }
 
-function show(current) {
+// The curve's points, kept so that a reload does not lose them.
+function history(report_) {
+  let saved = JSON.parse(localStorage.getItem(HISTORY_KEY) || "null");
+  if (saved?.jobId !== report_.job_id) saved = { jobId: report_.job_id, points: [] };
+  const step = report_.completed_steps;
+  if (step && typeof report_.loss === "number") {
+    const point = { step, loss: report_.loss, validation: report_.validation_loss ?? null };
+    // A resumed job goes back to its checkpoint.
+    saved.points = [...saved.points.filter((p) => p.step < step), point];
+    if (saved.points.length > HISTORY_POINTS) saved.points = saved.points.filter((_, i) => i % 2 === 0 || i === saved.points.length - 1);
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(saved));
+  }
+  return saved.points;
+}
+
+function metrics(values, load) {
+  const step = values.completed_steps;
+  tiles($("transformerJobMetrics"), [
+    ["STATE", values.state],
+    ["EPOCH", values.epoch ? `${values.epoch} / ${values.settings?.epochs ?? "?"}` : null],
+    ["STEP", step ? `${number(step)} / ${number(values.total_steps) ?? "?"}` : null],
+    ["TRAINING LOSS", number(values.loss, 4)],
+    ["VALIDATION LOSS", number(values.validation_loss, 4)],
+    ["TOKENS / S", number(values.tokens_per_second)],
+    ["SECONDS / STEP", number(values.step_seconds, 2)],
+    ["ELAPSED", duration(values.elapsed_seconds)],
+    ["TIME LEFT", ACTIVE.includes(values.state) ? duration(values.eta_seconds) : null],
+    ["LEARNING RATE", values.settings?.learning_rate],
+    ["LAST CHECKPOINT", values.checkpoint_step ? `step ${number(values.checkpoint_step)}` : null],
+    ["MATRIX MATH", values.matmul],
+    ...load,
+  ]);
+}
+
+function show(current, load = []) {
   const before = state;
   state = current?.state ?? null;
-  const values = current ? [
-    ["STATE", state],
-    ["STEP", current.completed_steps ?? "—"],
-    ["LOSS", typeof current.loss === "number" ? current.loss.toFixed(5) : "—"],
-  ] : [];
-  $("transformerJobMetrics").replaceChildren(...values.map(([label, value]) =>
-    element("div", {}, [element("small", { textContent: label }), element("strong", { textContent: String(value) })])));
   showButtons(current?.checkpoint_step);
-  if (!current) return;
+  if (!current) {
+    latest = null;
+    $("transformerJobMetrics").replaceChildren();
+    $("lossChart").replaceChildren();
+    return;
+  }
+  // The final status holds less than the running ones.
+  latest = latest?.job_id === current.job_id ? { ...latest, ...current } : current;
+  metrics(latest, load);
+  lossChart($("lossChart"), history(latest));
   report(`Training ${job().modelId}: ${state}${detail(current)}`, state === "failed");
   if (state === "completed" && before && before !== "completed") emit("modelschanged");
   downloadDueCheckpoint(current).catch((error) => report(`Checkpoint download failed: ${error.message}`, true));
@@ -85,9 +128,10 @@ async function follow() {
   const current = ++watch;
   if (!job()) return show(null);
   try {
-    const result = await request(jobPath());
+    const [result, load] = await Promise.all([request(jobPath()), gpuTiles()]);
     if (current !== watch) return;
-    show(result);
+    // The load is the job's only while it runs.
+    show(result, ACTIVE.includes(result.state) ? load : []);
     if (ACTIVE.includes(result.state)) timer = setTimeout(follow, 2500);
   } catch (error) {
     if (current !== watch) return;
@@ -191,22 +235,6 @@ for (const id of LIVE_FIELDS) {
     report("Settings sent to the running job.");
   }));
 }
-
-$("transformerArtifactFile").addEventListener("change", async (event) => {
-  const file = event.target.files[0];
-  if (!file) return;
-  if (valid(["transformerModelId"])) {
-    await attempt(async () => {
-      const modelId = $("transformerModelId").value.trim();
-      report(`Importing ${file.name}…`);
-      await request(`/models/transformer/import/${encodeURIComponent(modelId)}`,
-        { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
-      report(`Imported ${modelId}.`);
-      emit("modelschanged");
-    });
-  }
-  event.target.value = "";
-});
 
 $("checkModelFile").addEventListener("click", () => attempt(async () => {
   const modelId = $("transformerModelId").value.trim();

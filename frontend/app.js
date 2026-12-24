@@ -6,7 +6,7 @@ import "./settings.js?v=dev";
 import "./library.js?v=dev";
 import "./datasets.js?v=dev";
 import "./transformer.js?v=dev";
-import "./transformer-generate.js?v=dev";
+import "./generate.js?v=dev";
 import "./spectral.js?v=dev";
 import "./gpu-check.js?v=dev";
 
