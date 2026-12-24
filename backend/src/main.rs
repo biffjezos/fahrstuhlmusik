@@ -1524,6 +1524,34 @@ async fn generate(
     ).into_response()
 }
 
+/// The origin of `ALLOWED_ORIGIN`, so that a page address works too: browsers
+/// send scheme, host and port only.
+fn origin_of(address: &str) -> Result<String> {
+    let address = address.trim();
+    let (scheme, rest) = address.split_once("://")
+        .filter(|(scheme, _)| matches!(*scheme, "http" | "https"))
+        .ok_or_else(|| anyhow!("ALLOWED_ORIGIN must start with http:// or https://"))?;
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if host.is_empty() || host.contains(['@', '*', ' ']) {
+        return Err(anyhow!("ALLOWED_ORIGIN names no host."));
+    }
+    Ok(format!("{scheme}://{}", host.to_ascii_lowercase()))
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::origin_of;
+
+    #[test]
+    fn keeps_scheme_host_and_port_only() {
+        assert_eq!(origin_of("https://Someone.github.io/app/").unwrap(), "https://someone.github.io");
+        assert_eq!(origin_of("http://localhost:8000").unwrap(), "http://localhost:8000");
+        for refused in ["*", "someone.github.io", "https://", "https://*.github.io", "https://a@b"] {
+            assert!(origin_of(refused).is_err(), "{refused}");
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     // A file tool: needs neither a token nor a GPU.
@@ -1588,7 +1616,7 @@ async fn main() -> Result<()> {
     let allowed_origin = std::env::var("ALLOWED_ORIGIN")
         .map_err(|e| anyhow!("ALLOWED_ORIGIN must be configured: {e}"))?;
 
-    let origin = HeaderValue::from_str(&allowed_origin)
+    let origin = HeaderValue::from_str(&origin_of(&allowed_origin)?)
         .map_err(|e| anyhow!("Invalid ALLOWED_ORIGIN: {e}"))?;
 
     let cors = CorsLayer::new()
