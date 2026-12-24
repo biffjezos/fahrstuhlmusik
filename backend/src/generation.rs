@@ -30,7 +30,7 @@ use hmmly_ml_audio::{
     model::Frame,
 };
 use hmmly_ml_audio_cuda::CudaEncodecDecoder;
-use hmmly_ml_audio_cuda::CudaEngine;
+use hmmly_ml_audio_cuda::{CudaEngine, Matmul};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -188,7 +188,7 @@ fn run(model_path: &FsPath, options: GenerateOptions, output: &mut Output) -> Re
     ))?;
     let runtime = CudaRuntime::new(0)?;
     let decoder = CudaEncodecDecoder::new(&runtime, &decoder)?;
-    let mut engine = CudaEngine::new(&runtime, &model)?;
+    let mut engine = CudaEngine::with_matmul(&runtime, &model, Matmul::best(&runtime)?)?;
     produce(
         &mut engine,
         |frames| {

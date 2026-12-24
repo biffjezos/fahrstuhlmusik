@@ -20,7 +20,7 @@ use axum::{
 };
 use hmmly_compute_cuda::CudaRuntime;
 use hmmly_ml_audio::train::{self, Data, RunEnd, TrainEngine};
-use hmmly_ml_audio_cuda::CudaTrainer;
+use hmmly_ml_audio_cuda::{CudaTrainer, Matmul};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -338,7 +338,8 @@ impl TrainingJob {
         }
         model.set_decode_scale(training::decode_scale(prepared))?;
         let runtime = CudaRuntime::new(0).context("Cannot use the GPU.")?;
-        let mut engine = CudaTrainer::new(&runtime, model, optimizer)?;
+        let matmul = Matmul::best(&runtime)?;
+        let mut engine = CudaTrainer::with_matmul(&runtime, model, optimizer, matmul)?;
         let end = training::run(
             &mut engine,
             Data {

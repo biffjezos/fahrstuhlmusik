@@ -21,7 +21,7 @@ The template's `ALLOWED_ORIGIN` must exactly match the frontend origin, without 
 
 ## GPU check
 
-**Settings → Check GPUs** tests every NVIDIA card in the server with `hmmly-ml`'s CUDA check and shows a log to copy. It holds the GPU while it runs, so training and generation are refused until it ends or is cancelled. The API is `POST`/`GET /diagnostics/gpu-check` and `POST /diagnostics/gpu-check/cancel`, with the same bearer token as every other call.
+**Settings → Check GPUs** tests every NVIDIA card in the server with `hmmly-ml`'s CUDA check and shows a log to copy. Where cuBLAS is installed (the server image has it), the log lists the result and speed of each way to compute the matrix products; training and generation use the one `hmmly-ml` expects to be fastest on the card (`Matmul::best`). It holds the GPU while it runs, so training and generation are refused until it ends or is cancelled. The API is `POST`/`GET /diagnostics/gpu-check` and `POST /diagnostics/gpu-check/cancel`, with the same bearer token as every other call.
 
 ## Transformer generation
 
