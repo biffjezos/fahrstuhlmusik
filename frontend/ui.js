@@ -53,8 +53,16 @@ export function invalid(field, message) {
   else field.after(element("div", { className: "field-error", role: "alert", textContent: message }));
 }
 
-// Fields marked data-save keep their value in this browser. "change" fires as
-// soon as an edited field loses focus; an invalid value is not saved.
+// Keep a field's value under `key()` in this browser. "change" fires as soon as
+// an edited field loses focus; an invalid value is marked and not saved.
+export function keepOnChange(field, key) {
+  field.addEventListener("change", () => {
+    invalid(field, field.checkValidity() ? "" : field.validationMessage);
+    if (field.checkValidity()) localStorage.setItem(key(), field.type === "checkbox" ? String(field.checked) : field.value);
+  });
+}
+
+// Fields marked data-save keep their value by themselves.
 function remember() {
   for (const field of document.querySelectorAll("[data-save]")) {
     const checkbox = field.type === "checkbox";
@@ -63,10 +71,7 @@ function remember() {
       if (checkbox) field.checked = stored === "true";
       else field.value = stored;
     }
-    field.addEventListener("change", () => {
-      invalid(field, field.checkValidity() ? "" : field.validationMessage);
-      if (field.checkValidity()) localStorage.setItem(storageKey(field), checkbox ? String(field.checked) : field.value);
-    });
+    keepOnChange(field, () => storageKey(field));
   }
 }
 

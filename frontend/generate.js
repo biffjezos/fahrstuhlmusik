@@ -1,7 +1,7 @@
 // One panel generates with either trainer. A Transformer song is a job whose
 // segments play as they appear; the Spectral model returns one finished file.
 import { request, blobRequest, save } from "./http.js?v=dev";
-import { $, fill, invalid, on } from "./ui.js?v=dev";
+import { $, fill, invalid, keepOnChange, on, status } from "./ui.js?v=dev";
 import { duration, gpuTiles, number, tiles } from "./metrics.js?v=dev";
 
 // What each trainer allows: its length and temperature.
@@ -17,12 +17,6 @@ const LEAD_SECONDS = 30;
 const KEPT_SEGMENTS = 3637;
 
 const trainer = () => window.Trainers.selected().id;
-const say = (name, message, bad = false) => {
-  const node = $(`${name}GenerateStatus`);
-  node.textContent = message;
-  node.classList.toggle("is-error", bad);
-};
-
 // The Transformer song being followed, and the Spectral file made last.
 let job = null;
 let segments = [];
@@ -65,13 +59,8 @@ function showModels() {
   fill($("generateModel"), options.length ? options : [new Option("Train a model first", "")]);
 }
 
-$("generateModel").addEventListener("change", () => localStorage.setItem(key($("generateModel")), $("generateModel").value));
-for (const id of ["generateSeconds", "generateTemperature"]) {
-  const field = $(id);
-  field.addEventListener("change", () => {
-    invalid(field, field.checkValidity() ? "" : field.validationMessage);
-    if (field.checkValidity()) localStorage.setItem(key(field), field.value);
-  });
+for (const id of ["generateModel", "generateSeconds", "generateTemperature"]) {
+  keepOnChange($(id), () => key($(id)));
 }
 $("generateContinuous").addEventListener("change", showTrainer);
 on("trainerchange", showTrainer);
@@ -135,17 +124,17 @@ async function follow(id) {
     ]);
     const made = `${Math.floor(report.seconds)} s`;
     if (report.state === "running") {
-      say("transformer", `Generating… ${made} ready. Seed ${report.seed}.`);
+      status("transformerGenerateStatus", `Generating… ${made} ready. Seed ${report.seed}.`);
       timer = setTimeout(() => follow(id), 1000);
       return;
     }
     const failed = report.state === "failed";
-    say("transformer", failed ? `Generation failed: ${report.error}`
+    status("transformerGenerateStatus", failed ? `Generation failed: ${report.error}`
       : report.state === "interrupted" ? "The server restarted during generation."
         : `${report.state === "cancelled" ? "Stopped" : "Done"}: ${made}. Seed ${report.seed}.`, failed);
     finished();
   } catch (error) {
-    say("transformer", `${error.message} Retrying…`, true);
+    status("transformerGenerateStatus", `${error.message} Retrying…`, true);
     timer = setTimeout(() => follow(id), 3000);
   }
 }
@@ -159,7 +148,7 @@ async function generateSong(model, seconds, temperature) {
   running = true;
   buttons();
   $("transformerGenerateMetrics").replaceChildren();
-  say("transformer", "Starting…");
+  status("transformerGenerateStatus", "Starting…");
   try {
     await audio?.close();
     // Opened on the click, so that the browser allows sound.
@@ -172,7 +161,7 @@ async function generateSong(model, seconds, temperature) {
     job = started.job_id;
     await follow(job);
   } catch (error) {
-    say("transformer", `Generation failed: ${error.message}`, true);
+    status("transformerGenerateStatus", `Generation failed: ${error.message}`, true);
     finished();
   }
 }
@@ -181,7 +170,7 @@ async function generateFile(model, seconds, temperature) {
   spectralBusy = true;
   buttons();
   $("spectralGenerateMetrics").replaceChildren();
-  say("spectral", "Generating…");
+  status("spectralGenerateStatus", "Generating…");
   try {
     const began = performance.now();
     spectralAudio = await blobRequest("/generate", { method: "POST", json: { model_id: model, seconds, temperature } });
@@ -193,11 +182,11 @@ async function generateFile(model, seconds, temperature) {
       ["TIME TAKEN", `${number(took, 1)} s`],
       ["SPEED", `${number(seconds / Math.max(took, 0.001), 1)} × real time`],
     ]);
-    say("spectral", "Audio is ready.");
+    status("spectralGenerateStatus", "Audio is ready.");
     // The browser may refuse to play by itself; the player stays usable.
-    await $("player").play().catch(() => say("spectral", "Audio is ready. Press play."));
+    await $("player").play().catch(() => status("spectralGenerateStatus", "Audio is ready. Press play."));
   } catch (error) {
-    say("spectral", `Generation failed: ${error.message}`, true);
+    status("spectralGenerateStatus", `Generation failed: ${error.message}`, true);
   } finally {
     spectralBusy = false;
     buttons();
@@ -207,9 +196,9 @@ async function generateFile(model, seconds, temperature) {
 $("generate").addEventListener("click", () => {
   const name = trainer();
   const model = $("generateModel").value;
-  if (!model) return say(name, "Train a model first.", true);
+  if (!model) return status(`${name}GenerateStatus`, "Train a model first.", true);
   const fields = [$("generateSeconds"), $("generateTemperature")].filter((field) => !field.disabled);
-  if (!fields.every((field) => field.checkValidity())) return say(name, "Correct the marked values first.", true);
+  if (!fields.every((field) => field.checkValidity())) return status(`${name}GenerateStatus`, "Correct the marked values first.", true);
   const start = name === "transformer" ? generateSong : generateFile;
   return start(model, Number($("generateSeconds").value), Number($("generateTemperature").value));
 });
@@ -219,7 +208,7 @@ $("generateStop").addEventListener("click", async () => {
     await audio?.suspend();
     await request(`/models/transformer/generation-jobs/${job}`, { method: "POST" });
   } catch (error) {
-    say("transformer", error.message, true);
+    status("transformerGenerateStatus", error.message, true);
   }
 });
 
@@ -229,7 +218,7 @@ $("generateSave").addEventListener("click", async () => {
     if (name === "transformer") save(await song(), `${job}.wav`);
     else save(spectralAudio, "spectral.wav");
   } catch (error) {
-    say(name, `Could not save the audio: ${error.message}`, true);
+    status(`${name}GenerateStatus`, `Could not save the audio: ${error.message}`, true);
   }
 });
 
