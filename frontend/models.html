@@ -36,7 +36,7 @@
     <header class="topbar">
       <div class="crumb">MODEL LIBRARY <span>/</span> MODELS</div>
       <div class="topbar-actions">
-        <span class="version-chip">BUILD · dev</span>
+        <label class="visually-hidden" for="trainerChoice">Trainer</label><select id="trainerChoice" class="trainer-choice form-select dark-input"></select><span class="version-chip">BUILD · dev</span>
         
       </div>
     </header>
@@ -58,7 +58,7 @@
         <div class="pipeline-step"><span class="pipeline-index">5</span><div><strong>Generate</strong><p>Render audio with a compatible trained model.</p><span class="small-muted">Select a trained model before generating.</span></div><a class="btn-outline-custom" href="./generation.html">Open generation ↗</a></div>
       </div>
     </section>
-\n    <section id="studio" class="hero-section">
+    <section id="studio" class="hero-section">
       <div class="hero-copy">
         <div class="eyebrow"><span class="eyebrow-line"></span> YOUR GENERATIVE AUDIO WORKSPACE</div>
         <h1>Make something<br><em>that moves.</em></h1>
@@ -88,9 +88,9 @@
     <section class="section-block" id="generation">
       <div class="section-heading">
         <div><div class="eyebrow">01 / CREATE</div><h2>Generation studio</h2><p>Choose a trained model and render an audio sketch.</p></div>
-        <span class="section-note">CURRENTLY AVAILABLE · SPECTRAL BASELINE</span>
+        
       </div>
-      <div class="studio-grid">
+      <div class="studio-grid" data-trainer="spectral_analysis">
         <div class="panel generation-panel">
           <div class="panel-top"><span class="panel-kicker">RENDER ENGINE</span><span class="live-pill"><i></i> READY</span></div>
           <label class="field-label" for="trainedModelSelect">Model</label>
@@ -111,6 +111,23 @@
           <div class="visual-footer"><div><small>OUTPUT FORMAT</small><strong>WAV · 22.05 kHz</strong></div><div><small>MODEL FAMILY</small><strong>Spectral Analysis</strong></div></div>
         </div>
       </div>
+          <div class="panel neural-panel" data-trainer="full_song">
+        <h3>Full-Song generation</h3>
+          <div class="form-grid">
+            <div><label class="field-label" for="fullSongGenerateModel">Model</label><select id="fullSongGenerateModel" class="form-select dark-input"><option value="">Select a model</option></select></div>
+            <div><label class="field-label" for="fullSongSeconds">Length in seconds</label><input id="fullSongSeconds" class="form-control dark-input" type="number" min="1" max="3600" value="30"></div>
+            <div><label class="field-label" for="fullSongTemperature">Variation</label><input id="fullSongTemperature" class="form-control dark-input" type="number" min="0.05" max="2" step="0.05" value="1"></div>
+            <div><label class="field-label" for="fullSongGenerationSeed">Seed (optional)</label><input id="fullSongGenerationSeed" class="form-control dark-input" type="number" min="0"></div>
+          </div>
+          <div class="button-row secondary-row">
+            <label class="check-line"><input id="fullSongContinuous" type="checkbox"> Continuous (until stopped, at most 1 hour)</label>
+            <button id="fullSongGenerate" class="btn-primary-custom" type="button">Generate song</button>
+            <button id="fullSongStop" class="btn-danger-quiet" type="button" disabled>Stop</button>
+            <button id="fullSongSave" class="btn-outline-custom" type="button" disabled>Save song</button>
+          </div>
+          <div id="fullSongGenerateStatus" class="inline-status" role="status">Generate with a trained or initialized Full-Song model.</div>
+      </div>
+<script type="module" src="./fullsong-generate.js?v=dev"></script>
     </section>
 
     <section id="datasets" class="section-block">
@@ -118,6 +135,8 @@
         <div><div class="eyebrow">02 / PREPARE</div><h2>Dataset workspace</h2></div>
         <span class="section-note">LOCAL DECODE · AUTO MANIFEST · VERIFIED UPLOAD</span>
       </div>
+      <p class="panel-description" data-trainer="spectral_analysis">Spectral Analysis takes its audio on the <a href="./training.html">Train</a> page.</p>
+      <div data-trainer="full_song">
       <div class="panel">
         <div class="dataset-layout">
           <div>
@@ -144,6 +163,7 @@
         </div>
         <div class="rights-note"><span>ⓘ</span><div><strong>Rights and split integrity matter.</strong> The app generates train / validation / test splits by artist group where possible. Review the editable manifest. Do not assign recordings by the same artist across different splits.</div></div>
       </div>
+    </div>
     </section>
 
     <section id="training" class="section-block">
@@ -151,15 +171,12 @@
         <div><div class="eyebrow">03 / LEARN</div><h2>Training workbench</h2></div>
       </div>
       <div class="training-grid">
-        <div class="panel">
+        <div class="panel" data-trainer="spectral_analysis">
           <div class="panel-top"><span class="panel-kicker">BASELINE TRAINER</span><span class="tag-muted">AVAILABLE</span></div>
           <h3>Spectral Analysis</h3>
           
           <label class="field-label" for="trainingModelSelect">Continue training</label>
           <select id="trainingModelSelect" class="form-select dark-input"><option value="">Default active model (new training)</option></select>
-          <label class="field-label mt-3" for="trainingModelType">Model type</label>
-          <select id="trainingModelType" class="form-select dark-input"><option value="spectral_analysis">Spectral Analysis</option></select>
-          <div id="modelTypeHelp" class="small-muted mt-2">Model capabilities are loaded from the backend.</div>
           <label class="field-label mt-3" for="musicFiles">Training audio</label>
           <input id="musicFiles" class="form-control file-input" type="file" accept=".mp3,.mp4,.m4a,.mp4a,.mp4v,audio/*,video/mp4" multiple>
           <div class="button-row"><button id="preprocess" class="btn-outline-custom">Preprocess locally</button><button id="train" class="btn-primary-custom" disabled>Preprocess files first</button></div>
@@ -167,7 +184,7 @@
           <div id="trainStatus" class="inline-status">Choose training files and preprocess them to continue.</div>
           <div class="progress custom-progress" role="progressbar" aria-label="Preprocessing progress"><div id="progress" class="progress-bar" style="width:0%"></div></div>
         </div>
-        <div class="panel neural-panel">
+        <div class="panel neural-panel" data-trainer="full_song">
           <div class="panel-top"><span class="panel-kicker">NEURAL TRAINER</span><span class="tag-experimental">RESEARCH PREVIEW</span></div>
           <h3>Full-Song Transformer</h3>
           
@@ -231,13 +248,13 @@
         <button id="refreshModels" class="btn-outline-custom" type="button">↻ Refresh library</button>
       </div>
       <div class="panel">
-        <div class="library-actions">
+        <div class="library-actions" data-trainer="spectral_analysis">
           <div><label class="field-label" for="snapshotModelName">Save active model as a new snapshot</label><div class="input-action"><input id="snapshotModelName" class="form-control dark-input" type="text" maxlength="160" placeholder="Name this model"><button id="saveModelSnapshot" class="btn-outline-custom">Save snapshot</button></div></div>
           <div><label class="field-label" for="libraryModelFile">Import a model artifact</label><div class="input-action"><input id="libraryModelFile" class="form-control file-input" type="file" accept=".json,application/json"><button id="importLibraryModel" class="btn-outline-custom">Import</button></div></div>
         </div>
         <div id="libraryStatus" class="inline-status"></div>
         <div id="modelLibraryList" class="model-list" aria-live="polite"></div>
-        <div class="model-io">
+        <div class="model-io" data-trainer="spectral_analysis">
           <div><span class="field-label">Legacy artifact export / import</span><p class="panel-description">Portable JSON model files for the Spectral Analysis baseline.</p></div>
           <div class="input-action"><button id="saveModel" class="btn-quiet">Export active model</button><input id="modelFile" class="form-control file-input" type="file" accept=".json,application/json"><button id="loadModel" class="btn-quiet">Upload</button></div>
           <div id="modelStatus" class="inline-status">Import or export JSON artifacts for the Spectral Analysis baseline.</div>
@@ -249,7 +266,9 @@
   </main>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="./trainers.js?v=dev"></script>
 <script type="module" src="./app.js?v=dev"></script>
 <script type="module" src="./studio.js?v=dev"></script>
+<script type="module" src="./fullsong-generate.js?v=dev"></script>
 </body>
 </html>

@@ -122,30 +122,28 @@ impl Default for ModelRegistry {
                 display_name: "Full-Song Transformer",
                 available: true,
                 training_supported: true,
-                generation_supported: false,
+                generation_supported: true,
                 input_representation: "EnCodec 48 kHz four-codebook frame tokens",
                 description: "Causal frame Transformer trained with autoregressive next-frame prediction and persistent memory.",
                 preprocessing: None,
             },
         };
-            // Kept only for deserializing and validating stored JSON artifacts;
-            // it is intentionally absent from the public model catalog.
-            let legacy_spectral = ModelImplementation {
-                info: ModelTypeInfo {
-                    id: "spectral_analysis",
-                    display_name: "Spectral Analysis",
-                    available: false,
-                    training_supported: false,
-                    generation_supported: false,
-                    input_representation: "legacy log-magnitude spectral frames",
-                    description: "Not offered by the primary training workflow.",
-                    preprocessing: None,
-                },
-            };
+        let spectral = ModelImplementation {
+            info: ModelTypeInfo {
+                id: "spectral_analysis",
+                display_name: "Spectral Analysis",
+                available: true,
+                training_supported: true,
+                generation_supported: true,
+                input_representation: "log-magnitude spectral frames",
+                description: "Small baseline model trained on spectral frames prepared in the browser.",
+                preprocessing: None,
+            },
+        };
             Self {
                 implementations: BTreeMap::from([
                     (transformer.info.id, transformer),
-                    (legacy_spectral.info.id, legacy_spectral),
+                    (spectral.info.id, spectral),
                 ]),
             }
     }
@@ -165,7 +163,7 @@ impl ModelRegistry {
     /// Public model catalog. Transformer training is the primary supported
     /// workflow; legacy spectral dispatch remains internal and is not advertised.
     pub fn list(&self) -> Vec<ModelTypeInfo> {
-        self.implementations.get("full_song").map(|item| vec![item.info]).unwrap_or_default()
+        self.implementations.values().map(|item| item.info).collect()
     }
 
     pub fn validate_artifact(&self, artifact: &ModelArtifact) -> Result<(), String> {
@@ -221,14 +219,14 @@ mod tests {
     }
 
     #[test]
-    fn transformer_is_the_primary_registered_trainable_model() {
+    fn both_trainers_are_listed() {
         let registry = ModelRegistry::default();
         assert!(registry.resolve(ModelType::FullSong).is_ok());
         let types = registry.list();
-        assert_eq!(types.len(), 1);
+        assert_eq!(types.len(), 2);
         let transformer = types.iter().find(|item| item.id == "full_song").unwrap();
         assert!(transformer.available && transformer.training_supported);
-        assert!(!transformer.generation_supported);
+        assert!(transformer.generation_supported);
         assert_eq!(transformer.input_representation, "EnCodec 48 kHz four-codebook frame tokens");
     }
 }

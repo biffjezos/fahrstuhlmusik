@@ -12,22 +12,55 @@ use std::{
     cell::{Cell, RefCell},
     fs::{self, File},
     io::{BufReader, BufWriter, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
-const CHECKPOINT: &str = "checkpoint.safetensors";
-const OPTIMIZER: &str = "optimizer-state.safetensors";
+/// Names the step of the last checkpoint whose two files were both written.
+const LATEST: &str = "checkpoint.step";
 const CANCEL_POLL: Duration = Duration::from_millis(250);
+
+fn checkpoint_file(job: &Path, step: u64) -> PathBuf {
+    job.join(format!("checkpoint-{step}.safetensors"))
+}
+
+fn optimizer_file(job: &Path, step: u64) -> PathBuf {
+    job.join(format!("optimizer-state-{step}.safetensors"))
+}
+
+fn latest_step(job: &Path) -> Option<u64> {
+    fs::read_to_string(job.join(LATEST)).ok()?.parse().ok()
+}
 
 /// Whether a job has what resuming needs.
 pub(crate) fn can_resume(job: &Path) -> bool {
-    job.join(CHECKPOINT).is_file() && job.join(OPTIMIZER).is_file()
+    checkpoint_path(job).is_some_and(|model| model.is_file())
+        && latest_step(job).is_some_and(|step| optimizer_file(job, step).is_file())
 }
 
-pub(crate) fn checkpoint_path(job: &Path) -> std::path::PathBuf {
-    job.join(CHECKPOINT)
+/// The model of the last complete checkpoint.
+pub(crate) fn checkpoint_path(job: &Path) -> Option<PathBuf> {
+    latest_step(job).map(|step| checkpoint_file(job, step))
+}
+
+/// Writes both files of a step, then names it, then removes the one before.
+fn save_checkpoint(
+    job: &Path,
+    step: u64,
+    model: &FullSongModel,
+    optimizer: impl FnOnce(&mut BufWriter<File>) -> Result<()>,
+) -> Result<()> {
+    let previous = latest_step(job);
+    replace(&optimizer_file(job, step), optimizer)?;
+    save_model(model, &checkpoint_file(job, step))?;
+    replace(&job.join(LATEST), |sink| Ok(write!(sink, "{step}")?))?;
+    if let Some(old) = previous.filter(|&old| old != step) {
+        for file in [checkpoint_file(job, old), optimizer_file(job, old)] {
+            let _ = fs::remove_file(file);
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn load_model(path: &Path) -> Result<FullSongModel> {
@@ -60,8 +93,9 @@ pub(crate) fn starting_point<O>(
     if !resume {
         return Ok((load_model(weights)?, None));
     }
-    let model = load_model(&job.join(CHECKPOINT))?;
-    let state = File::open(job.join(OPTIMIZER)).context("Cannot open the optimizer state.")?;
+    let step = latest_step(job).context("This job has no checkpoint.")?;
+    let model = load_model(&checkpoint_file(job, step))?;
+    let state = File::open(optimizer_file(job, step)).context("Cannot open the optimizer state.")?;
     let optimizer = load_optimizer(&model, BufReader::new(state))?;
     Ok((model, Some(optimizer)))
 }
@@ -149,8 +183,7 @@ pub(crate) fn run(
                         send("running");
                     }
                     Event::Checkpoint { model, optimizer } => {
-                        replace(&job.join(OPTIMIZER), |sink| Ok(train::save_optimizer(optimizer, model, sink)?))
-                            .and_then(|()| save_model(model, &job.join(CHECKPOINT)))
+                        save_checkpoint(job, optimizer.step, model, |sink| Ok(train::save_optimizer(optimizer, model, sink)?))
                             .map_err(|e| format!("Could not save a checkpoint: {e:#}"))?;
                         progress.borrow_mut()["checkpoint_step"] = json!(optimizer.step);
                         send(if last_in_epoch { "validating" } else { "running" });
@@ -229,7 +262,7 @@ mod tests {
         let last = states.borrow().last().unwrap().1.clone();
         assert_eq!((last["completed_steps"].as_u64(), last["checkpoint_step"].as_u64()), (Some(1), Some(1)));
         // What training saves, the app still accepts.
-        crate::neural_artifact::validate(&checkpoint_path(&job), Some("tiny")).unwrap();
+        crate::neural_artifact::validate(&checkpoint_path(&job).unwrap(), Some("tiny")).unwrap();
 
         let (model, optimizer) = starting_point(&weights, &job, true, load).unwrap();
         let mut engine = CpuTrainer::new(model, optimizer).unwrap();
@@ -237,6 +270,10 @@ mod tests {
         let RunEnd::Completed { validation_loss: second } = go(&mut engine, 2) else { panic!("cancelled") };
         assert_eq!(engine.steps(), 3);
         assert!(second < first, "{second} is not below {first}");
+        assert!(!checkpoint_file(&job, 1).exists() && !optimizer_file(&job, 1).exists());
+        // Files of a step that was never named are not resumed from.
+        fs::write(optimizer_file(&job, 4), b"half").unwrap();
+        assert_eq!(latest_step(&job), Some(3));
 
         fs::write(job.join("cancel"), b"cancel").unwrap();
         assert_eq!(go(&mut engine, 1), RunEnd::Cancelled);

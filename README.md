@@ -23,6 +23,14 @@ The template's `ALLOWED_ORIGIN` must exactly match the frontend origin, without 
 
 **Settings → Check GPUs** tests every NVIDIA card in the server with `hmmly-ml`'s CUDA check and shows a log to copy. It holds the GPU while it runs, so training and generation are refused until it ends or is cancelled. The API is `POST`/`GET /diagnostics/gpu-check` and `POST /diagnostics/gpu-check/cancel`, with the same bearer token as every other call.
 
+## Full-Song generation
+
+The Full-Song panel generates from the model named there: a fixed length or continuously until stopped, at most one hour. The GPU samples the frames with `hmmly-ml`; its EnCodec decoder turns them into 48 kHz stereo audio on the CPU, one WAV segment at a time, so a slow CPU delays playback. The server keeps only the newest song: use **Save song**. API: `POST /models/full-song/generate`, `GET`/`POST` (cancel) `/models/full-song/generation-jobs/<job>`, `GET …/segments/<n>`. The image holds the `facebook/encodec_48khz` weights (`ENCODEC_WEIGHTS`), which carry their publisher's licence.
+
+## Trainers
+
+The app shows one trainer at a time, chosen in the top bar, with only that trainer's settings, panels and models. `frontend/trainers.js` defines each one and its properties; a new trainer adds an entry there and marks its parts of the pages with `data-trainer="<id>"`.
+
 ## Dataset and training workflow
 
 1. Select multiple audio/video files in the Datasets workspace.

@@ -93,6 +93,24 @@ impl ModelLibrary {
         Ok(artifact)
     }
 
+    /// Every stored model that still loads.
+    pub fn list(&self, registry: &ModelRegistry) -> Result<Vec<ModelArtifact>> {
+        let entries = match fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error.into()),
+        };
+        let mut models = Vec::new();
+        for entry in entries {
+            let path = entry?.path();
+            let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+            if path.extension().is_some_and(|e| e == "json") {
+                models.extend(self.get(id, registry).ok());
+            }
+        }
+        Ok(models)
+    }
+
     pub fn delete(&self, id: &str) -> Result<()> {
         let path = self.artifact_path(id)?;
         if !path.exists() { return Err(anyhow!("Model '{id}' was not found.")); }
