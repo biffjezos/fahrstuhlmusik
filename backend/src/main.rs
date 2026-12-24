@@ -15,6 +15,7 @@ mod model_publish;
 mod capabilities;
 mod full_song;
 mod gpu_check;
+mod generation;
 
 use subtle::ConstantTimeEq;
 use dataset_manifest::DatasetManifest;
@@ -1234,10 +1235,11 @@ async fn models_list(State(s): State<AppState>, headers: HeaderMap) -> Response 
         return api_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid bearer token");
     }
     let root = s.dataset_dir.join("models").join("full-song");
+    let active_id = s.active_model_id.read().await.clone();
+    let frames_learned = s.model.read().await.frames_learned;
     match tokio::task::spawn_blocking(move || -> Result<Vec<serde_json::Value>> {
-        let mut models = Vec::new();
-        if !root.exists() { return Ok(models); }
-        for entry in fs::read_dir(&root)? {
+        let mut models = spectral_entries(s.library.list(&s.registry)?, &active_id, frames_learned);
+        for entry in fs::read_dir(&root).into_iter().flatten() {
             let entry = entry?;
             if !entry.file_type()?.is_dir() { continue; }
             let model_id = entry.file_name().to_string_lossy().into_owned();
@@ -1268,13 +1270,27 @@ async fn models_list(State(s): State<AppState>, headers: HeaderMap) -> Response 
                 }
             }));
         }
-        models.sort_by(|a,b| a["model_id"].as_str().cmp(&b["model_id"].as_str()));
+        models.sort_by(|a,b| (a["type"].as_str(), a["model_id"].as_str()).cmp(&(b["type"].as_str(), b["model_id"].as_str())));
         Ok(models)
     }).await {
         Ok(Ok(models)) => Json(models).into_response(),
         Ok(Err(error)) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRANSFORMER_LIBRARY_READ_FAILED", format!("{error:#}")),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "TRANSFORMER_LIBRARY_TASK_FAILED", format!("{error:#}")),
     }
+}
+
+/// The Spectral Analysis models a client can generate from: the one in memory,
+/// then the stored ones.
+fn spectral_entries(stored: Vec<ModelArtifact>, active_id: &str, frames_learned: usize) -> Vec<serde_json::Value> {
+    let entry = |id: &str, name: &str, trained: bool| serde_json::json!({
+        "model_id": id, "type": "spectral_analysis", "name": name,
+        "trained": trained, "active": id == active_id,
+    });
+    let mut models = vec![entry(active_id, "Spectral Analysis (active)", frames_learned > 0)];
+    models.extend(stored.iter()
+        .filter(|a| a.model_type == ModelType::SpectralAnalysis && a.model_id != active_id)
+        .map(|a| entry(&a.model_id, &a.name, true)));
+    models
 }
 
 async fn models_import(State(s): State<AppState>, headers: HeaderMap,
@@ -1643,6 +1659,7 @@ async fn main() -> Result<()> {
         .route("/model-types", get(model_types))
         .merge(full_song::routes())
         .merge(gpu_check::routes())
+        .merge(generation::routes())
         .route("/models/:id/download", get(download_full_song_model))
         .route("/models/full-song/architecture", get(full_song_architecture))
         .route("/models/full-song/import/:model_id", post(import_full_song_artifact))

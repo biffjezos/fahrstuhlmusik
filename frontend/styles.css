@@ -22,3 +22,6 @@
 .primary-menu a{color:#aeb3a8;text-decoration:none;padding:7px 10px;border-radius:7px;font-size:13px}
 .primary-menu a:hover,.primary-menu a.active{color:var(--accent);background:#252a21}
 .primary-menu .menu-divider{width:1px;height:24px;background:var(--line);margin:0 5px}
+
+[data-trainer][hidden] { display: none !important; }
+.trainer-choice { width: auto; }

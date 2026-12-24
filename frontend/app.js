@@ -8,15 +8,7 @@ let token = sessionStorage.getItem("backendToken") || "";
 let prepared = null;
 let updatedModel = null;
 
-const DEFAULT_SETTINGS = {
-  batchSize: 128,
-  sampleRate: 22050,
-  fftSize: 1024,
-  hopSize: 256,
-  maxFrequency: 4000,
-  generationSeconds: 12,
-  temperature: 0.8
-};
+const DEFAULT_SETTINGS = window.Trainers.defaults();
 
 function getSettings() {
   try {
@@ -172,7 +164,6 @@ if ($("saveConnection")) $("saveConnection").onclick = () => {
   sessionStorage.setItem("backendToken", token);
   status("connectionStatus", backend ? "Connection settings saved for this browser session." : "No backend URL saved.");
   if (backend) {
-    loadModelTypes();
     refreshModelLibrary();
   }
 };
@@ -430,7 +421,7 @@ $("train").onclick = async () => {
     return status("trainStatus", "Configure the backend first.", true);
   }
 
-  const selectedModelType = $("trainingModelType").value;
+  const selectedModelType = "spectral_analysis";
   const selectedTrainingModelId = $("trainingModelSelect")?.value || "";
   const settings = getSettings();
   let trainingSessionId;
@@ -701,36 +692,6 @@ $("loadModel").onclick = async () => {
 updateTrainingControls();
 
 
-async function loadModelTypes() {
-  if (!backend) return;
-  try {
-    const response = await fetch(`${backend}/model-types`, { headers: headers(false) });
-    if (!response.ok) throw await responseError(response, "Could not load model capabilities");
-    const types = await response.json();
-    const select = $("trainingModelType");
-    const previous = select.value;
-    select.replaceChildren();
-    for (const type of types) {
-      const option = document.createElement("option");
-      option.value = type.id;
-      option.textContent = type.available ? type.display_name : `${type.display_name} (not available yet)`;
-      option.disabled = !type.available || !type.training_supported;
-      option.title = type.description;
-      select.appendChild(option);
-    }
-    if ([...select.options].some(option => option.value === previous && !option.disabled)) select.value = previous;
-    const selected = types.find(type => type.id === select.value);
-    $("modelTypeHelp").textContent = selected
-      ? selected.description + (selected.preprocessing ? ` Default preprocessing: ${selected.preprocessing.sample_rate} Hz, FFT ${selected.preprocessing.fft_size}, hop ${selected.preprocessing.hop_size}.` : "")
-      : "No available training model type.";
-  } catch (error) {
-    $("modelTypeHelp").textContent = error.message;
-  }
-}
-$("trainingModelType").addEventListener("change", () => {
-  $("modelTypeHelp").textContent = $("trainingModelType").selectedOptions[0]?.title || "";
-});
-
 async function libraryRequest(path, options = {}) {
   const response = await fetch(`${backend}${path}`, { ...options, headers: { ...headers(!!options.body), ...(options.headers || {}) } });
   if (!response.ok) throw await responseError(response, "Model library request failed");
@@ -748,38 +709,32 @@ async function refreshModelLibrary() {
   libraryMessage("Loading model library...");
   try {
     const response = await libraryRequest("/models");
-    const models = await response.json();
+    const all = await response.json();
+    document.dispatchEvent(new CustomEvent("modelsloaded", { detail: all }));
+    const trainer = window.Trainers.selected();
+    const models = all.filter(model => model.type === trainer.id);
     if ($("dashboardModelCount")) $("dashboardModelCount").textContent = `${models.length} models`;
     const dashboardModel = models[0];
-    if ($("dashboardModel")) $("dashboardModel").textContent = dashboardModel?.name || "No Transformer initialized";
+    if ($("dashboardModel")) $("dashboardModel").textContent = dashboardModel?.name || "No model yet";
     if ($("workflowModelInfo")) $("workflowModelInfo").textContent = dashboardModel
       ? dashboardModel.model_id + " · " + (dashboardModel.trained ? "trained" : "initialized")
-      : "No Transformer initialized yet.";
-    const trainedSelect = $("trainedModelSelect");
+      : "No model yet.";
+    const spectral = all.filter(model => model.type === "spectral_analysis");
+    const label = model => `${model.name} · ${model.model_id}`;
     const trainingSelect = $("trainingModelSelect");
     const previousTrainingSelection = trainingSelect.value;
-    trainingSelect.replaceChildren();
-    const defaultTrainingOption = document.createElement("option");
-    defaultTrainingOption.value = "";
-    defaultTrainingOption.textContent = "Default active model (new training)";
-    trainingSelect.appendChild(defaultTrainingOption);
-    trainedSelect.replaceChildren();
-    for (const model of models) {
-      if (model.type !== "full_song") continue;
-      const trainingOption = document.createElement("option");
-      trainingOption.value = model.model_id;
-      trainingOption.textContent = `${model.name} · ${model.model_id}${model.active ? " · Active" : ""}`;
-      trainingSelect.appendChild(trainingOption);
-      // Transformer generation is not exposed yet; never offer it to the spectral renderer.
-    }
+    trainingSelect.replaceChildren(new Option("Active model", ""),
+      ...spectral.filter(model => !model.active).map(model => new Option(label(model), model.model_id)));
     if ([...trainingSelect.options].some(option => option.value === previousTrainingSelection)) {
       trainingSelect.value = previousTrainingSelection;
     }
-    trainedSelect.replaceChildren();
-    const unavailable = document.createElement("option");
-    unavailable.value = "";
-    unavailable.textContent = "Transformer generation is not exposed yet";
-    trainedSelect.appendChild(unavailable);
+    const trainedSelect = $("trainedModelSelect");
+    const previousSelection = trainedSelect.value;
+    trainedSelect.replaceChildren(...spectral.filter(model => model.trained).map(model => new Option(label(model), model.model_id)));
+    if (!trainedSelect.options.length) trainedSelect.append(new Option("Train a model first", ""));
+    if ([...trainedSelect.options].some(option => option.value === previousSelection)) {
+      trainedSelect.value = previousSelection;
+    }
     const host = $("modelLibraryList");
     host.replaceChildren();
     if (!models.length) {
@@ -808,7 +763,7 @@ async function refreshModelLibrary() {
         training.hidden_size ? "width " + training.hidden_size : "",
         model.parameter_count ? Number(model.parameter_count).toLocaleString() + " parameters" : ""
       ].filter(Boolean).join(" · ");
-      meta.textContent = "TRANSFORMER · ID: " + model.model_id + " · " +
+      meta.textContent = trainer.name + " · ID: " + model.model_id + " · " +
         (model.trained ? "Trained" : "Initialized") + (config ? " · " + config : "");
       info.append(title, meta);
       const actions = document.createElement("div");
@@ -823,7 +778,7 @@ async function refreshModelLibrary() {
         };
         return button;
       };
-      actions.appendChild(makeButton("Export Safetensors", "btn-outline-primary", async () => {
+      if (model.type === "full_song") actions.appendChild(makeButton("Export Safetensors", "btn-outline-primary", async () => {
         const response = await libraryRequest("/models/" + encodeURIComponent(model.model_id) + "/download");
         const blob = await response.blob();
         const url = URL.createObjectURL(blob);
@@ -834,7 +789,7 @@ async function refreshModelLibrary() {
       }));
       item.append(info, actions); host.appendChild(item);
     }
-    libraryMessage(models.length + " Transformer model(s) in the server library.");
+    libraryMessage(`${models.length} ${trainer.name} model(s) in the server library.`);
   } catch (error) { libraryMessage(error.message, true); }
   finally { $("refreshModels").disabled = false; }
 }
@@ -876,7 +831,8 @@ $("importLibraryModel").onclick = async () => {
   finally { $("importLibraryModel").disabled = false; }
 };
 
-if (backend) { loadModelTypes(); refreshModelLibrary(); }
+document.addEventListener("trainerchange", () => { if (backend) refreshModelLibrary(); });
+if (backend) refreshModelLibrary();
 
 window.addEventListener("error", (event) => {
   notify(event.error?.message || event.message || "An unexpected client-side error occurred.");
