@@ -1,12 +1,9 @@
 //! Transformer model file routes.
-use crate::{
-    http::{api_error, require_token},
-    neural_artifact, AppState,
-};
+use crate::{http::api_error, neural_artifact, AppState};
 use axum::{
     body::Body,
     extract::{Path, State},
-    http::{HeaderMap, HeaderValue, StatusCode},
+    http::{HeaderValue, StatusCode},
     response::Response,
     routing::get,
     Router,
@@ -27,10 +24,8 @@ fn attachment(name: &str) -> HeaderValue {
 
 async fn download_transformer_revision(
     State(s): State<AppState>,
-    headers: HeaderMap,
     Path((model_id, job_id)): Path<(String, String)>,
 ) -> Response {
-    require_token!(s, headers);
     if !neural_artifact::safe_id(&model_id) || !neural_artifact::safe_id(&job_id) {
         return api_error(
             StatusCode::BAD_REQUEST,

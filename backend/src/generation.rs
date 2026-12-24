@@ -7,7 +7,7 @@
 //! runs. If nobody fetches it any more, it stops and frees the GPU.
 use crate::{
     capabilities::{self, Work},
-    http::{api_error, require_token},
+    http::api_error,
     model_store,
     neural_artifact::{self, safe_id},
     training::replace,
@@ -17,7 +17,7 @@ use crate::{
 use anyhow::{anyhow, Context, Result};
 use axum::{
     extract::{rejection::JsonRejection, Path, State},
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -246,10 +246,8 @@ fn jobs_dir(state: &AppState) -> PathBuf {
 
 async fn start(
     State(s): State<AppState>,
-    headers: HeaderMap,
     payload: std::result::Result<Json<GenerateRequest>, JsonRejection>,
 ) -> Response {
-    require_token!(s, headers);
     let request = match payload {
         Ok(Json(value)) => value,
         Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", error.to_string()),
@@ -352,12 +350,7 @@ fn job_dir(state: &AppState, job_id: &str) -> Option<PathBuf> {
     safe_id(job_id).then(|| jobs_dir(state).join(job_id))
 }
 
-async fn status(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Path(job_id): Path<String>,
-) -> Response {
-    require_token!(s, headers);
+async fn status(State(s): State<AppState>, Path(job_id): Path<String>) -> Response {
     let Some(directory) = job_dir(&s, &job_id) else {
         return transformer::invalid_id();
     };
@@ -371,12 +364,7 @@ async fn status(
     }
 }
 
-async fn cancel(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Path(job_id): Path<String>,
-) -> Response {
-    require_token!(s, headers);
+async fn cancel(State(s): State<AppState>, Path(job_id): Path<String>) -> Response {
     let Some(directory) = job_dir(&s, &job_id) else {
         return transformer::invalid_id();
     };
@@ -385,10 +373,8 @@ async fn cancel(
 
 async fn segment(
     State(s): State<AppState>,
-    headers: HeaderMap,
     Path((job_id, index)): Path<(String, u32)>,
 ) -> Response {
-    require_token!(s, headers);
     let Some(directory) = job_dir(&s, &job_id) else {
         return transformer::invalid_id();
     };

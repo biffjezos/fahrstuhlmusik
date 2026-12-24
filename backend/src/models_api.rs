@@ -1,6 +1,6 @@
 //! The server's model routes. None of them knows a model type.
 use crate::{
-    http::{api_error, require_token, MAX_BODY_BYTES},
+    http::{api_error, MAX_BODY_BYTES},
     model_store,
     transformer::GpuLease,
     AppState,
@@ -9,7 +9,7 @@ use anyhow::Result;
 use axum::{
     body::{to_bytes, Body},
     extract::{rejection::JsonRejection, Path, State},
-    http::{header, HeaderMap, StatusCode},
+    http::{header, StatusCode},
     response::{IntoResponse, Response},
     routing::{delete, get, post},
     Json, Router,
@@ -50,8 +50,7 @@ fn taken() -> Response {
     )
 }
 
-async fn list(State(s): State<AppState>, headers: HeaderMap) -> Response {
-    require_token!(s, headers);
+async fn list(State(s): State<AppState>) -> Response {
     let root = s.dataset_dir.clone();
     let listed = blocking(
         "MODEL_LIST_FAILED",
@@ -64,8 +63,7 @@ async fn list(State(s): State<AppState>, headers: HeaderMap) -> Response {
     }
 }
 
-async fn import(State(s): State<AppState>, headers: HeaderMap, body: Body) -> Response {
-    require_token!(s, headers);
+async fn import(State(s): State<AppState>, body: Body) -> Response {
     // Read after the token check: model files are far over axum's JSON limit.
     let bytes = match to_bytes(body, MAX_BODY_BYTES).await {
         Ok(bytes) => bytes,
@@ -93,8 +91,7 @@ async fn import(State(s): State<AppState>, headers: HeaderMap, body: Body) -> Re
     }
 }
 
-async fn export(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
-    require_token!(s, headers);
+async fn export(State(s): State<AppState>, Path(id): Path<String>) -> Response {
     let root = s.dataset_dir.clone();
     let name = id.clone();
     let read = blocking("MODEL_NOT_FOUND", StatusCode::NOT_FOUND, move || {
@@ -123,11 +120,9 @@ struct CopyRequest {
 
 async fn copy(
     State(s): State<AppState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
     payload: std::result::Result<Json<CopyRequest>, JsonRejection>,
 ) -> Response {
-    require_token!(s, headers);
     let Json(request) = match payload {
         Ok(value) => value,
         Err(error) => {
@@ -150,8 +145,7 @@ async fn copy(
     }
 }
 
-async fn remove(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
-    require_token!(s, headers);
+async fn remove(State(s): State<AppState>, Path(id): Path<String>) -> Response {
     // A running job writes into its model's folder.
     let Some(_gpu) = GpuLease::acquire() else {
         return api_error(

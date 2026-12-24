@@ -5,7 +5,7 @@ use crate::{
     codec_runtime, codec_training_data, dataset_ingest,
     dataset_manifest::DatasetManifest,
     generator_architecture::{GeneratorConfig, Shape},
-    http::{api_error, require_token},
+    http::api_error,
     model_store,
     neural_artifact::{self, safe_id},
     training, AppState,
@@ -14,7 +14,7 @@ use anyhow::{anyhow, Context, Result};
 use axum::{
     body::Body,
     extract::{rejection::JsonRejection, Path, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -159,8 +159,7 @@ pub(crate) async fn file_response(path: PathBuf, content_type: &'static str) -> 
     }
 }
 
-async fn capabilities_report(State(s): State<AppState>, headers: HeaderMap) -> Response {
-    require_token!(s, headers);
+async fn capabilities_report() -> Response {
     match tokio::task::spawn_blocking(capabilities::report).await {
         Ok(report) => Json(report).into_response(),
         Err(error) => api_error(
@@ -180,10 +179,8 @@ struct InitializeRequest {
 
 async fn initialize(
     State(s): State<AppState>,
-    headers: HeaderMap,
     payload: std::result::Result<Json<InitializeRequest>, JsonRejection>,
 ) -> Response {
-    require_token!(s, headers);
     let request = json_body!(payload);
     match model_store::folder(&s.dataset_dir, &request.model_id) {
         Ok(folder) if folder.exists() => {
@@ -417,10 +414,8 @@ impl TrainingJob {
 
 async fn start_training(
     State(s): State<AppState>,
-    headers: HeaderMap,
     payload: std::result::Result<Json<TrainingRequest>, JsonRejection>,
 ) -> Response {
-    require_token!(s, headers);
     let request = json_body!(payload);
     let guard = s.dataset_lock.clone().read_owned().await;
     if let Err(error) = request.settings.validate() {
@@ -539,12 +534,7 @@ fn training_dir(state: &AppState, job_id: &str) -> Option<PathBuf> {
     safe_id(job_id).then(|| state.dataset_dir.join("training-jobs").join(job_id))
 }
 
-async fn training_status(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Path(job_id): Path<String>,
-) -> Response {
-    require_token!(s, headers);
+async fn training_status(State(s): State<AppState>, Path(job_id): Path<String>) -> Response {
     let Some(directory) = training_dir(&s, &job_id) else {
         return invalid_id();
     };
@@ -586,12 +576,7 @@ pub(crate) fn request_cancel(directory: &FsPath) -> Response {
     }
 }
 
-async fn cancel_training(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Path(job_id): Path<String>,
-) -> Response {
-    require_token!(s, headers);
+async fn cancel_training(State(s): State<AppState>, Path(job_id): Path<String>) -> Response {
     let Some(directory) = training_dir(&s, &job_id) else {
         return invalid_id();
     };
@@ -622,11 +607,9 @@ impl SettingsUpdate {
 
 async fn update_training_settings(
     State(s): State<AppState>,
-    headers: HeaderMap,
     Path(job_id): Path<String>,
     payload: std::result::Result<Json<SettingsUpdate>, JsonRejection>,
 ) -> Response {
-    require_token!(s, headers);
     let update = json_body!(payload);
     let Some(directory) = training_dir(&s, &job_id) else {
         return invalid_id();
@@ -659,12 +642,7 @@ async fn update_training_settings(
     }
 }
 
-async fn download_checkpoint(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Path(job_id): Path<String>,
-) -> Response {
-    require_token!(s, headers);
+async fn download_checkpoint(State(s): State<AppState>, Path(job_id): Path<String>) -> Response {
     let Some(directory) = training_dir(&s, &job_id) else {
         return invalid_id();
     };

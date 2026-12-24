@@ -25,12 +25,13 @@ mod spectral_gpu;
 mod transformer_api;
 
 use crate::{
-    http::{origin_of, require_api_token},
+    http::{origin_of, protected, ApiToken},
     spectral_api::TrainingSession,
     spectral_gpu::GpuEngine,
 };
 use anyhow::{anyhow, Result};
 use axum::{extract::State, http::HeaderValue, routing::get, Json, Router};
+use hmmly_ml_server::Authenticator;
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use tokio::sync::RwLock;
 use tower_http::{cors::CorsLayer, limit::RequestBodyLimitLayer};
@@ -38,7 +39,6 @@ use tower_http::{cors::CorsLayer, limit::RequestBodyLimitLayer};
 #[derive(Clone)]
 struct AppState {
     pub(crate) gpu: Arc<GpuEngine>,
-    pub(crate) token: String,
     pub(crate) dataset_dir: PathBuf,
     pub(crate) training_sessions: Arc<RwLock<HashMap<String, TrainingSession>>>,
     /// Read-held by work that writes dataset files; write-held by deletion.
@@ -56,17 +56,20 @@ async fn health(State(_s): State<AppState>) -> Json<serde_json::Value> {
     }))
 }
 
-/// Every route. Building it panics on a path the router does not accept.
-fn api() -> Router<AppState> {
-    Router::new()
-        .route("/health", get(health))
+/// Every route. All but `/health` need the server token. Building it panics on
+/// a path the router does not accept.
+fn api(auth: Arc<dyn Authenticator>) -> Router<AppState> {
+    let routes = Router::new()
         .merge(transformer::routes())
         .merge(gpu_check::routes())
         .merge(generation::routes())
         .merge(models_api::routes())
         .merge(spectral_api::routes())
         .merge(datasets_api::routes())
-        .merge(transformer_api::routes())
+        .merge(transformer_api::routes());
+    Router::new()
+        .route("/health", get(health))
+        .merge(protected(routes, auth))
 }
 
 #[tokio::main]
@@ -81,7 +84,7 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
-    let token = require_api_token(std::env::var("API_TOKEN").ok())?;
+    let token = ApiToken::new(std::env::var("API_TOKEN").ok())?;
 
     // CUDA initialization is deliberately performed before starting HTTP.
     // No CPU fallback is permitted.
@@ -96,7 +99,6 @@ async fn main() -> Result<()> {
 
     let state = AppState {
         gpu,
-        token,
         dataset_dir: PathBuf::from(&data_dir).join("datasets"),
         training_sessions: Arc::new(RwLock::new(HashMap::new())),
         dataset_lock: Arc::new(RwLock::new(())),
@@ -122,7 +124,7 @@ async fn main() -> Result<()> {
             axum::http::HeaderName::from_static("upload-offset"),
         ]);
 
-    let app = api()
+    let app = api(Arc::new(token))
         .layer(RequestBodyLimitLayer::new(http::MAX_BODY_BYTES))
         .layer(cors)
         .with_state(state);
@@ -146,6 +148,7 @@ async fn main() -> Result<()> {
 mod tests {
     #[test]
     fn every_route_path_is_accepted() {
-        let _ = super::api();
+        let auth = super::ApiToken::new(Some("x".repeat(32))).unwrap();
+        let _ = super::api(std::sync::Arc::new(auth));
     }
 }

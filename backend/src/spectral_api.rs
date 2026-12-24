@@ -2,7 +2,7 @@
 //! little-endian `f32`, one frame after the other.
 
 use crate::{
-    http::{api_error, require_token, MAX_BODY_BYTES},
+    http::{api_error, MAX_BODY_BYTES},
     model_store,
     spectral::{Model, SpectralRuntime, SAMPLE_RATE},
     transformer::GpuLease,
@@ -12,7 +12,7 @@ use anyhow::Result;
 use axum::{
     body::{to_bytes, Body},
     extract::{rejection::JsonRejection, Path, State},
-    http::{header, HeaderMap, StatusCode},
+    http::{header, StatusCode},
     response::{IntoResponse, Response},
     routing::post,
     Json, Router,
@@ -56,10 +56,8 @@ pub(crate) fn routes() -> Router<AppState> {
 
 async fn create_training_session(
     State(s): State<AppState>,
-    headers: HeaderMap,
     payload: std::result::Result<Json<CreateTrainingSessionRequest>, JsonRejection>,
 ) -> Response {
-    require_token!(s, headers);
     let Json(request) = match payload {
         Ok(value) => value,
         Err(error) => {
@@ -100,13 +98,7 @@ async fn create_training_session(
         .into_response()
 }
 
-async fn train(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Path(session_id): Path<String>,
-    body: Body,
-) -> Response {
-    require_token!(s, headers);
+async fn train(State(s): State<AppState>, Path(session_id): Path<String>, body: Body) -> Response {
     let Some(session) = s.training_sessions.read().await.get(&session_id).cloned() else {
         return api_error(
             StatusCode::NOT_FOUND,
@@ -191,10 +183,8 @@ fn write_wav(samples: &[f32], sample_rate: u32) -> Result<Vec<u8>> {
 
 async fn generate(
     State(s): State<AppState>,
-    headers: HeaderMap,
     payload: std::result::Result<Json<GenerateRequest>, JsonRejection>,
 ) -> Response {
-    require_token!(s, headers);
     let Json(req) = match payload {
         Ok(payload) => payload,
         Err(error) => {
