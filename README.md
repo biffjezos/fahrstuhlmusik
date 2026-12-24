@@ -37,7 +37,7 @@ You do not need to create a manifest file manually. The app generates it from th
 ## Current implementation status
 
 - The backend starts only when its CUDA runtime initializes successfully.
-- The EnCodec and Full-Song Python worker scripts are packaged in the backend image and use the dedicated `/opt/venv` environment.
-- Full-Song training is an experimental transitional Python worker. A successful code or image build does not prove a Vast.ai GPU training run; validate with a short smoke run before a long experiment.
+- Tokenizing (EnCodec, on the CPU) and Full-Song training (on the GPU) run in the server with `hmmly-ml`.
+- Full-Song training has not been run on a real card yet; validate with **Settings → Check GPUs** and a short run before a long experiment.
 - Browser support for MP3/M4A/MP4/M4V decoding depends on the browser's media decoder and the codecs inside the container. Unsupported media will fail during local conversion.
 - Published models live in `models/` and are listed by the app; change the library address in Settings.

@@ -1,7 +1,7 @@
 //! Versioned model artifacts and model-type dispatch.
 //!
 //! Transformer is the primary trainable model. Its EnCodec token pipeline,
-//! Safetensors artifacts, and PyTorch training worker are dispatched through
+//! Safetensors artifacts and training are dispatched through
 //! the dedicated neural workflow rather than the spectral frame runtime.
 
 use serde::{Deserialize, Serialize};

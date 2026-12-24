@@ -1,7 +1,6 @@
 # Full-Song model specification (`full-song-frame-transformer-v1`)
 
-The reference is `backend/python/neural_training_worker.py`. Golden data:
-`backend/python/fixtures/golden-tiny.*`.
+The implementation is `hmmly-ml`'s `hmmly-ml-audio` (CPU reference) and `hmmly-ml-audio-cuda`.
 
 ## Artifact
 

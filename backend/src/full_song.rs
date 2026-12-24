@@ -1,14 +1,17 @@
-//! Full-Song model jobs: initialization and training. The GPU work
-//! runs in the Python workers; one job owns the GPU at a time.
+//! Full-Song model jobs: initialization and training. Training runs on the GPU
+//! with hmmly-ml; one job owns the GPU at a time.
 use crate::{
     api_error, authorized,
     capabilities::{self, Work},
-    codec_runtime, codec_training_data, dataset_ingest,
+    codec_runtime, codec_training_data, dataset_ingest, training,
     dataset_manifest::DatasetManifest,
     generator_architecture::GeneratorConfig,
     neural_artifact::{self, safe_id},
     AppState,
 };
+use hmmly_compute_cuda::CudaRuntime;
+use hmmly_ml_audio::train::{self, Data, RunEnd, TrainEngine};
+use hmmly_ml_audio_cuda::CudaTrainer;
 use anyhow::{anyhow, Context, Result};
 use axum::{
     body::Body,
@@ -23,7 +26,6 @@ use serde_json::{json, Value};
 use std::{
     fs,
     path::{Path as FsPath, PathBuf},
-    process::Command,
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
@@ -120,17 +122,6 @@ async fn file_response(path: PathBuf, content_type: &'static str) -> Response {
         }
         Err(_) => api_error(StatusCode::NOT_FOUND, "FILE_NOT_FOUND", "That file does not exist (yet)."),
     }
-}
-
-fn worker(script: &str) -> Command {
-    let python = std::env::var("CODEC_PYTHON").unwrap_or_else(|_| "python3".to_owned());
-    let mut command = Command::new(python);
-    command.arg(FsPath::new(env!("CARGO_MANIFEST_DIR")).join("python").join(script));
-    command
-}
-
-fn device() -> String {
-    std::env::var("CODEC_DEVICE").unwrap_or_else(|_| "auto".to_owned())
 }
 
 async fn capabilities_report(State(s): State<AppState>, headers: HeaderMap) -> Response {
@@ -245,61 +236,78 @@ impl TrainingJob {
     }
 
     /// Tokenize new items and pack the examples for the current manifest.
-    fn prepare(&self) -> Result<()> {
+    fn prepare(&self) -> Result<Vec<codec_training_data::TrainingExample>> {
         let total = self.manifest.items.len();
         let items = codec_runtime::tokenize_dataset(&self.root, &self.manifest, |done| {
             self.status("preparing", json!({"items_done": done, "items_total": total}));
             !self.cancelled()
         })?;
-        codec_training_data::prepare(&self.root, &self.manifest, codec_training_data::PrepareRequest { items })?;
-        Ok(())
+        let request = codec_training_data::PrepareRequest { items };
+        Ok(codec_training_data::prepare(&self.root, &self.manifest, request)?.examples)
     }
 
-    fn train(&self) -> Result<()> {
-        let examples = self.root.join("training-examples").join(&self.manifest.dataset_id)
-            .join("encodec-frame-examples-v1.jsonl");
-        let mut command = worker("neural_training_worker.py");
-        command
-            .arg("--artifact").arg(self.model_dir().join("weights.safetensors"))
-            .arg("--examples").arg(examples)
-            .arg("--job-dir").arg(&self.directory)
-            .arg("--epochs").arg(self.settings.epochs.to_string())
-            .arg("--learning-rate").arg(self.settings.learning_rate.to_string())
-            .arg("--checkpoint-every").arg(self.settings.checkpoint_every.to_string())
-            .arg("--device").arg(device());
-        if self.resume { command.arg("--resume"); }
-        let output = command.output().context("Could not start the training worker.")?;
-        if !output.status.success() {
-            return Err(anyhow!("{}", tail(&output.stderr)));
+    /// The settings as they are on disk now.
+    fn settings_now(&self) -> Option<train::Settings> {
+        let settings: TrainingSettings = serde_json::from_value(read_json(&self.directory.join("settings.json"))?).ok()?;
+        Some(train::Settings {
+            epochs: settings.epochs,
+            learning_rate: settings.learning_rate as f32,
+            checkpoint_every: settings.checkpoint_every,
+        })
+    }
+
+    fn train(&self, prepared: &[codec_training_data::TrainingExample]) -> Result<()> {
+        let train_split = training::examples(prepared, "train")?;
+        let validation = training::examples(prepared, "validation")?;
+        let (mut model, optimizer) = training::starting_point(
+            &self.model_dir().join("weights.safetensors"), &self.directory, self.resume,
+            |model, source| Ok(train::load_optimizer(model, source)?),
+        )?;
+        if model.model_id() != self.model_id {
+            return Err(anyhow!("The checkpoint of this job belongs to the model '{}'.", model.model_id()));
         }
-        Ok(())
+        model.set_decode_scale(training::decode_scale(prepared))?;
+        let runtime = CudaRuntime::new(0).context("Cannot use the GPU.")?;
+        let mut engine = CudaTrainer::new(&runtime, model, optimizer)?;
+        let end = training::run(
+            &mut engine,
+            Data { train: &train_split, validation: &validation },
+            &self.directory,
+            || self.settings_now(),
+            |state, progress| self.status(state, progress),
+        )?;
+        match end {
+            RunEnd::Cancelled => Ok(()),
+            RunEnd::Completed { validation_loss } => {
+                let steps = engine.steps();
+                self.publish(engine.snapshot()?.0, json!({"completed_steps": steps, "validation_loss": validation_loss}))
+            }
+        }
     }
 
     /// Publish the finished weights as a revision and as the model's latest.
-    fn publish(&self) -> Result<()> {
-        let status_path = self.directory.join("status.json");
-        let mut status = read_json(&status_path).context("The worker left no status.")?;
-        if status["state"] != "completed" { return Ok(()); }
+    fn publish(&self, model: &hmmly_ml_audio::artifact::FullSongModel, mut outcome: Value) -> Result<()> {
         let revision = self.model_dir().join("revisions").join(&self.job_id);
         fs::create_dir_all(&revision)?;
         let destination = revision.join("weights.safetensors");
         let latest = self.model_dir().join("weights.safetensors");
         let pending = latest.with_extension("safetensors.pending");
-        fs::copy(self.directory.join("final.safetensors"), &destination)?;
+        training::save_model(model, &destination)?;
         neural_artifact::validate(&destination, Some(&self.model_id))?;
         fs::copy(&destination, &pending)?;
         fs::rename(&pending, &latest)?;
-        status["source_audio_cleanup"] = match dataset_ingest::cleanup_trained_dataset_sources(&self.root, &self.manifest.dataset_id) {
+        outcome["source_audio_cleanup"] = match dataset_ingest::cleanup_trained_dataset_sources(&self.root, &self.manifest.dataset_id) {
             Ok(removed) => json!({"completed": true, "removed_objects": removed}),
             Err(error) => json!({"completed": false, "error": format!("{error:#}")}),
         };
-        write_json(&status_path, &status)
+        self.status("completed", outcome);
+        Ok(())
     }
 
     fn run(&self) {
-        let result = self.prepare().and_then(|()| {
+        let result = self.prepare().and_then(|prepared| {
             if self.cancelled() { return Ok(()); }
-            self.train().and_then(|()| self.publish())
+            self.train(&prepared)
         });
         if self.cancelled() && self.read_state().as_deref() != Some("cancelled") {
             self.status("cancelled", json!({}));
@@ -311,12 +319,6 @@ impl TrainingJob {
     fn read_state(&self) -> Option<String> {
         read_json(&self.directory.join("status.json"))?["state"].as_str().map(str::to_owned)
     }
-}
-
-fn tail(stderr: &[u8]) -> String {
-    let text = String::from_utf8_lossy(stderr);
-    let skip = text.chars().count().saturating_sub(4000);
-    text.chars().skip(skip).collect()
 }
 
 async fn start_training(
@@ -351,6 +353,11 @@ async fn start_training(
     let artifact = job.model_dir().join("weights.safetensors");
     let checked = tokio::task::spawn_blocking(move || {
         let manifest = neural_artifact::validate(&artifact, None)?;
+        // Examples are whole chunks with their start token.
+        let chunk = codec_training_data::FRAMES_PER_CHUNK as u64;
+        if u64::from(manifest.config.chunk_frames) < chunk || u64::from(manifest.config.context_frames) <= chunk {
+            return Err(anyhow!("Training needs chunk_frames of at least {chunk} and more context_frames than that."));
+        }
         capabilities::check_fits(capabilities::detect_gpu().as_ref(), &manifest.config, Work::Train)
     }).await;
     match checked {
@@ -361,7 +368,7 @@ async fn start_training(
     if job.directory.exists() && !job.resume {
         return api_error(StatusCode::CONFLICT, "TRAINING_JOB_EXISTS", "Tick resume to continue this job, or leave the job ID empty.");
     }
-    if job.resume && !(job.directory.join("checkpoint.safetensors").exists() && job.directory.join("optimizer-state.npz").exists()) {
+    if job.resume && !training::can_resume(&job.directory) {
         return api_error(StatusCode::CONFLICT, "TRAINING_CHECKPOINT_NOT_FOUND", "No checkpoint exists for this job ID.");
     }
     let _ = fs::remove_file(job.directory.join("cancel"));
@@ -452,7 +459,7 @@ async fn update_training_settings(
 async fn download_checkpoint(State(s): State<AppState>, headers: HeaderMap, Path(job_id): Path<String>) -> Response {
     require_token!(s, headers);
     let Some(directory) = training_dir(&s, &job_id) else { return invalid_id() };
-    file_response(directory.join("checkpoint.safetensors"), "application/octet-stream").await
+    file_response(training::checkpoint_path(&directory), "application/octet-stream").await
 }
 
 #[cfg(test)]
