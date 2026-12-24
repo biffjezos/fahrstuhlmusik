@@ -12,7 +12,7 @@ use hmmly_audio::{
 };
 use hmmly_compute_cuda::CudaRuntime;
 use hmmly_ml_audio::{codec::EncodecEncoder, model::Frame};
-use hmmly_ml_audio_cuda::CudaEncodecEncoder;
+use hmmly_ml_audio_cuda::{CudaEncodecEncoder, Matmul};
 use serde::Serialize;
 use std::cell::OnceCell;
 use std::{
@@ -322,7 +322,8 @@ pub fn tokenize_dataset(
             let (Some(runtime), Some(host)) = (runtime.get(), host.get()) else {
                 return Err(anyhow!("No encoder."));
             };
-            encoder = Some(CudaEncodecEncoder::new(runtime, host)?);
+            let matmul = Matmul::best(runtime)?;
+            encoder = Some(CudaEncodecEncoder::with_matmul(runtime, host, matmul)?);
         }
         let encoder = encoder.as_ref().ok_or_else(|| anyhow!("No encoder."))?;
         let staging = root.join("codec-input-staging");

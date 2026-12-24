@@ -209,8 +209,8 @@ fn run(model_path: &FsPath, options: GenerateOptions, output: &mut Output) -> Re
         fs::File::open(encodec_weights()).context("Cannot open the EnCodec weights.")?,
     ))?;
     let runtime = CudaRuntime::new(0)?;
-    let decoder = CudaEncodecDecoder::new(&runtime, &decoder)?;
     let matmul = Matmul::best(&runtime)?;
+    let decoder = CudaEncodecDecoder::with_matmul(&runtime, &decoder, matmul)?;
     output.matmul = matmul.name();
     let mut engine = CudaEngine::with_matmul(&runtime, &model, matmul)?;
     produce(
