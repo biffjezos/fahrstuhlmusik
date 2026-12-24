@@ -1,5 +1,7 @@
 # Neural Full-Song Model Implementation Roadmap
 
+> The Python workers this document mentions are gone: tokenizing and training run in Rust with `hmmly-ml`. Passages about them are history.
+
 ## Goal
 
 Extend Fahrstuhlmusik beyond its working Spectral Analysis baseline with an executable neural music model that can be initialized, imported in a supported format, trained on the server GPU, saved, reloaded, and used to generate complete musical tracks.

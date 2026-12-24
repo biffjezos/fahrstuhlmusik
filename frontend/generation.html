@@ -215,7 +215,7 @@
         <div class="pipeline-step"><span class="pipeline-index">03</span><div><strong>EnCodec tokenization</strong><p>Encode stereo 48 kHz audio into four discrete codebooks using the pinned EnCodec v1 format.</p></div><span class="pipeline-state">PYTHON WORKER</span></div>
         <div class="pipeline-step"><span class="pipeline-index">04</span><div><strong>Training example packing</strong><p>Build frame-major chunks with shifted labels, attention masks, loss masks, segment metadata, and memory boundaries.</p></div><span class="pipeline-state">AVAILABLE</span></div>
         <div class="pipeline-step"><span class="pipeline-index">05</span><div><strong>Transformer training</strong><p>Train the Full-Song model, track job status, and resume from durable checkpoints.</p></div><span class="pipeline-state">MIGRATION IN PROGRESS</span></div>
-        <div class="pipeline-step"><span class="pipeline-index">06</span><div><strong>Generation & evaluation</strong><p>Compare Python and Rust outputs, validate audio quality, then expose neural generation.</p></div><span class="pipeline-state">NOT YET EXPOSED</span></div>
+        <div class="pipeline-step"><span class="pipeline-index">06</span><div><strong>Generation & evaluation</strong><p>Validate audio quality, then expose neural generation.</p></div><span class="pipeline-state">NOT YET EXPOSED</span></div>
       </div>
       <div class="panel pipeline-tools">
         <div><span class="panel-kicker">DATA PREPARATION ACTIONS</span><h3>Prepare training examples</h3><p class="panel-description">After audio is uploaded and tokenized, pack the token artifacts into split-isolated Full-Song training chunks.</p></div>

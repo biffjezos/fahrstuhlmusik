@@ -14,8 +14,6 @@ This guide covers **training a model only**. Music generation is not part of thi
    - `API_TOKEN`: a random secret of at least 32 characters (for example from `openssl rand -hex 32`). The server does not start without it.
    - `ALLOWED_ORIGIN`: the exact GitHub Pages origin, without a path or trailing slash.
    - `CLOUDFLARE_TUNNEL=quick` when using the temporary Cloudflare URL.
-   - `CODEC_DEVICE=cuda`
-   - `CODEC_PYTHON=/opt/venv/bin/python`
 6. Start the instance and copy the `https://…trycloudflare.com` address printed in its log.
 
 Do not use your Vast.ai account API key as `API_TOKEN`.
@@ -69,4 +67,4 @@ Run it from the repository root; it needs no GPU. Commit and push the `models` f
 - Audio/video decoding and WAV conversion happen in the browser; EnCodec tokenization and model training happen on the GPU backend.
 - The manifest is generated automatically and remains editable in the app.
 - This guide does not cover music generation.
-- The Full-Song trainer is still an experimental transitional Python worker. A successful frontend build or backend image build does not by itself prove a Vast.ai training run. Before a long experiment, perform a small GPU smoke run and verify that it reaches a completed state and writes a checkpoint.
+- Full-Song training runs in Rust on the GPU (`hmmly-ml`) and has not been run on a real card yet. A successful build does not prove a Vast.ai training run. Before a long experiment, run **Settings → Check GPUs** and a small training run that reaches a completed state and writes a checkpoint.
