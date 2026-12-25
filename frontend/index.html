@@ -121,7 +121,7 @@
 <div class="panel">
 <div class="form-grid">
 <div><label class="field-label" for="generateLocation">Run on</label><select id="generateLocation" class="form-select dark-input" data-save><option value="server">Remote server</option><option value="browser">This browser</option></select></div>
-<div><label class="field-label" for="generateBackend">Backend</label><select id="generateBackend" class="form-select dark-input"></select></div>
+<div id="generateBackendField" hidden><label class="field-label" for="generateBackend">Backend</label><select id="generateBackend" class="form-select dark-input"></select></div>
 <div><label class="field-label" for="generateModel">Model</label><select id="generateModel" class="form-select dark-input"><option value="">Select a model</option></select></div>
 <div><label class="field-label" for="generateSeconds">Length in seconds</label><input type="number" id="generateSeconds" class="form-control dark-input" required></div>
 <div><label class="field-label" for="generateTemperature">Temperature</label><input type="number" id="generateTemperature" class="form-control dark-input" step="0.05" required></div>
@@ -131,7 +131,7 @@
 <label class="check-line" data-trainer="transformer"><input id="generateContinuous" type="checkbox" data-save> Continuous (until you stop it)</label>
 <div class="button-row">
 <button id="generate" class="btn-primary-custom" type="button">Generate ↗</button>
-<button id="generateStop" class="btn-danger-quiet" type="button" data-trainer="transformer" disabled>Stop</button>
+<button id="generateStop" class="btn-danger-quiet" type="button" disabled>Stop</button>
 <button id="generateSave" class="btn-outline-custom" type="button" disabled>Save audio</button>
 </div>
 <div class="inline-status" data-cardhint="generate"></div>
