@@ -566,59 +566,6 @@ pub fn purge_unowned_data(root: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-fn validate_wav(path: &Path, item: &DatasetItem) -> Result<u64> {
-    let mut reader = hound::WavReader::open(path)
-        .map_err(|e| anyhow!("Audio must be a readable WAV file: {e}"))?;
-    let spec = reader.spec();
-    if spec.sample_rate != item.sample_rate || spec.channels != item.channels {
-        return Err(anyhow!("WAV metadata mismatch: manifest declares {} Hz / {} channels, file contains {} Hz / {} channels.",
-            item.sample_rate, item.channels, spec.sample_rate, spec.channels));
-    }
-
-    // Validate the actual sample payload, not just the RIFF header. This
-    // catches truncated/corrupt data and non-finite floating-point samples.
-    let sample_count = match spec.sample_format {
-        hound::SampleFormat::Int if matches!(spec.bits_per_sample, 8 | 16 | 24 | 32) => {
-            let mut count = 0u64;
-            for sample in reader.samples::<i32>() {
-                sample.map_err(|e| anyhow!("WAV contains invalid PCM sample data: {e}"))?;
-                count += 1;
-            }
-            count
-        }
-        hound::SampleFormat::Float if spec.bits_per_sample == 32 => {
-            let mut count = 0u64;
-            for sample in reader.samples::<f32>() {
-                let value = sample
-                    .map_err(|e| anyhow!("WAV contains invalid floating-point sample data: {e}"))?;
-                if !value.is_finite() {
-                    return Err(anyhow!("WAV contains a non-finite floating-point sample."));
-                }
-                count += 1;
-            }
-            count
-        }
-        _ => {
-            return Err(anyhow!(
-                "Unsupported WAV encoding: expected 8/16/24/32-bit PCM or 32-bit IEEE float."
-            ))
-        }
-    };
-    if sample_count == 0 || sample_count % spec.channels as u64 != 0 {
-        return Err(anyhow!(
-            "WAV sample payload is empty or does not contain complete channel frames."
-        ));
-    }
-    let frame_count = sample_count / spec.channels as u64;
-    let duration_ms = frame_count.saturating_mul(1000) / spec.sample_rate as u64;
-    if duration_ms.abs_diff(item.duration_ms) > 100 {
-        return Err(anyhow!("WAV duration mismatch: manifest declares {} ms, file contains approximately {} ms (100 ms tolerance).",
-            item.duration_ms, duration_ms));
-    }
-    Ok(duration_ms)
-}
-
 fn validate_audio(path: &Path, item: &DatasetItem) -> Result<u64> {
     let decoded_path = path.with_extension("validated-audio.wav");
     let decoded = decode_to_float_wav(path, &decoded_path);
@@ -889,36 +836,6 @@ mod tests {
         assert!(!valid_id(""));
         assert!(valid_id("fahrstuhlmusik_01.recording"));
     }
-    #[test]
-    fn rejects_non_finite_float_wav_samples() {
-        let root = std::env::temp_dir().join(format!(
-            "fahrstuhlmusik-invalid-wav-{}-{}",
-            std::process::id(),
-            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        let path = root.join("non-finite.wav");
-        let spec = hound::WavSpec {
-            channels: 1,
-            sample_rate: 8000,
-            bits_per_sample: 32,
-            sample_format: hound::SampleFormat::Float,
-        };
-        let mut writer = hound::WavWriter::create(&path, spec).unwrap();
-        for index in 0..8000 {
-            writer
-                .write_sample(if index == 17 { f32::NAN } else { 0.0 })
-                .unwrap();
-        }
-        writer.finalize().unwrap();
-        let item = fixture_item("a".repeat(64));
-        assert!(validate_wav(&path, &item)
-            .unwrap_err()
-            .to_string()
-            .contains("non-finite"));
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
     #[tokio::test]
     async fn resumable_upload_appends_at_offsets_and_finalizes_through_ingest() {
         let root = std::env::temp_dir().join(format!(
