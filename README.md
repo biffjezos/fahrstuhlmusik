@@ -19,6 +19,8 @@ Fahrstuhlmusik is an experimental music-model workspace: a web page, and a serve
 
 `ALLOWED_ORIGINS` lists the frontend's origins, separated by commas; a wildcard is refused. `API_TOKEN` is an application secret of at least 32 characters (the server does not start without it), not the Vast.ai account API key. Keep `/app/data` on persistent storage.
 
+The server speaks plain HTTP and listens on `127.0.0.1` only. The image reaches it through its Cloudflare quick tunnel (`CLOUDFLARE_TUNNEL=quick`, the default), so mapping port 8080 does not reach it, and if the tunnel fails it is unreachable from outside until a restart. Behind a platform that terminates TLS, set `CLOUDFLARE_TUNNEL=` (empty) and `BIND_ADDRESS=0.0.0.0`. The server refuses to start with the tunnel and another `BIND_ADDRESS`.
+
 ## Training and generation servers
 
 Training and generation can use different machines. **Settings → Training server** takes the backend for datasets and training; **Generation server** takes a second one, with its own API token, and stays empty to use the training server for both. Both need the app's address in `ALLOWED_ORIGINS`. Under **Model Library** choose a server, and **Send to …** copies a model to the other one through your browser. 

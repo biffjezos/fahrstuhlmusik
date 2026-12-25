@@ -13,7 +13,7 @@ This guide covers **training a model only**. Music generation is not part of thi
    - `DATA_DIR=/app/data`
    - `API_TOKEN`: a random secret of at least 32 characters (for example from `openssl rand -hex 32`). The server does not start without it.
    - `ALLOWED_ORIGINS`: the exact GitHub Pages origin, without a path or trailing slash.
-   - `CLOUDFLARE_TUNNEL=quick` when using the temporary Cloudflare URL.
+   - `CLOUDFLARE_TUNNEL=quick` for the temporary Cloudflare URL (the image default). The server then listens on `127.0.0.1` only, so a mapped port does not reach it. Behind something that terminates TLS, set `CLOUDFLARE_TUNNEL=` (empty) and `BIND_ADDRESS=0.0.0.0` instead.
 6. Start the instance and copy the `https://…trycloudflare.com` address printed in its log.
 
 Do not use your Vast.ai account API key as `API_TOKEN`.
