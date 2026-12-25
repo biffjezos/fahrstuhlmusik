@@ -13,31 +13,19 @@ futures-util = "0.3"
 futures-executor = "0.3"
 sha2 = "0.10"
 subtle = "2.6"
-safetensors = "0.8"
 anyhow = "1"
 async-trait = "0.1"
 fahrstuhlmusik-song = { path = "../crates/song" }
 hound = "3.5"
-hmmly-ml-audio = { git = "https://github.com/biffjezos/hmmly-ml", rev = "e3b3cd40091eba63936b4498f9be11aac92d3169" }
-hmmly-ml-server = { git = "https://github.com/biffjezos/hmmly-ml", rev = "e3b3cd40091eba63936b4498f9be11aac92d3169" }
-hmmly-ml-session = { git = "https://github.com/biffjezos/hmmly-ml", rev = "e3b3cd40091eba63936b4498f9be11aac92d3169" }
-hmmly-ml-store-sqlite = { git = "https://github.com/biffjezos/hmmly-ml", rev = "e3b3cd40091eba63936b4498f9be11aac92d3169" }
-hmmly-ml-audio-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "e3b3cd40091eba63936b4498f9be11aac92d3169" }
-hmmly-compute = { git = "https://github.com/biffjezos/hmmly-ml", rev = "e3b3cd40091eba63936b4498f9be11aac92d3169" }
-hmmly-compute-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "e3b3cd40091eba63936b4498f9be11aac92d3169" }
+hmmly-ml-audio = { git = "https://github.com/biffjezos/hmmly-ml", rev = "a4fcaadef67c1da109e83690ddd913401673764a" }
+hmmly-ml-server = { git = "https://github.com/biffjezos/hmmly-ml", rev = "a4fcaadef67c1da109e83690ddd913401673764a" }
+hmmly-ml-session = { git = "https://github.com/biffjezos/hmmly-ml", rev = "a4fcaadef67c1da109e83690ddd913401673764a" }
+hmmly-ml-store-sqlite = { git = "https://github.com/biffjezos/hmmly-ml", rev = "a4fcaadef67c1da109e83690ddd913401673764a" }
+hmmly-ml-audio-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "a4fcaadef67c1da109e83690ddd913401673764a" }
+hmmly-compute = { git = "https://github.com/biffjezos/hmmly-ml", rev = "a4fcaadef67c1da109e83690ddd913401673764a" }
+hmmly-compute-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "a4fcaadef67c1da109e83690ddd913401673764a" }
 hmmly-audio = { git = "https://github.com/biffjezos/hmmly-media", rev = "372472585c42cd9543f9ccd9a23ae81731912562", features = ["decode"] }
 
-cudarc = {
-    version = "0.19.10",
-    default-features = false,
-    features = [
-        "std",
-        "driver",
-        "nvrtc",
-        "cuda-12090",
-        "dynamic-loading"
-    ]
-}
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

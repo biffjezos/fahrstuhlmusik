@@ -8,11 +8,9 @@ mod codec_training_data;
 mod dataset_ingest;
 mod dataset_manifest;
 mod generation;
-mod generator_architecture;
 mod gpu_check;
 mod model_publish;
 mod model_store;
-mod neural_artifact;
 mod sequence_packing;
 mod training;
 mod transformer;
@@ -21,14 +19,11 @@ mod datasets_api;
 mod http;
 mod jobs;
 mod models_api;
-mod spectral;
 mod spectral_api;
-mod spectral_gpu;
 
 use crate::{
     http::{origins_of, protected, ApiToken},
-    spectral_api::TrainingSession,
-    spectral_gpu::GpuEngines,
+    spectral_api::{GpuEngines, TrainingSession},
 };
 use anyhow::{anyhow, Result};
 use axum::{extract::State, routing::get, Json, Router};

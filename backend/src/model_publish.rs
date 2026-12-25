@@ -61,7 +61,7 @@ fn add(source: &Path, folder: &Path, part_bytes: usize) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{generator_architecture::GeneratorConfig, neural_artifact};
+    use hmmly_ml_audio::config::GeneratorConfig;
 
     #[test]
     fn splits_a_valid_model_and_refuses_other_files() {
@@ -77,11 +77,9 @@ mod tests {
             context_frames: 300,
             chunk_frames: 300,
             memory_tokens: 8,
-            ..GeneratorConfig::example()
+            ..crate::capabilities::example_config()
         };
-        let bytes = neural_artifact::initialize("published", config, 7)
-            .unwrap()
-            .1;
+        let bytes = crate::model_store::tests::model_file("published", config, 7).unwrap();
         let source = &root.join("model.safetensors");
         fs::write(source, &bytes).unwrap();
 

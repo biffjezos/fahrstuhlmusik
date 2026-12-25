@@ -337,7 +337,7 @@ pub fn prepare(
             let local_scales = overlapping.iter().map(|(_, &scale)| scale).collect();
             examples.push(TrainingExample {
                 schema_version: SCHEMA_VERSION,
-                architecture_id: crate::generator_architecture::ARCHITECTURE_ID,
+                architecture_id: hmmly_ml_audio::config::ARCHITECTURE_ID,
                 codec_id: "facebook/encodec_48khz",
                 codec_format_version: 1,
                 pad_token_id: PAD_TOKEN,
@@ -411,7 +411,7 @@ pub fn prepare(
     }
     Ok(PreparedCodecTrainingData {
         schema_version: SCHEMA_VERSION,
-        architecture_id: crate::generator_architecture::ARCHITECTURE_ID,
+        architecture_id: hmmly_ml_audio::config::ARCHITECTURE_ID,
         codec_id: "facebook/encodec_48khz",
         dataset_id: manifest.dataset_id.clone(),
         item_count: examples

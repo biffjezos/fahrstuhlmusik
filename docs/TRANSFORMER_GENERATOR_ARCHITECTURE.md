@@ -53,7 +53,7 @@ The K/V cache estimate uses `layers × 2 × (context_frames + memory_tokens) × 
 
 `GET /models/transformer/architecture` returns the architecture ID, codec contract, reference configuration, parameter count, weight-byte estimate, single-batch K/V-cache estimate, and implementation caveats. The endpoint is descriptive and does not initialize weights or allocate device memory.
 
-The Rust contract lives in `backend/src/generator_architecture.rs`. Its validation rejects codec/token-layout mismatches, incompatible attention dimensions, and invalid chunk/context combinations. The architecture is deliberately separate from the existing Spectral model runtime.
+The Rust contract is `hmmly-ml`'s `GeneratorConfig` (`hmmly-ml-audio`, `config`). Its validation rejects codec and token-layout mismatches, incompatible attention dimensions and invalid chunk and context sizes. The Spectral model is a separate model type of the same library.
 
 ## Not yet implemented
 
