@@ -10,7 +10,7 @@ use crate::{
 };
 use anyhow::{anyhow, Context, Result};
 use hmmly_audio::{
-    encodec::{self, Framer},
+    encodec::{self, Framer, InputConverter},
     Planar,
 };
 use hmmly_codec_tokens::{Segment, TokenFile};
@@ -25,12 +25,14 @@ use std::{
 };
 
 static WORKER_COUNTER: AtomicU64 = AtomicU64::new(0);
+/// Change this whenever the audio given to the encoder would differ: tokens
+/// stored under another version are not reused.
+const CODEC_INPUT_VERSION: &str = "stereo-48000-hmmly-v2";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TokenizedAudioReceipt {
     pub item_id: String,
     pub source_sha256: String,
-    pub codec_input_sha256: String,
     pub preprocessing_version: String,
     pub segment_count: usize,
     pub token_frame_count: u64,
@@ -46,8 +48,8 @@ struct Encoded {
     audio_sample_count: u64,
 }
 
-/// Write the token file for a 48 kHz stereo float WAV. The audio is read a
-/// second at a time.
+/// Write the token file for a float WAV, which `InputConverter` turns into the
+/// encoder's 48 kHz stereo. The audio is read a second at a time.
 fn write_container(
     input: &Path,
     output: &Path,
@@ -55,12 +57,11 @@ fn write_container(
 ) -> Result<Encoded> {
     let mut reader = hound::WavReader::new(BufReader::new(fs::File::open(input)?))?;
     let wav = reader.spec();
-    if wav.sample_rate != encodec::SAMPLE_RATE
-        || wav.channels != 2
-        || wav.sample_format != hound::SampleFormat::Float
-    {
-        return Err(anyhow!("Codec input must be 48 kHz stereo float."));
+    if wav.sample_format != hound::SampleFormat::Float {
+        return Err(anyhow!("Codec input must be a float WAV."));
     }
+    let channels = usize::from(wav.channels);
+    let mut converter = InputConverter::new(wav.sample_rate, channels)?;
     let mut tokens = TokenFile {
         sample_count: 0,
         segments: Vec::new(),
@@ -73,26 +74,23 @@ fn write_container(
         Ok(())
     };
     let mut framer = Framer::new();
-    let mut source = reader.samples::<f32>();
     let mut samples = 0u64;
+    let mut push = |audio: Planar, add: &mut dyn FnMut(encodec::Frame) -> Result<()>| {
+        samples += audio.frames() as u64;
+        framer.push(&audio)?.into_iter().try_for_each(add)
+    };
+    let mut source = reader.samples::<f32>();
     loop {
-        let mut channels = [Vec::new(), Vec::new()];
-        while channels[0].len() < encodec::SEGMENT {
-            let Some(left) = source.next() else { break };
-            let right = source
-                .next()
-                .ok_or_else(|| anyhow!("Codec input ends inside a frame."))?;
-            channels[0].push(left?);
-            channels[1].push(right?);
-        }
-        if channels[0].is_empty() {
+        let piece = source
+            .by_ref()
+            .take(encodec::SEGMENT * channels)
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        if piece.is_empty() {
             break;
         }
-        samples += channels[0].len() as u64;
-        for segment in framer.push(&Planar::from_channels(channels.into())?)? {
-            add(segment)?;
-        }
+        push(converter.push_interleaved(&piece)?, &mut add)?;
     }
+    push(converter.finish()?, &mut add)?;
     for segment in framer.finish() {
         add(segment)?;
     }
@@ -123,8 +121,7 @@ fn tokenize_item(
     dataset_id: &str,
     item_id: &str,
     source_digest: &str,
-    codec_input_digest: &str,
-    codec_input_path: &Path,
+    decoded_path: &Path,
     encoder: &Encoder<'_>,
 ) -> Result<TokenizedAudioReceipt> {
     let staging = root.join("codec-staging");
@@ -132,7 +129,7 @@ fn tokenize_item(
     let nonce = WORKER_COUNTER.fetch_add(1, Ordering::Relaxed);
     let temporary = staging.join(format!("encodec-{}-{nonce}.fsc", std::process::id()));
 
-    let encoded = write_container(codec_input_path, &temporary, &|audio| {
+    let encoded = write_container(decoded_path, &temporary, &|audio| {
         encoder.encode_segment(audio)
     });
     let encoded = match encoded {
@@ -171,8 +168,7 @@ fn tokenize_item(
     Ok(TokenizedAudioReceipt {
         item_id: item_id.to_owned(),
         source_sha256: source_digest.to_owned(),
-        codec_input_sha256: codec_input_digest.to_owned(),
-        preprocessing_version: audio_preprocess::CODEC_INPUT_VERSION.to_owned(),
+        preprocessing_version: CODEC_INPUT_VERSION.to_owned(),
         segment_count: encoded.segment_count,
         token_frame_count: encoded.token_frame_count,
         audio_sample_count: encoded.audio_sample_count,
@@ -239,32 +235,22 @@ pub fn tokenize_dataset(
         let staging = root.join("codec-input-staging");
         fs::create_dir_all(&staging)?;
         let nonce = WORKER_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let codec_input_path =
-            staging.join(format!("codec-input-{}-{nonce}.wav", std::process::id()));
         let decoded_path = staging.join(format!("decoded-{}-{nonce}.wav", std::process::id()));
         let result = (|| {
-            let decoded = decode_to_float_wav(&source_path, &decoded_path).with_context(|| {
+            decode_to_float_wav(&source_path, &decoded_path).with_context(|| {
                 format!("Codec input decoding failed for item '{}'.", item.item_id)
             })?;
-            if !matches!(decoded.channels, 1 | 2) {
-                return Err(anyhow!("EnCodec v1 accepts mono or stereo source audio; item '{}' has {} channels. Convert multichannel audio to stereo explicitly before tokenization.", item.item_id, decoded.channels));
-            }
-            audio_preprocess::codec_input_wav(&decoded_path, &codec_input_path)
-                .with_context(|| format!("Resampling failed for item '{}'.", item.item_id))?;
-            let codec_input_digest = audio_preprocess::sha256_file(&codec_input_path)?;
             tokenize_item(
                 root,
                 &manifest.dataset_id,
                 &item.item_id,
                 &item.audio_sha256,
-                &codec_input_digest,
-                &codec_input_path,
+                &decoded_path,
                 encoder,
             )
             .with_context(|| format!("EnCodec tokenization failed for item '{}'.", item.item_id))
         })();
         let _ = fs::remove_file(&decoded_path);
-        let _ = fs::remove_file(&codec_input_path);
         let receipt = result?;
         fs::write(&receipt_path, serde_json::to_vec(&receipt)?)?;
         items.push(TokenizedItemRef {
@@ -288,7 +274,7 @@ fn stored_tokens(root: &Path, receipt: &Path, source_digest: &str) -> Option<Tok
         item: TokenizedItemRef,
     }
     let receipt: StoredReceipt = serde_json::from_slice(&fs::read(receipt).ok()?).ok()?;
-    if receipt.preprocessing_version != audio_preprocess::CODEC_INPUT_VERSION {
+    if receipt.preprocessing_version != CODEC_INPUT_VERSION {
         return None;
     }
     let stored = receipt.item;
@@ -301,6 +287,31 @@ fn stored_tokens(root: &Path, receipt: &Path, source_digest: &str) -> Option<Tok
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn other_audio_reaches_the_encoder_as_48_khz_stereo() {
+        let root = std::env::temp_dir().join(format!("token-input-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let input = root.join("mono.wav");
+        let wav = hound::WavSpec {
+            channels: 1,
+            sample_rate: 44_100,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
+        let mut writer = hound::WavWriter::create(&input, wav).unwrap();
+        for _ in 0..44_100 {
+            writer.write_sample(0.25f32).unwrap();
+        }
+        writer.finalize().unwrap();
+        let encoded = write_container(&input, &root.join("tokens.fsc"), &|audio| {
+            Ok(vec![[0; 4]; audio.frames().div_ceil(320)])
+        })
+        .unwrap();
+        assert_eq!(encoded.audio_sample_count, 48_000);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn the_token_container_reads_back() {
@@ -354,7 +365,7 @@ mod tests {
             }
             fs::write(&receipt, value.to_string()).unwrap();
         };
-        write(Some(audio_preprocess::CODEC_INPUT_VERSION));
+        write(Some(CODEC_INPUT_VERSION));
         assert!(stored_tokens(&root, &receipt, "a").is_some());
         for stale in [None, Some("older")] {
             write(stale);
