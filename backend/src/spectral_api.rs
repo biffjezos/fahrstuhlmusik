@@ -4,9 +4,7 @@
 use crate::{
     cards::{self, Claim, Lease},
     http::{api_error, MAX_BODY_BYTES},
-    model_store,
-    spectral::{Model, SpectralRuntime, SAMPLE_RATE},
-    AppState,
+    model_store, AppState,
 };
 use anyhow::Result;
 use axum::{
@@ -17,8 +15,60 @@ use axum::{
     routing::post,
     Json, Router,
 };
+use hmmly_compute_cuda::CudaRuntime;
+use hmmly_ml_audio::spectral::{Frames, Model, Preprocessing, SAMPLE_RATE};
+use hmmly_ml_audio_cuda::SpectralEngine;
 use hmmly_ml_session::SessionError;
 use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+};
+
+/// One engine for each card a request has chosen, built on first use.
+#[derive(Default)]
+pub(crate) struct GpuEngines(Mutex<HashMap<u32, Arc<SpectralEngine>>>);
+
+impl GpuEngines {
+    fn on(&self, card: u32) -> Result<Arc<SpectralEngine>> {
+        let mut engines = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(engine) = engines.get(&card) {
+            return Ok(engine.clone());
+        }
+        let engine = Arc::new(SpectralEngine::new(&CudaRuntime::new(card)?)?);
+        engines.insert(card, engine.clone());
+        Ok(engine)
+    }
+}
+
+/// Sets the flag when the request is dropped, which is when its client has
+/// gone: the card stops at its next launch.
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Run card work off the request threads.
+async fn blocking(work: impl FnOnce() -> Response + Send + 'static) -> Response {
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|error| {
+            api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "SPECTRAL_TASK_FAILED",
+                format!("{error:#}"),
+            )
+        })
+}
 
 #[derive(Deserialize)]
 struct CreateTrainingSessionRequest {
@@ -30,7 +80,7 @@ struct CreateTrainingSessionRequest {
 
 #[derive(Clone, Serialize)]
 pub(crate) struct TrainingSession {
-    preprocessing: serde_json::Value,
+    preprocessing: Preprocessing,
     model_id: String,
     card: u32,
 }
@@ -38,7 +88,7 @@ pub(crate) struct TrainingSession {
 /// The stored Spectral model `id`, or `None` if there is no model of that name.
 fn stored(state: &AppState, id: &str) -> Result<Option<Model>> {
     model_store::read(state.jobs.artifacts().as_ref(), id)?
-        .map(|bytes| Ok(Model::load(&bytes)?.1))
+        .map(|bytes| Ok(Model::load(bytes.as_slice())?))
         .transpose()
 }
 
@@ -85,12 +135,14 @@ async fn create_training_session(
     if let Err(message) = cards::chosen(cards::detected(), &[request.card]) {
         return cards::invalid(message);
     }
-    if let Err(error) = SpectralRuntime.validate_preprocessing(&request.preprocessing) {
-        return api_error(
-            StatusCode::BAD_REQUEST,
-            "INVALID_PREPROCESSING",
-            format!("{error:#}"),
-        );
+    let invalid =
+        |error: String| api_error(StatusCode::BAD_REQUEST, "INVALID_PREPROCESSING", error);
+    let preprocessing: Preprocessing = match serde_json::from_value(request.preprocessing) {
+        Ok(preprocessing) => preprocessing,
+        Err(error) => return invalid(error.to_string()),
+    };
+    if let Err(error) = preprocessing.bins() {
+        return invalid(error.to_string());
     }
     // Refuse a name that holds something else before any frames are sent.
     if let Err(error) = stored(&s, &request.model_id) {
@@ -105,7 +157,7 @@ async fn create_training_session(
             .as_nanos()
     );
     let session = TrainingSession {
-        preprocessing: request.preprocessing,
+        preprocessing,
         model_id: request.model_id,
         card: request.card,
     };
@@ -138,7 +190,7 @@ async fn train(State(s): State<AppState>, Path(session_id): Path<String>, body: 
             )
         }
     };
-    let frames = match SpectralRuntime.frames(&bytes, &session.preprocessing) {
+    let frames = match Frames::from_le_bytes(&bytes, &session.preprocessing) {
         Ok(value) => value,
         Err(error) => {
             return api_error(
@@ -156,30 +208,45 @@ async fn train(State(s): State<AppState>, Path(session_id): Path<String>, body: 
         Claim::Card(session.card),
         Claim::Model(session.model_id.clone()),
     ];
-    let _lease = match Lease::acquire(claims) {
+    let lease = match Lease::acquire(claims) {
         Ok(lease) => lease,
         Err(taken) => return cards::busy_response(taken),
     };
+    blocking(move || {
+        let _lease = lease;
+        train_batch(&s, &session, &frames)
+    })
+    .await
+}
+
+/// Learn one batch and store the model. The caller holds the claims.
+fn train_batch(s: &AppState, session: &TrainingSession, frames: &Frames) -> Response {
     let engine = match s.spectral_engines.on(session.card) {
         Ok(engine) => engine,
         Err(error) => return engine_failed(error),
     };
-    let mut model = match stored(&s, &session.model_id) {
-        Ok(model) => model.unwrap_or_default(),
+    let model = stored(s, &session.model_id).and_then(|model| match model {
+        Some(model) => Ok(model),
+        None => Ok(Model::new(&session.model_id, frames.bins())?),
+    });
+    let mut model = match model {
+        Ok(model) => model,
         Err(error) => {
             return api_error(StatusCode::CONFLICT, "MODEL_UNUSABLE", format!("{error:#}"))
         }
     };
-    if let Err(error) = SpectralRuntime.train(&engine, &mut model, &frames) {
+    if let Err(error) = engine.train(&mut model, frames) {
         return api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "MODEL_TRAINING_FAILED",
             format!("Spectral training failed: {error:#}"),
         );
     }
+    let mut bytes = Vec::new();
     if let Err(error) = model
-        .save(&session.model_id)
-        .and_then(|bytes| keep(&s, &session.model_id, &bytes))
+        .save(&mut bytes)
+        .map_err(anyhow::Error::from)
+        .and_then(|()| keep(s, &session.model_id, &bytes))
     {
         return api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -188,8 +255,8 @@ async fn train(State(s): State<AppState>, Path(session_id): Path<String>, body: 
         );
     }
     Json(serde_json::json!({
-        "version": model.version,
-        "frames_learned": model.frames_learned,
+        "version": model.version(),
+        "frames_learned": model.frames_learned(),
     }))
     .into_response()
 }
@@ -246,25 +313,32 @@ async fn generate(
     let seconds = req.seconds.unwrap_or(12.0).clamp(2.0, 600.0);
     let temperature = req.temperature.unwrap_or(0.8).clamp(0.1, 2.0);
 
-    let _lease = match Lease::acquire([Claim::Card(req.card)]) {
+    let lease = match Lease::acquire([Claim::Card(req.card)]) {
         Ok(lease) => lease,
         Err(taken) => return cards::busy_response(taken),
     };
-    let engine = match s.spectral_engines.on(req.card) {
-        Ok(engine) => engine,
-        Err(error) => return engine_failed(error),
-    };
-    let audio = match SpectralRuntime.generate(&engine, &model, seconds, temperature) {
-        Ok(audio) => audio,
-        Err(error) => {
-            return api_error(
+    let cancel = CancelOnDrop(Arc::new(AtomicBool::new(false)));
+    let cancelled = cancel.0.clone();
+    blocking(move || {
+        let _lease = lease;
+        let engine = match s.spectral_engines.on(req.card) {
+            Ok(engine) => engine,
+            Err(error) => return engine_failed(error),
+        };
+        match engine.generate(&model, seconds, temperature, &cancelled) {
+            Ok(audio) => wav_response(&audio),
+            Err(error) => api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "MODEL_GENERATION_FAILED",
                 format!("Spectral generation failed: {error:#}"),
-            )
+            ),
         }
-    };
-    match write_wav(&audio, SAMPLE_RATE) {
+    })
+    .await
+}
+
+fn wav_response(audio: &[f32]) -> Response {
+    match write_wav(audio, SAMPLE_RATE) {
         Ok(wav) => ([(header::CONTENT_TYPE, "audio/wav")], wav).into_response(),
         Err(error) => api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -285,7 +359,14 @@ fn engine_failed(error: anyhow::Error) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
+    #[test]
+    fn a_dropped_request_cancels_its_work() {
+        let guard = CancelOnDrop(Arc::default());
+        let flag = guard.0.clone();
+        assert!(!flag.load(Ordering::Relaxed));
+        drop(guard);
+        assert!(flag.load(Ordering::Relaxed));
+    }
 
     #[test]
     fn a_second_batch_for_a_model_is_refused_at_once() {
@@ -299,7 +380,11 @@ mod tests {
             dataset_lock: Arc::default(),
         };
         let session = TrainingSession {
-            preprocessing: serde_json::json!({"sample_rate": 22050, "fft_size": 256, "hop_size": 64}),
+            preprocessing: Preprocessing {
+                sample_rate: 22050,
+                fft_size: 256,
+                hop_size: 64,
+            },
             model_id: "busy".to_owned(),
             card: 1,
         };

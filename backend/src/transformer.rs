@@ -5,11 +5,10 @@ use crate::{
     cards::{self, Claim, Lease},
     codec_runtime, codec_training_data, dataset_ingest,
     dataset_manifest::DatasetManifest,
-    generator_architecture::{GeneratorConfig, Shape},
     http::api_error,
     jobs::{self, Run},
     model_store,
-    neural_artifact::{self, safe_id},
+    model_store::safe_id,
     training::{self, Checkpoints},
     AppState,
 };
@@ -24,6 +23,10 @@ use axum::{
 };
 use hmmly_compute_cuda::CudaRuntime;
 use hmmly_ml_audio::train::{self, Data, RunEnd, TrainEngine};
+use hmmly_ml_audio::{
+    artifact::MusicTransformer,
+    config::{GeneratorConfig, Precision, Shape},
+};
 use hmmly_ml_audio_cuda::{CudaTrainer, Matmul};
 use hmmly_ml_session::ArtifactStore;
 use serde::{Deserialize, Serialize};
@@ -143,7 +146,7 @@ async fn initialize(
     let Ok(id) = model_store::model_id(&request.model_id) else {
         return invalid_id();
     };
-    let config = GeneratorConfig::new(request.shape);
+    let config = GeneratorConfig::new(request.shape, Precision::Float32);
     let store = s.jobs.artifacts();
     let lease = match Lease::acquire([Claim::Model(request.model_id.clone())]) {
         Ok(lease) => lease,
@@ -168,12 +171,18 @@ async fn initialize(
     }
     let result = tokio::task::spawn_blocking(move || {
         let _lease = lease;
-        config.validate()?;
+        let parameter_count = config.parameter_count()?;
         capabilities::check_fits_any(&cards::listed(cards::detected()), &config, Work::Train)?;
-        let (manifest, bytes) =
-            neural_artifact::initialize(&request.model_id, config, request.seed)?;
+        let mut bytes = Vec::new();
+        MusicTransformer::initialize(&request.model_id, config.clone(), request.seed)?
+            .save(&mut bytes)?;
         model_store::put(store.as_ref(), &id, 1, |sink| Ok(sink.write_all(&bytes)?))?;
-        Ok::<_, anyhow::Error>(json!({"manifest": manifest, "artifact_bytes": bytes.len()}))
+        Ok::<_, anyhow::Error>(json!({
+            "model_id": request.model_id,
+            "config": config,
+            "parameter_count": parameter_count,
+            "artifact_bytes": bytes.len(),
+        }))
     })
     .await;
     match result {
@@ -360,7 +369,9 @@ impl TrainingJob {
     ) -> Result<()> {
         let mut bytes = Vec::new();
         model.save(&mut bytes)?;
-        neural_artifact::validate(&bytes, Some(&self.model_id))?;
+        if model_store::transformer(&bytes)?.0 != self.model_id {
+            return Err(anyhow!("The trained model does not carry its name."));
+        }
         let version = model_store::add_version(self.store.as_ref(), &self.model_id, &bytes)?;
         training::set_field(&mut outcome, "model_version", json!(version));
         let cleanup = match remove_trained_sources(&self.dataset_lock, &self.root, &self.manifest) {
@@ -471,15 +482,15 @@ async fn start_training(
     let (models, name) = (store.clone(), request.model_id.clone());
     let checked = tokio::task::spawn_blocking(move || {
         let weights = model_store::read(models.as_ref(), &name)?.context("No such model.")?;
-        let manifest = neural_artifact::validate(&weights, None)?;
+        let config = model_store::transformer(&weights)?.1;
         // Examples are whole chunks with their start token.
         let chunk = codec_training_data::FRAMES_PER_CHUNK as u64;
-        if u64::from(manifest.config.chunk_frames) < chunk || u64::from(manifest.config.context_frames) <= chunk {
+        if (config.chunk_frames as u64) < chunk || config.context_frames as u64 <= chunk {
             return Err(anyhow!("Training needs chunk_frames of at least {chunk} and more context_frames than that."));
         }
         chosen
             .iter()
-            .try_for_each(|card| capabilities::check_fits(card, &manifest.config, Work::Train))
+            .try_for_each(|card| capabilities::check_fits(card, &config, Work::Train))
     }).await;
     match checked {
         Ok(Ok(())) => {}

@@ -3,11 +3,15 @@
 //! and optimizer state are artifacts too. Only `inspect` looks at what type a
 //! model file holds.
 use crate::cards::{Claim, Lease};
-use crate::{http::SUBJECT, neural_artifact, spectral};
+use crate::http::SUBJECT;
 use anyhow::{anyhow, Context, Result};
+use hmmly_ml_audio::{
+    artifact::{self, ModelInfo},
+    config::{GeneratorConfig, Precision},
+    spectral::SAMPLE_RATE as SPECTRAL_SAMPLE_RATE,
+};
 use hmmly_ml_server::scope;
 use hmmly_ml_session::{ArtifactId, ArtifactStore, ArtifactWriter, SessionError};
-use safetensors::SafeTensors;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
@@ -33,10 +37,22 @@ pub(crate) struct Info {
     pub(crate) training: Value,
 }
 
+/// Largest model file that is stored or read.
+const MAX_MODEL_BYTES: u64 = 512 * 1024 * 1024;
+
+/// The one rule for model and job IDs, which become file names and artifact ids.
+pub(crate) fn safe_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 95
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 /// An artifact id of the server's one user. A job's files have a dot in their
 /// name, which no model name can hold.
 fn scoped(prefix: &str, name: &str) -> Result<ArtifactId> {
-    if !neural_artifact::safe_id(name) {
+    if !safe_id(name) {
         return Err(anyhow!(
             "A name may hold ASCII letters, digits, '-' and '_', at most 95 characters."
         ));
@@ -127,43 +143,65 @@ pub(crate) fn add_version(store: &dyn ArtifactStore, name: &str, bytes: &[u8]) -
     Ok(version)
 }
 
-/// Check a model file of any type completely and describe it.
+/// Check a model file of any type completely: its size, its contents and that
+/// a Transformer holds float32 weights.
+fn checked(bytes: &[u8]) -> Result<ModelInfo> {
+    if bytes.len() as u64 > MAX_MODEL_BYTES {
+        return Err(anyhow!("The model file is too large."));
+    }
+    let info = artifact::inspect(bytes).context("Not a model file of a known type.")?;
+    if matches!(&info, ModelInfo::Transformer { config, .. } if config.precision != Precision::Float32)
+    {
+        return Err(anyhow!("A Transformer model must hold float32 weights."));
+    }
+    Ok(info)
+}
+
+/// Check a model file and describe it.
 pub(crate) fn inspect(bytes: &[u8]) -> Result<Info> {
-    let (_, header) = SafeTensors::read_metadata(bytes).context("Not a model file.")?;
-    let holds = |key: &str| {
-        header
-            .metadata()
-            .as_ref()
-            .is_some_and(|m| m.contains_key(key))
-    };
-    let info = if holds(neural_artifact::MANIFEST_KEY) {
-        let manifest = neural_artifact::validate(bytes, None)?;
-        let config = manifest.config;
-        Info {
-            model_id: manifest.model_id,
+    let info = match checked(bytes)? {
+        ModelInfo::Transformer {
+            model_id,
+            config,
+            parameter_count,
+            trained,
+        } => Info {
+            model_id,
             model_type: ModelType::Transformer,
-            parameter_count: manifest.parameter_count,
-            trained: manifest.decode_scale.is_some(),
+            parameter_count,
+            trained,
             training: json!({
                 "sample_rate": config.sample_rate, "layers": config.layers,
                 "hidden_size": config.hidden_size,
             }),
-        }
-    } else if holds(spectral::MANIFEST_KEY) {
-        let (model_id, model) = spectral::Model::load(bytes)?;
-        Info {
+        },
+        ModelInfo::Spectral {
+            model_id,
+            frames_learned,
+            parameter_count,
+            trained,
+            ..
+        } => Info {
             model_id,
             model_type: ModelType::Spectral,
-            parameter_count: model.parameter_count(),
-            trained: model.frames_learned > 0,
-            training: json!({"sample_rate": spectral::SAMPLE_RATE, "frames": model.frames_learned}),
-        }
-    } else {
-        return Err(anyhow!("Not a model file of a known type."));
+            parameter_count,
+            trained,
+            training: json!({"sample_rate": SPECTRAL_SAMPLE_RATE, "frames": frames_learned}),
+        },
     };
     // The name inside an uploaded file becomes its id.
     model_id(&info.model_id)?;
     Ok(info)
+}
+
+/// The name and configuration of a Transformer model file, checked completely.
+pub(crate) fn transformer(bytes: &[u8]) -> Result<(String, GeneratorConfig)> {
+    match checked(bytes)? {
+        ModelInfo::Transformer {
+            model_id, config, ..
+        } => Ok((model_id, config)),
+        ModelInfo::Spectral { .. } => Err(anyhow!("This is not a Transformer model.")),
+    }
 }
 
 /// Every stored model that passes its check, by name.
@@ -173,7 +211,7 @@ pub(crate) fn list(store: &dyn ArtifactStore) -> Result<Vec<Value>> {
     // Ordered by id and version, so the last one of a name stays.
     for entry in store.list(&prefix)? {
         if let Some(name) = entry.reference.id.as_str().strip_prefix(&prefix) {
-            if neural_artifact::safe_id(name) {
+            if safe_id(name) {
                 newest.insert(name.to_owned(), entry.reference.version);
             }
         }
@@ -193,23 +231,6 @@ pub(crate) fn list(store: &dyn ArtifactStore) -> Result<Vec<Value>> {
     Ok(models)
 }
 
-/// The same model file with `name` in every manifest of its metadata.
-fn renamed(bytes: &[u8], name: &str) -> Result<Vec<u8>> {
-    let (_, header) = SafeTensors::read_metadata(bytes).context("Not a model file.")?;
-    let mut metadata = header
-        .metadata()
-        .clone()
-        .ok_or_else(|| anyhow!("Not a model file."))?;
-    for value in metadata.values_mut() {
-        if let Ok(Value::Object(mut manifest)) = serde_json::from_str(value) {
-            manifest.insert("model_id".into(), json!(name));
-            *value = serde_json::to_string(&manifest)?;
-        }
-    }
-    let tensors = SafeTensors::deserialize(bytes).context("Not a model file.")?;
-    Ok(safetensors::serialize(tensors.tensors(), Some(metadata))?)
-}
-
 /// What became of a new model. A stored one is never overwritten.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Added {
@@ -220,8 +241,12 @@ pub(crate) enum Added {
     Busy(Claim),
 }
 
-/// Store the first version of the model `name`.
-fn create(store: &dyn ArtifactStore, name: &str, bytes: &[u8]) -> Result<Added> {
+/// Store the first version of the model `name`, as `write` writes it.
+fn create(
+    store: &dyn ArtifactStore,
+    name: &str,
+    write: impl FnOnce(&mut BufWriter<Sink>) -> Result<()>,
+) -> Result<Added> {
     let id = model_id(name)?;
     let _lease = match Lease::acquire([Claim::Model(name.to_owned())]) {
         Ok(lease) => lease,
@@ -230,27 +255,30 @@ fn create(store: &dyn ArtifactStore, name: &str, bytes: &[u8]) -> Result<Added> 
     if latest(store, &id)?.is_some() {
         return Ok(Added::Taken);
     }
-    put(store, &id, 1, |sink| Ok(sink.write_all(bytes)?))?;
+    put(store, &id, 1, write)?;
     Ok(Added::Stored(name.to_owned()))
 }
 
 /// Store a model file from outside under the name it carries.
 pub(crate) fn add(store: &dyn ArtifactStore, bytes: &[u8]) -> Result<Added> {
     let name = inspect(bytes)?.model_id;
-    create(store, &name, bytes)
+    create(store, &name, |sink| Ok(sink.write_all(bytes)?))
 }
 
 /// Copy a model under a new name.
 pub(crate) fn copy(store: &dyn ArtifactStore, from: &str, to: &str) -> Result<Added> {
     let bytes = read(store, from)?.context("No such model.")?;
-    create(store, to, &renamed(&bytes, to)?)
+    checked(&bytes)?;
+    create(store, to, |sink| {
+        Ok(artifact::rename(bytes.as_slice(), sink, to)?)
+    })
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use crate::generator_architecture::GeneratorConfig;
     use crate::jobs::{test_jobs, Jobs};
+    use hmmly_ml_audio::spectral::Model;
     use std::{path::PathBuf, sync::Arc};
 
     fn store(name: &str) -> (PathBuf, Jobs, Arc<dyn ArtifactStore>) {
@@ -264,6 +292,34 @@ mod tests {
         Added::Stored(name.to_owned())
     }
 
+    /// The file of a new Transformer model.
+    pub(crate) fn model_file(name: &str, config: GeneratorConfig, seed: u64) -> Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        artifact::MusicTransformer::initialize(name, config, seed)?.save(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    /// The file of a new Spectral model.
+    fn spectral_file(name: &str) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        Model::new(name, 513).unwrap().save(&mut bytes).unwrap();
+        bytes
+    }
+
+    /// The same file with another name of the same length, unchecked.
+    fn renamed_in_place(mut bytes: Vec<u8>, from: &str, to: &str) -> Vec<u8> {
+        let at = bytes
+            .windows(from.len())
+            .position(|window| window == from.as_bytes())
+            .unwrap();
+        bytes[at..at + to.len()].copy_from_slice(to.as_bytes());
+        bytes
+    }
+
+    fn create_bytes(store: &dyn ArtifactStore, name: &str, bytes: &[u8]) -> Added {
+        create(store, name, |sink| Ok(sink.write_all(bytes)?)).unwrap()
+    }
+
     fn small_config() -> GeneratorConfig {
         GeneratorConfig {
             layers: 2,
@@ -273,14 +329,12 @@ mod tests {
             context_frames: 300,
             chunk_frames: 300,
             memory_tokens: 8,
-            ..GeneratorConfig::example()
+            ..crate::capabilities::example_config()
         }
     }
 
     fn transformer(name: &str) -> Vec<u8> {
-        neural_artifact::initialize(name, small_config(), 7)
-            .unwrap()
-            .1
+        model_file(name, small_config(), 7).unwrap()
     }
 
     #[test]
@@ -288,10 +342,10 @@ mod tests {
         let (root, _jobs, store) = store("all");
         let store = store.as_ref();
         assert_eq!(
-            create(store, "transformer-a", &transformer("transformer-a")).unwrap(),
+            create_bytes(store, "transformer-a", &transformer("transformer-a")),
             stored("transformer-a")
         );
-        let spectral = spectral::Model::default().save("spectral-a").unwrap();
+        let spectral = spectral_file("spectral-a");
         assert_eq!(add(store, &spectral).unwrap(), stored("spectral-a"));
         assert_eq!(add(store, &spectral).unwrap(), Added::Taken);
 
@@ -321,14 +375,13 @@ mod tests {
         let (root, _jobs, store) = store("versions");
         let store = store.as_ref();
         let first = transformer("m");
-        assert_eq!(create(store, "m", &first).unwrap(), stored("m"));
+        assert_eq!(create_bytes(store, "m", &first), stored("m"));
         assert!(!inspect(&first).unwrap().trained);
-        // What the training library saves says so itself.
+        // Training gives a model its decode scale, and the file then says so.
+        let mut model = hmmly_ml_audio::artifact::load(first.as_slice()).unwrap();
+        model.set_decode_scale(0.2).unwrap();
         let mut trained = Vec::new();
-        hmmly_ml_audio::artifact::load(first.as_slice())
-            .unwrap()
-            .save(&mut trained)
-            .unwrap();
+        model.save(&mut trained).unwrap();
         assert!(inspect(&trained).unwrap().trained);
 
         assert_eq!(add_version(store, "m", &trained).unwrap(), 2);
@@ -369,7 +422,7 @@ mod tests {
     fn a_model_being_written_is_not_added() {
         let (root, _jobs, store) = store("busy");
         let store = store.as_ref();
-        let spectral = spectral::Model::default().save("written").unwrap();
+        let spectral = spectral_file("written");
         let claim = Claim::Model("written".to_owned());
         let lease = Lease::acquire([claim.clone()]).unwrap();
         assert_eq!(add(store, &spectral).unwrap(), Added::Busy(claim));
@@ -384,7 +437,7 @@ mod tests {
         let (root, _jobs, store) = store("refused");
         let store = store.as_ref();
         assert!(add(store, b"not a model").is_err());
-        let outside = spectral::Model::default().save("../outside").unwrap();
+        let outside = renamed_in_place(spectral_file("xx_outside"), "xx_outside", "../outside");
         assert!(add(store, &outside).is_err());
         assert!(list(store).unwrap().is_empty());
         std::fs::remove_dir_all(root).unwrap();

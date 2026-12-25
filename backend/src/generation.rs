@@ -11,7 +11,7 @@ use crate::{
     http::api_error,
     jobs::{Kind, Run},
     model_store,
-    neural_artifact::{self, safe_id},
+    model_store::safe_id,
     training,
     training::replace,
     transformer, AppState,
@@ -293,10 +293,10 @@ async fn start(
     let (store, name) = (s.jobs.artifacts(), request.model_id.clone());
     let checked = tokio::task::spawn_blocking(move || {
         let weights = model_store::read(store.as_ref(), &name)?.context("No such model.")?;
-        let manifest = neural_artifact::validate(&weights, None)?;
-        chosen.iter().try_for_each(|card| {
-            capabilities::check_fits(card, &manifest.config, Work::Generate)
-        })?;
+        let config = model_store::transformer(&weights)?.1;
+        chosen
+            .iter()
+            .try_for_each(|card| capabilities::check_fits(card, &config, Work::Generate))?;
         Ok::<_, anyhow::Error>(weights)
     })
     .await;
@@ -418,9 +418,9 @@ async fn segment(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::generator_architecture::GeneratorConfig;
     use hmmly_audio::encodec::STRIDE;
     use hmmly_ml_audio::codec::SEGMENT_FRAMES;
+    use hmmly_ml_audio::config::GeneratorConfig;
     use hmmly_ml_audio::generate::CpuEngine;
 
     fn segment(seed: u64) -> Planar {
@@ -445,9 +445,9 @@ mod tests {
             context_frames: 300,
             chunk_frames: 100,
             memory_tokens: 8,
-            ..GeneratorConfig::example()
+            ..crate::capabilities::example_config()
         };
-        let weights = neural_artifact::initialize("tiny", config, 3).unwrap().1;
+        let weights = crate::model_store::tests::model_file("tiny", config, 3).unwrap();
         let model = training::load_model(weights.as_slice()).unwrap();
         let options = GenerateOptions {
             seconds: 2,

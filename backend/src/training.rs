@@ -313,7 +313,7 @@ pub(crate) fn set_field(object: &mut Value, key: &str, value: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::generator_architecture::GeneratorConfig;
+    use hmmly_ml_audio::config::GeneratorConfig;
     use hmmly_ml_audio::train::CpuTrainer;
 
     /// The smallest model the app accepts, trained on the CPU engine.
@@ -334,12 +334,10 @@ mod tests {
             context_frames: 32,
             chunk_frames: 8,
             memory_tokens: 2,
-            ..GeneratorConfig::example()
+            ..crate::capabilities::example_config()
         };
         // A model the app initialized, as a job finds it.
-        let weights = crate::neural_artifact::initialize("tiny", config, 3)
-            .unwrap()
-            .1;
+        let weights = crate::model_store::tests::model_file("tiny", config, 3).unwrap();
         let example = |split: &str| TrainingExample {
             split: split.to_owned(),
             item_id: "a".to_owned(),
@@ -409,7 +407,7 @@ mod tests {
             .unwrap()
             .read_to_end(&mut saved)
             .unwrap();
-        crate::neural_artifact::validate(&saved, Some("tiny")).unwrap();
+        assert_eq!(crate::model_store::transformer(&saved).unwrap().0, "tiny");
 
         let (model, optimizer) = starting_point(&weights, &job, true, load).unwrap();
         let mut engine = CpuTrainer::new(model, optimizer).unwrap();

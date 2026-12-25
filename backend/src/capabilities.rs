@@ -1,10 +1,9 @@
 //! What this machine can run: its cards, their memory and load, and whether a
 //! model fits.
-use crate::{
-    cards::{self, Card},
-    generator_architecture::GeneratorConfig,
-};
+use crate::cards::{self, Card};
 use anyhow::{anyhow, Result};
+use hmmly_ml_audio::config::GeneratorConfig;
+use hmmly_ml_audio_cuda::memory;
 use serde::Serialize;
 use std::process::Command;
 
@@ -89,8 +88,8 @@ pub(crate) fn check_fits(card: &Card, config: &GeneratorConfig, work: Work) -> R
         return Ok(());
     };
     let (needed, verb) = match work {
-        Work::Train => (config.training_memory_bytes()?, "trained"),
-        Work::Generate => (config.generation_memory_bytes()?, "used for generation"),
+        Work::Train => (memory::training_bytes(config)?, "trained"),
+        Work::Generate => (memory::generation_bytes(config)?, "used for generation"),
     };
     if needed > usable(total) {
         return Err(anyhow!(
@@ -126,6 +125,24 @@ pub fn report() -> Capabilities {
     }
 }
 
+/// The dimensions the tests work with.
+#[cfg(test)]
+pub(crate) fn example_config() -> GeneratorConfig {
+    use hmmly_ml_audio::config::{Precision, Shape};
+    GeneratorConfig::new(
+        Shape {
+            layers: 12,
+            hidden_size: 768,
+            attention_heads: 12,
+            feed_forward_size: 3_072,
+            context_frames: 4_500,
+            chunk_frames: 300,
+            memory_tokens: 256,
+        },
+        Precision::Float32,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,7 +169,7 @@ mod tests {
 
     #[test]
     fn plans_by_gpu_memory() {
-        let large = GeneratorConfig::example();
+        let large = example_config();
         assert!(check_fits(&card(8), &large, Work::Train).is_ok());
         assert!(check_fits(&card(4), &large, Work::Train).is_err());
         assert!(check_fits_any(&[card(4), card(8)], &large, Work::Train).is_ok());
