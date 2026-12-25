@@ -1,16 +1,49 @@
-//! Transformer generation in the browser, on the CPU, with the model and
-//! EnCodec code of `hmmly-ml`.
-use fahrstuhlmusik_song::{render, stereo, wav_bytes, Report, CODEC_URL, DEFAULT_TOP_K};
+//! Generation in the browser, on its CPU or through WebGPU, with the model and
+//! `EnCodec` code of `hmmly-ml`. The person names the backend; neither stands
+//! in for the other.
+use fahrstuhlmusik_song::{
+    render, spectral_wav, stereo, wav_bytes, Report, CODEC_URL, DEFAULT_TOP_K,
+};
+use hmmly_compute::Role;
+use hmmly_compute_wgpu::WgpuDevice;
 use hmmly_ml_audio::{
     artifact,
     codec::EncodecDecoder,
-    generate::{CpuEngine, GenerateOptions},
+    generate::{CpuEngine, Engine, GenerateOptions},
+    model::Frame,
+    spectral::{self, Engine as _, Model},
 };
-use std::{ops::ControlFlow, time::Duration};
+use hmmly_ml_audio_wgpu::{SpectralEngine, WgpuEncodecDecoder, WgpuEngine};
+use std::{ops::ControlFlow, sync::atomic::AtomicBool, time::Duration};
 use wasm_bindgen::prelude::*;
 
 fn error(cause: impl std::fmt::Display) -> JsError {
     JsError::new(&cause.to_string())
+}
+
+/// Where the computing is done.
+enum Backend {
+    Cpu,
+    Webgpu(Box<WgpuDevice>),
+}
+
+async fn open(backend: &str) -> Result<Backend, JsError> {
+    match backend {
+        "cpu" => Ok(Backend::Cpu),
+        "webgpu" => Ok(Backend::Webgpu(Box::new(
+            WgpuDevice::request(0).await.map_err(error)?,
+        ))),
+        _ => Err(error("Choose what generates: CPU or WebGPU.")),
+    }
+}
+
+/// Why this browser cannot compute through WebGPU; nothing if it can.
+#[wasm_bindgen]
+pub async fn webgpu_unavailable() -> Option<String> {
+    match hmmly_compute_wgpu::detect().await.infer {
+        Role::Supported { .. } => None,
+        Role::Unsupported { reason } => Some(reason.text),
+    }
 }
 
 /// Where the EnCodec weights that [`generate`] takes come from.
@@ -19,35 +52,19 @@ pub fn codec_url() -> String {
     CODEC_URL.to_owned()
 }
 
-/// Generate `seconds` of audio and call `piece(wav, report)` for each piece,
-/// with the report as JSON. The CPU does not yield while it works, so run it
-/// in a worker.
-#[wasm_bindgen]
-pub async fn generate(
-    model: Vec<u8>,
-    codec: Vec<u8>,
-    seconds: u32,
-    temperature: f32,
-    seed: u64,
-    piece: js_sys::Function,
+/// Run `engine` to the end of the song, handing each piece to `piece`.
+async fn song(
+    engine: &mut impl Engine,
+    decode: impl AsyncFn(&[Frame]) -> anyhow::Result<[Vec<f32>; 2]>,
+    options: GenerateOptions,
+    piece: &js_sys::Function,
 ) -> Result<(), JsError> {
-    let model = artifact::load(model.as_slice()).map_err(error)?;
-    // The page drops its stored copy when it sees this prefix.
-    let decoder = EncodecDecoder::load(codec.as_slice())
-        .map_err(|cause| error(format!("EnCodec weights: {cause}")))?;
-    let mut engine = CpuEngine::new(&model);
-    let options = GenerateOptions {
-        seconds,
-        temperature,
-        seed,
-        top_k: DEFAULT_TOP_K,
-    };
     // `std::time` has no clock in the browser.
     let began = js_sys::Date::now();
     let mut samples = 0;
     render(
-        &mut engine,
-        |frames| stereo(decoder.decode_segment(frames)?),
+        engine,
+        async |frames| stereo(decode(frames).await?),
         options,
         || false,
         |audio, frames| {
@@ -65,4 +82,68 @@ pub async fn generate(
     )
     .await
     .map_err(error)
+}
+
+/// Generate `seconds` of audio with a Transformer on `backend` and call
+/// `piece(wav, report)` for each piece, with the report as JSON. The CPU does
+/// not yield while it works, so run it in a worker.
+#[wasm_bindgen]
+pub async fn generate(
+    backend: String,
+    model: Vec<u8>,
+    codec: Vec<u8>,
+    seconds: u32,
+    temperature: f32,
+    seed: u64,
+    piece: js_sys::Function,
+) -> Result<(), JsError> {
+    let model = artifact::load(model.as_slice()).map_err(error)?;
+    // The page drops its stored copy when it sees this prefix.
+    let decoder = EncodecDecoder::load(codec.as_slice())
+        .map_err(|cause| error(format!("EnCodec weights: {cause}")))?;
+    let options = GenerateOptions {
+        seconds,
+        temperature,
+        seed,
+        top_k: DEFAULT_TOP_K,
+    };
+    match open(&backend).await? {
+        Backend::Cpu => {
+            let decode = async |frames: &[Frame]| Ok(decoder.decode_segment(frames)?);
+            song(&mut CpuEngine::new(&model), decode, options, &piece).await
+        }
+        Backend::Webgpu(device) => {
+            let decoder = WgpuEncodecDecoder::new(&device, &decoder)
+                .await
+                .map_err(error)?;
+            let decode = async |frames: &[Frame]| Ok(decoder.decode_segment(frames).await?);
+            let mut engine = WgpuEngine::new(&device, &model).await.map_err(error)?;
+            song(&mut engine, decode, options, &piece).await
+        }
+    }
+}
+
+/// `seconds` of a Spectral model's audio from `backend`, as a WAV file.
+#[wasm_bindgen]
+pub async fn generate_spectral(
+    backend: String,
+    model: Vec<u8>,
+    seconds: f32,
+    temperature: f32,
+) -> Result<Vec<u8>, JsError> {
+    let model = Model::load(model.as_slice()).map_err(error)?;
+    // Stopping ends the worker.
+    let cancel = AtomicBool::new(false);
+    let samples = match open(&backend).await? {
+        Backend::Cpu => {
+            spectral::cpu::generate(&model, seconds, temperature, &cancel).map_err(error)?
+        }
+        Backend::Webgpu(device) => SpectralEngine::new(&device)
+            .await
+            .map_err(error)?
+            .generate(&model, seconds, temperature, &cancel)
+            .await
+            .map_err(error)?,
+    };
+    spectral_wav(samples).map_err(error)
 }

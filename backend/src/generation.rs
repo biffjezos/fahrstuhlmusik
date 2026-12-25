@@ -167,7 +167,7 @@ impl Output {
 /// Run the model on `engine` and write the song. Returns early once cancelled.
 fn produce(
     engine: &mut impl Engine,
-    decode: impl Fn(&[Frame]) -> Result<Planar>,
+    decode: impl AsyncFn(&[Frame]) -> Result<Planar>,
     options: GenerateOptions,
     output: &mut Output,
 ) -> Result<()> {
@@ -209,7 +209,7 @@ fn run(weights: &[u8], options: GenerateOptions, output: &mut Output) -> Result<
     ))?;
     let device = Device::open(output.backend, output.card)?;
     let decoder = device.decoder(&decoder)?;
-    let decode = |frames: &[Frame]| stereo(decoder.decode_segment(frames)?);
+    let decode = async |frames: &[Frame]| stereo(decoder.decode_segment(frames)?);
     output.matmul = device.matmul();
     match &device {
         Device::Cpu => produce(&mut CpuEngine::new(&model), decode, options, output),
@@ -482,7 +482,7 @@ mod tests {
         fs::create_dir_all(&output.directory).unwrap();
         produce(
             &mut CpuEngine::new(&model),
-            |frames| {
+            async |frames: &[Frame]| {
                 assert_eq!(frames.len(), SEGMENT_FRAMES);
                 Ok(segment(1))
             },
@@ -500,7 +500,7 @@ mod tests {
         let written = output.segments;
         produce(
             &mut CpuEngine::new(&model),
-            |_| Ok(segment(1)),
+            async |_: &[Frame]| Ok(segment(1)),
             options,
             &mut output,
         )
@@ -519,7 +519,7 @@ mod tests {
         let decoded = std::cell::Cell::new(written);
         produce(
             &mut CpuEngine::new(&model),
-            |_| {
+            async |_: &[Frame]| {
                 if decoded.get() < 10 {
                     fs::write(&fetched, (decoded.get() - 1).to_string()).unwrap();
                 }
