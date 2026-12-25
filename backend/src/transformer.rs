@@ -29,8 +29,12 @@ use serde_json::{json, Value};
 use std::{
     fs,
     path::{Path as FsPath, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
 };
+use tokio::sync::RwLock;
 
 static JOB_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -233,6 +237,7 @@ struct TrainingJob {
     resume: bool,
     settings: TrainingSettings,
     cards: Vec<u32>,
+    dataset_lock: Arc<RwLock<()>>,
     run: Run,
 }
 
@@ -357,10 +362,7 @@ impl TrainingJob {
         fs::copy(&destination, &pending)?;
         fs::rename(&pending, &latest)?;
         model_store::mark_trained(&self.root, &self.model_id)?;
-        let cleanup = match dataset_ingest::cleanup_trained_dataset_sources(
-            &self.root,
-            &self.manifest.dataset_id,
-        ) {
+        let cleanup = match remove_trained_sources(&self.dataset_lock, &self.root, &self.manifest) {
             Ok(removed) => json!({"completed": true, "removed_objects": removed}),
             Err(error) => json!({"completed": false, "error": format!("{error:#}")}),
         };
@@ -389,6 +391,17 @@ impl TrainingJob {
     }
 }
 
+/// Remove the source audio a job trained on, while nothing uploads or reuses
+/// audio. Blocks, so not for an async context.
+fn remove_trained_sources(
+    lock: &RwLock<()>,
+    root: &FsPath,
+    manifest: &DatasetManifest,
+) -> Result<usize> {
+    let _exclusive = lock.blocking_write();
+    dataset_ingest::remove_unshared_sources(root, manifest)
+}
+
 async fn start_training(
     State(s): State<AppState>,
     payload: std::result::Result<Json<TrainingRequest>, JsonRejection>,
@@ -398,7 +411,8 @@ async fn start_training(
         Ok(chosen) => chosen,
         Err(message) => return cards::invalid(message),
     };
-    let guard = s.dataset_lock.clone().read_owned().await;
+    // Until the job holds its claims, which from then on keep the dataset.
+    let _guard = s.dataset_lock.clone().read_owned().await;
     if let Err(error) = request.settings.validate() {
         return api_error(
             StatusCode::BAD_REQUEST,
@@ -528,12 +542,11 @@ async fn start_training(
         resume: request.resume,
         settings: request.settings,
         cards: request.cards,
+        dataset_lock: s.dataset_lock.clone(),
         run,
     };
     tokio::task::spawn_blocking(move || {
         let _lease = lease;
-        // Preparation reads the dataset; the GPU lease covers it from then on.
-        let _guard = guard;
         job.work();
     });
     (
@@ -701,5 +714,38 @@ mod tests {
             (request.settings.checkpoint_every, request.settings.epochs),
             (5, 1)
         );
+    }
+
+    #[test]
+    fn trained_audio_is_not_removed_while_an_upload_uses_it() {
+        let root = std::env::temp_dir().join(format!("cleanup-lock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let digest = "a".repeat(64);
+        let manifest: DatasetManifest = serde_json::from_value(json!({
+            "manifest_version": 1, "dataset_id": "d", "description": "test", "items": [{
+                "item_id": "item-0", "audio_path": "item-0.wav", "audio_sha256": digest,
+                "split": "train", "sample_rate": 8000, "channels": 1, "duration_ms": 1,
+                "provenance": "test", "rights_basis": "test",
+            }],
+        }))
+        .unwrap();
+        fs::create_dir_all(root.join("manifests")).unwrap();
+        fs::create_dir_all(root.join("objects/aa")).unwrap();
+        write_json(&root.join("manifests/d.json"), &manifest).unwrap();
+        let object = root.join("objects/aa").join(&digest);
+        fs::write(&object, b"x").unwrap();
+
+        let lock = RwLock::new(());
+        std::thread::scope(|scope| {
+            // An upload that is under way.
+            let uploading = lock.blocking_read();
+            let removal = scope.spawn(|| remove_trained_sources(&lock, &root, &manifest));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert!(object.exists() && !removal.is_finished());
+            drop(uploading);
+            assert_eq!(removal.join().unwrap().unwrap(), 1);
+        });
+        assert!(!object.exists());
+        fs::remove_dir_all(root).unwrap();
     }
 }

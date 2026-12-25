@@ -485,7 +485,6 @@ async fn append_dataset_upload_chunk(
     Path((dataset_id, item_id, upload_id)): Path<(String, String, String)>,
     body: Body,
 ) -> Response {
-    let _guard = s.dataset_lock.clone().read_owned().await;
     let offset = match headers
         .get("upload-offset")
         .and_then(|v| v.to_str().ok())
@@ -510,6 +509,9 @@ async fn append_dataset_upload_chunk(
             )
         }
     };
+    // Only now: a lock held while the client sends would stall every writer,
+    // and all that queue behind one.
+    let _guard = s.dataset_lock.clone().read_owned().await;
     match dataset_ingest::append_upload_chunk(
         &s.dataset_dir,
         &dataset_id,
@@ -565,5 +567,51 @@ async fn finalize_dataset_upload(
             "UPLOAD_FINALIZE_FAILED",
             format!("{error:#}"),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn a_stalled_chunk_upload_holds_no_dataset_lock() {
+        let root = std::env::temp_dir().join(format!("stalled-chunk-{}", std::process::id()));
+        let state = AppState {
+            jobs: crate::jobs::test_jobs(&root),
+            spectral_engines: Arc::default(),
+            dataset_dir: root.clone(),
+            training_sessions: Arc::default(),
+            dataset_lock: Arc::default(),
+        };
+        // A client that announces a chunk and never sends it.
+        let body = Body::from_stream(futures_util::stream::pending::<Result<Vec<u8>, String>>());
+        let mut headers = HeaderMap::new();
+        headers.insert("upload-offset", 0.into());
+        let path = Path(("d".to_owned(), "i".to_owned(), "u".to_owned()));
+        let upload = tokio::spawn(append_dataset_upload_chunk(
+            State(state.clone()),
+            headers,
+            path,
+            body,
+        ));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!upload.is_finished());
+
+        // Cleanup gets the lock, and the next request after it.
+        let limit = Duration::from_secs(1);
+        drop(
+            tokio::time::timeout(limit, state.dataset_lock.write())
+                .await
+                .expect("cleanup waited for the upload"),
+        );
+        drop(
+            tokio::time::timeout(limit, state.dataset_lock.read())
+                .await
+                .expect("a dataset request waited for the upload"),
+        );
+        upload.abort();
+        let _ = std::fs::remove_dir_all(root);
     }
 }
