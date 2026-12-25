@@ -18,11 +18,11 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all --check
       - name: Lint backend with Clippy
-        run: cargo clippy -p fahrstuhlmusik-backend -p fahrstuhlmusik-song --all-targets -- -D warnings
+        run: cargo clippy --locked -p fahrstuhlmusik-backend -p fahrstuhlmusik-song --all-targets -- -D warnings
       - name: No panicking calls outside tests
-        run: cargo clippy --workspace -- -D warnings -D clippy::unwrap_used -D clippy::expect_used -D clippy::indexing_slicing
+        run: cargo clippy --locked --workspace -- -D warnings -D clippy::unwrap_used -D clippy::expect_used -D clippy::indexing_slicing
       - name: Test backend
-        run: cargo test -p fahrstuhlmusik-backend -p fahrstuhlmusik-song
+        run: cargo test --locked -p fahrstuhlmusik-backend -p fahrstuhlmusik-song
 
   frontend:
     name: Frontend syntax
@@ -57,7 +57,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Lint frontend WASM with Clippy
-        run: cargo clippy -p audio-preprocessor -p song-wasm --target wasm32-unknown-unknown --all-targets -- -D warnings
+        run: cargo clippy --locked -p audio-preprocessor -p song-wasm --target wasm32-unknown-unknown --all-targets -- -D warnings
 
   audit:
     name: Dependency audit
@@ -68,7 +68,6 @@ jobs:
       - name: Check dependencies against the RustSec advisories
         run: |
           cargo install cargo-audit --version 0.22.0 --locked
-          cargo generate-lockfile
           cargo audit
       - name: Check the frontend linters' dependencies
         run: npm audit --prefix .github/lint
