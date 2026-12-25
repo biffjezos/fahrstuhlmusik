@@ -56,19 +56,6 @@ pub fn stereo([left, right]: [Vec<f32>; 2]) -> Result<Planar> {
 /// The most frequent tokens to sample from, when the client names none.
 pub const DEFAULT_TOP_K: usize = 250;
 
-/// A Spectral model's mono audio as a 16-bit WAV file.
-pub fn spectral_wav(samples: Vec<f32>) -> Result<Vec<u8>> {
-    let audio = Planar::from_channels(vec![samples])?;
-    let mut bytes = Vec::new();
-    wav::write(
-        &mut bytes,
-        &audio,
-        hmmly_ml_audio::spectral::SAMPLE_RATE,
-        wav::SampleFormat::Pcm16,
-    )?;
-    Ok(bytes)
-}
-
 /// A piece as a 16-bit WAV file.
 pub fn wav_bytes(audio: &Planar) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
@@ -81,7 +68,7 @@ pub fn wav_bytes(audio: &Planar) -> Result<Vec<u8>> {
 /// breaks.
 pub async fn render(
     engine: &mut impl Engine,
-    decode: impl AsyncFn(&[Frame]) -> Result<Planar>,
+    decode: impl Fn(&[Frame]) -> Result<Planar>,
     options: GenerateOptions,
     stop: impl Fn() -> bool,
     mut play: impl FnMut(&Planar, usize) -> Result<ControlFlow<()>>,
@@ -93,10 +80,10 @@ pub async fn render(
     let cancel = AtomicBool::new(false);
     generate(engine, options, &cancel, async |frames| {
         waiting.extend_from_slice(frames);
-        let step: Result<ControlFlow<()>> = async {
+        let step = (|| -> Result<ControlFlow<()>> {
             while waiting.len() >= SEGMENT_FRAMES && !stop() {
                 let segment: Vec<Frame> = waiting.drain(..SEGMENT_FRAMES).collect();
-                let audio = joiner.push(&decode(&segment).await?)?;
+                let audio = joiner.push(&decode(&segment)?)?;
                 made += SEGMENT_FRAMES;
                 if play(&audio, made)?.is_break() {
                     return Ok(ControlFlow::Break(()));
@@ -107,8 +94,7 @@ pub async fn render(
             } else {
                 ControlFlow::Continue(())
             })
-        }
-        .await;
+        })();
         step.unwrap_or_else(|error| {
             failure = Some(error);
             ControlFlow::Break(())

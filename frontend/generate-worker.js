@@ -1,5 +1,5 @@
-// Generates on this computer, off the page's thread.
-import init, { codec_url as codecUrl, generate, generate_spectral as generateSpectral, webgpu_unavailable as webgpuUnavailable } from "./pkg-song/song_wasm.js";
+// Generates one song on this computer's CPU, off the page's thread.
+import init, { codec_url as codecUrl, generate } from "./pkg-song/song_wasm.js";
 
 const CACHE = "encodec";
 
@@ -15,26 +15,12 @@ async function codecWeights(url) {
   return response.arrayBuffer();
 }
 
-const piece = (wav, report) => self.postMessage({ wav, report }, [wav.buffer]);
-
-async function make({ trainer, backend, model, seconds, temperature, seed }) {
-  if (trainer === "spectral") {
-    piece(await generateSpectral(backend, new Uint8Array(model), seconds, temperature));
-    return;
-  }
-  const codec = await codecWeights(codecUrl());
-  await generate(backend, new Uint8Array(model), new Uint8Array(codec), seconds, temperature, BigInt(seed),
-    (wav, report) => piece(wav, JSON.parse(report)));
-}
-
 self.addEventListener("message", async ({ data }) => {
   try {
     await init();
-    if (data.detect) {
-      self.postMessage({ webgpuUnavailable: await webgpuUnavailable() ?? null });
-      return;
-    }
-    await make(data);
+    const codec = await codecWeights(codecUrl());
+    await generate(new Uint8Array(data.model), new Uint8Array(codec), data.seconds, data.temperature, BigInt(data.seed),
+      (wav, report) => self.postMessage({ wav, report: JSON.parse(report) }, [wav.buffer]));
     self.postMessage({ done: true });
   } catch (error) {
     const message = String(error.message ?? error);

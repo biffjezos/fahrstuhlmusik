@@ -25,7 +25,7 @@ The server speaks plain HTTP and listens on `127.0.0.1` only. The image reaches 
 
 Training and generation can use different machines. **Settings → Training server** takes the backend for datasets and training; **Generation server** takes a second one, with its own API token, and stays empty to use the training server for both. Both need the app's address in `ALLOWED_ORIGINS`. Under **Model Library** choose a server, and **Send to …** copies a model to the other one through your browser. 
 
-**Generate → Run on: This browser** generates with either model type on this computer's CPU or through WebGPU, whichever you select, from a model on the server or a model file (no server needed for a file). WebGPU is offered only where the browser has a hardware GPU; otherwise the list says why. A Transformer song downloads the EnCodec weights (76 MB) from their publisher once. The CPU is slow: on a 4-core test machine a 7 M parameter Transformer made audio at a third of real time and a 129 M parameter one at a twentieth.
+**Generate → Run on: This browser** makes a Transformer song on this computer's CPU, from a model on the server or a model file, without any server in the latter case. The browser downloads the EnCodec weights (76 MB) from their publisher once. It is slow: on a 4-core test machine a 7 M parameter model made audio at a third of real time and a 129 M parameter model at a twentieth, so use it for short samples. WebGPU is not available yet.
 
 ## Graphics cards
 
