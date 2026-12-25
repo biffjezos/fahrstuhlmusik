@@ -181,10 +181,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_unguarded_path_does_not_clear_the_count() {
+    async fn an_answer_that_needed_no_token_does_not_clear_the_count() {
         let token = test_token();
         let auth = Arc::new(ServerToken::new(Some(token)).unwrap());
-        let routes = crate::http::protected(Router::new().route("/x", get(|| async {})), auth);
+        let routes = crate::http::protected(Router::new().route("/x", get(|| async {})), auth)
+            .route("/open", get(|| async {}));
         let app = throttled(routes, TrustedProxies::none())
             .layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 1))));
         let ask = |path: &'static str| {
@@ -197,7 +198,7 @@ mod tests {
         for _ in 1..WRONG_TOKENS.max {
             assert_eq!(ask("/x").await.unwrap().status(), StatusCode::UNAUTHORIZED);
         }
-        assert_eq!(ask("/nope").await.unwrap().status(), StatusCode::NOT_FOUND);
+        assert_eq!(ask("/open").await.unwrap().status(), StatusCode::OK);
         assert_eq!(ask("/x").await.unwrap().status(), StatusCode::UNAUTHORIZED);
         assert_eq!(
             ask("/x").await.unwrap().status(),
