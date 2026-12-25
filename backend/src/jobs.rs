@@ -1,7 +1,7 @@
 //! Training and generation jobs, on the library's job state machine and its
 //! `SQLite` store. What a status says beyond the state travels as the detail of
 //! the job's progress events.
-use crate::http::SUBJECT;
+use crate::auth::SUBJECT;
 use anyhow::{anyhow, Context, Result};
 use axum::Router;
 use hmmly_ml_server::{
@@ -484,7 +484,7 @@ mod tests {
         let jobs = test_jobs(&directory);
         let run = jobs.start(Kind::Training, "a", json!({})).unwrap();
         let token = "x".repeat(32);
-        let auth = Arc::new(crate::http::ApiToken::new(Some(token.clone())).unwrap());
+        let auth = Arc::new(crate::auth::ServerToken::new(Some(token.clone())).unwrap());
         let app = jobs.routes(auth).unwrap();
         let status = |method: Method, path: &str, authorization: Option<String>| {
             let mut request = Request::builder().method(method).uri(path);

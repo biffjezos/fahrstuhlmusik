@@ -1,5 +1,6 @@
 mod audio_decode;
 mod audio_preprocess;
+mod auth;
 mod capabilities;
 mod claims;
 mod codec_evaluation;
@@ -23,11 +24,13 @@ mod models_api;
 mod spectral_api;
 
 use crate::{
-    http::{origins_of, protected, ApiToken},
+    http::{origins_of, protected},
     spectral_api::TrainingSession,
 };
 use anyhow::{anyhow, Result};
+use auth::ServerToken;
 use axum::{extract::State, routing::get, Json, Router};
+use hmmly_auth_core::TrustedProxies;
 use hmmly_ml_server::Authenticator;
 use std::{
     collections::HashMap,
@@ -59,7 +62,11 @@ async fn health(State(_s): State<AppState>) -> Json<serde_json::Value> {
 
 /// Every route: the app's and the library's job routes. All but `/health` need
 /// the server token. Building it panics on a path the router does not accept.
-fn api(auth: Arc<dyn Authenticator>, jobs: &jobs::Jobs) -> Result<Router<AppState>> {
+fn api(
+    auth: Arc<dyn Authenticator>,
+    jobs: &jobs::Jobs,
+    proxies: TrustedProxies,
+) -> Result<Router<AppState>> {
     let library = jobs.routes(auth.clone())?;
     let artifacts = models_api::claimed(jobs.artifact_routes(auth.clone())?);
     let routes = Router::new()
@@ -69,11 +76,11 @@ fn api(auth: Arc<dyn Authenticator>, jobs: &jobs::Jobs) -> Result<Router<AppStat
         .merge(models_api::routes())
         .merge(spectral_api::routes())
         .merge(datasets_api::routes());
-    Ok(Router::new()
-        .route("/health", get(health))
+    let guarded = Router::new()
         .merge(protected(routes, auth.clone()))
         .merge(protected(artifacts, auth).with_state(()))
-        .merge(library.with_state(())))
+        .merge(library.with_state(()));
+    Ok(auth::throttled(guarded, proxies).route("/health", get(health)))
 }
 
 #[tokio::main]
@@ -88,7 +95,8 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
-    let token = ApiToken::new(std::env::var("API_TOKEN").ok())?;
+    let token = ServerToken::new(std::env::var("API_TOKEN").ok())?;
+    let proxies = auth::proxies(std::env::var("TRUSTED_PROXY_HOPS").ok().as_deref())?;
 
     // Detected before HTTP starts.
     let offers = compute::offers();
@@ -147,7 +155,7 @@ async fn main() -> Result<()> {
             axum::http::HeaderName::from_static("upload-offset"),
         ]);
 
-    let app = api(Arc::new(token), &state.jobs)?
+    let app = api(Arc::new(token), &state.jobs, proxies)?
         .layer(RequestBodyLimitLayer::new(http::MAX_BODY_BYTES))
         .layer(cors)
         .with_state(state);
@@ -166,9 +174,12 @@ async fn main() -> Result<()> {
 
     println!("Fahrstuhlmusik backend listening on {address} port {port}");
 
-    axum::serve(listener, app)
-        .await
-        .map_err(|e| anyhow!("HTTP server failed: {e}"))?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
+    .map_err(|e| anyhow!("HTTP server failed: {e}"))?;
 
     Ok(())
 }
@@ -202,10 +213,10 @@ mod tests {
 
     #[test]
     fn every_route_path_is_accepted() {
-        let auth = super::ApiToken::new(Some("x".repeat(32))).unwrap();
+        let auth = super::ServerToken::new(Some("x".repeat(32))).unwrap();
         let directory = std::env::temp_dir().join(format!("routes-{}", std::process::id()));
         let jobs = crate::jobs::test_jobs(&directory);
-        assert!(super::api(std::sync::Arc::new(auth), &jobs).is_ok());
+        assert!(super::api(std::sync::Arc::new(auth), &jobs, Default::default()).is_ok());
         let _ = std::fs::remove_dir_all(directory);
     }
 }

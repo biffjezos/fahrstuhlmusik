@@ -17,6 +17,7 @@
 ## Environment variables
 
 - `PORT`: HTTP port (8080).
+- `TRUSTED_PROXY_HOPS`: how many proxies in front of the server add the client address to `X-Forwarded-For`. Default 0; the quick tunnel sets 1 itself. Set it only if the server cannot be reached around those proxies. After 20 wrong tokens in 5 minutes an address has to wait.
 - `BIND_ADDRESS`: where the server listens. Default `127.0.0.1`; set `0.0.0.0` only behind something that terminates TLS, without the quick tunnel.
 - `DATA_DIR`: persistent application data path (/app/data).
 - `API_TOKEN`: application bearer token; not your Vast.ai account API key.

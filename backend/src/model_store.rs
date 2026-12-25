@@ -2,8 +2,8 @@
 //! name, one version for each time it was written. A training job's checkpoint
 //! and optimizer state are artifacts too. Only `inspect` looks at what type a
 //! model file holds.
+use crate::auth::SUBJECT;
 use crate::claims::{Claim, Lease};
-use crate::http::SUBJECT;
 use anyhow::{anyhow, Context, Result};
 use hmmly_ml_audio::{
     artifact::{self, ModelInfo},
