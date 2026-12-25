@@ -40,10 +40,10 @@ jobs:
         run: cargo install wasm-pack --version 0.15.2 --locked
       - name: Build browser WASM
         working-directory: frontend/wasm/audio-preprocessor
-        run: wasm-pack build --target web --out-dir ../../pkg
+        run: wasm-pack build --target web --out-dir ../../pkg -- --locked
       - name: Build browser generation WASM
         working-directory: frontend/wasm/song
-        run: wasm-pack build --target web --out-dir ../../pkg-song
+        run: wasm-pack build --target web --out-dir ../../pkg-song -- --locked
       # The model library lists what the models folder holds; the files
       # themselves stay in the repository, pinned to this commit.
       - name: Index the model library

@@ -67,13 +67,15 @@ pub(crate) fn model_id(name: &str) -> Result<ArtifactId> {
     scoped("", name)
 }
 
+const CHECKPOINT_PREFIX: &str = "ckpt.";
+
 /// The name a job's checkpoints are stored under, which the page downloads.
 pub(crate) fn checkpoint_name(job: &str) -> String {
-    format!("ckpt.{job}")
+    format!("{CHECKPOINT_PREFIX}{job}")
 }
 
 pub(crate) fn checkpoint_id(job: &str) -> Result<ArtifactId> {
-    scoped("ckpt.", job)
+    scoped(CHECKPOINT_PREFIX, job)
 }
 
 pub(crate) fn optimizer_id(job: &str) -> Result<ArtifactId> {
