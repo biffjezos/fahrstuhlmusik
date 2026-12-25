@@ -116,12 +116,11 @@ async fn limit_wrong_tokens(
         }
     }
     let response = next.run(request).await;
-    // A full store refuses new addresses; the request was answered all the same.
-    let _ = if response.status() == StatusCode::UNAUTHORIZED {
-        guard.record_failure(&key).await
-    } else {
-        guard.record_success(&key).await
-    };
+    // Only failures count: an answer that needed no token must not clear them.
+    if response.status() == StatusCode::UNAUTHORIZED {
+        // A full store refuses new addresses; the request was answered all the same.
+        let _ = guard.record_failure(&key).await;
+    }
     response
 }
 
@@ -179,6 +178,31 @@ mod tests {
         assert_eq!(seen(proxies(None).unwrap()), "127.0.0.1");
         assert_eq!(seen(proxies(Some("1")).unwrap()), "203.0.113.2");
         assert!(proxies(Some("yes")).is_err());
+    }
+
+    #[tokio::test]
+    async fn an_unguarded_path_does_not_clear_the_count() {
+        let token = test_token();
+        let auth = Arc::new(ServerToken::new(Some(token)).unwrap());
+        let routes = crate::http::protected(Router::new().route("/x", get(|| async {})), auth);
+        let app = throttled(routes, TrustedProxies::none())
+            .layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 1))));
+        let ask = |path: &'static str| {
+            let request = Request::get(path)
+                .header(header::AUTHORIZATION, "Bearer wrong")
+                .body(Body::empty())
+                .unwrap();
+            app.clone().oneshot(request)
+        };
+        for _ in 1..WRONG_TOKENS.max {
+            assert_eq!(ask("/x").await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        }
+        assert_eq!(ask("/nope").await.unwrap().status(), StatusCode::NOT_FOUND);
+        assert_eq!(ask("/x").await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            ask("/x").await.unwrap().status(),
+            StatusCode::TOO_MANY_REQUESTS
+        );
     }
 
     #[tokio::test]
