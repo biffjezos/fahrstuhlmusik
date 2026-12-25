@@ -517,17 +517,6 @@ $("deleteDataset").addEventListener("click", async () => {
   }
 });
 
-$("evaluateDatasetCodec").addEventListener("click", async () => {
-  try {
-    const id = await ensureDataset();
-    report("Evaluating the codec on the server…");
-    const result = await request(`/datasets/${encodeURIComponent(id)}/codec-evaluation/run`, { method: "POST" });
-    report(`Codec evaluation complete · ${JSON.stringify(result)}`);
-  } catch (error) {
-    report(error.message, true);
-  }
-});
-
 on("viewshown", (view) => {
   if (view === "train") renderFiles();
 });

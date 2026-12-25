@@ -31,11 +31,11 @@ Convincing, coherent long-form music is the quality target. “Studio quality”
 
 ### Step 1 — Select the neural representation, architecture, and data contract
 
-**Status: complete at the initial implementation level.** Meta EnCodec 48 kHz stereo 6 kbps is selected; FSCODEC1 tokens, validated model-ready examples, and the Transformer architecture contract are implemented. The Python codec worker is transitional and must be replaced for the Rust-native deployment target. The dataset manifest, multi-format packet-streaming audio decoder (WAV/FLAC/MP3/Ogg-Vorbis), canonical WAV pipeline, scalar quantizer baselines, and a bounded 4,096-token packing prototype are implemented. The baseline packer measures token/sequence counts but does not persist training tokens. No production neural codec/tokenizer, decoder, generator architecture, or target-hardware benchmark has been selected.
+**Status: complete at the initial implementation level.** Meta EnCodec 48 kHz stereo 6 kbps is selected; FSCODEC1 tokens, validated model-ready examples, and the Transformer architecture contract are implemented. The Python codec worker is transitional and must be replaced for the Rust-native deployment target. The dataset manifest, multi-format packet-streaming audio decoder (WAV/FLAC/MP3/Ogg-Vorbis) is implemented. No production neural codec/tokenizer, decoder, generator architecture, or target-hardware benchmark has been selected.
 
 Remaining work:
 
-- Evaluate practical audio representations for long-form music generation, including compatible neural codecs/tokenizers and decoding requirements. A reproducible scalar-quantizer endpoint now records bitrate, reconstruction error, CPU throughput, and bounded 4,096-token sequence-packing statistics against canonical audio. These are engineering baselines only; a learned codec and decoder still need target-GPU evaluation before selecting a production representation.
+- Evaluate practical audio representations for long-form music generation, including compatible neural codecs/tokenizers and decoding requirements.
 - Define the first integrated neural generator: sequence modeling over the selected representation, metadata conditioning (e.g. genre, mood, tempo, key, instrumentation, duration), context strategy, positional/temporal handling, and long-form continuation.
 - Specify the architecture configuration schema and derive parameter counts from the architecture. Benchmark small configurations before choosing a larger target.
 - Define supported dtypes/precision modes, inference and training memory estimates, maximum context/sequence lengths, batch constraints, and minimum hardware requirements.
@@ -78,7 +78,7 @@ Acceptance criteria: on supported CUDA hardware, a small neural configuration co
 
 ### Step 4 — Complete the production data ingestion and preprocessing pipeline
 
-**Status: partially implemented.** Manifest-bound streaming ingestion, resumable uploads, canonical derivatives, EnCodec FSCODEC1 tokenization, persisted model-ready examples, and split-aware packing are implemented. The EnCodec encoder/decoder still runs through Python and is a key remaining Rust-native migration item. Scalable preprocessing orchestration remains incomplete.
+**Status: partially implemented.** Manifest-bound streaming ingestion, resumable uploads, EnCodec FSCODEC1 tokenization, persisted model-ready examples, and split-aware packing are implemented. The EnCodec encoder/decoder still runs through Python and is a key remaining Rust-native migration item. Scalable preprocessing orchestration remains incomplete.
 
 Remaining work:
 
@@ -146,12 +146,10 @@ The following items are implemented and covered by the repository's tests/docume
 - [x] Decoded audio metadata validation against the manifest (sample rate, channels, duration tolerance) across WAV/FLAC/MP3/Ogg-Vorbis; malformed packets, incomplete frames, unsupported codecs, and non-finite samples are rejected.
 - [x] Authenticated dataset status reporting that reconciles manifest entries, receipts, declared digests, and streamed source-object SHA-256 integrity.
 - [x] Resumable upload protocol v1: manifest-bound sessions, sequential 4 MiB chunks, byte-offset conflict detection, durable staging/offset metadata, resume lookup, process-restart lock recovery, and finalization through the verified ingest path.
-- [x] Canonical preprocessing v2 endpoint. It verifies the source digest, packet-decodes supported formats to a temporary float WAV, then creates a separate content-addressed mono 22.05 kHz signed-16-bit derivative using arithmetic-mean downmix and a 32-tap Hann-windowed sinc resampler. Decoding and resampling are bounded/streamed; source objects and receipts remain immutable.
 
 Known limits of this foundation:
 
-- The decoder currently supports WAV, FLAC, MP3, and Ogg/Vorbis; it is not an exhaustive implementation of all audio containers/codecs. Canonical preprocessing v2 is versioned separately from v1 because decoded source handling changed.
-- No neural codec/tokenizer has been selected or implemented. The PCM8/μ-law8 baseline evaluator now also streams candidate token IDs through a bounded 4,096-token packer and reports sequence counts; it does not persist tokens or define BOS/EOS, padding, attention masks, cross-window packing, embeddings, or model-ready tensors. These remain reference baselines, not production codecs.
+- The decoder currently supports WAV, FLAC, MP3, and Ogg/Vorbis; it is not an exhaustive implementation of all audio containers/codecs.
 - Resumable upload sessions do not yet have expiry/garbage collection for abandoned sessions.
 - Manifest rights/provenance fields are declarations; this pipeline does not independently verify legal permission or license claims.
 - Artist-level split isolation only works when submitters provide stable, correct `metadata.artist_id` values; it does not identify artists, generate splits, or prevent leakage through aliases/collaborations.
@@ -163,7 +161,7 @@ The milestone-oriented implementation plan has nine active tasks grouped into th
 **Nine product tasks remain in three delivery milestones; the native-Rust migration is additional foundational work:**
 
 **Milestone 1 — Build a trainable model**
-1. **Select and integrate the audio representation and neural codec/tokenizer.** The initial representation is now Meta EnCodec 48 kHz stereo at 6 kbps, with a pinned token layout and a deployment-selectable CPU/CUDA worker. Hardware benchmarking is not a selection gate. Codec tokenization decodes the verified source directly: stereo is preserved, mono is duplicated, and inputs above two channels are rejected for explicit conversion. The separate canonical example pipeline remains mono.
+1. **Select and integrate the audio representation and neural codec/tokenizer.** The initial representation is now Meta EnCodec 48 kHz stereo at 6 kbps, with a pinned token layout and a deployment-selectable CPU/CUDA worker. Hardware benchmarking is not a selection gate. Codec tokenization decodes the verified source directly: stereo is preserved, mono is duplicated, and inputs above two channels are rejected for explicit conversion.
 2. **Specify the generator architecture.** COMPLETE: versioned causal frame-Transformer contract, EnCodec-aligned token I/O, metadata conditioning, 30-second rolling context, 2-second chunks, recurrent memory, validated config, parameter/weight/KV-cache estimates, and read-only report API. Neural kernels and runtime preflight remain later implementation work.
 3. **Complete codec-specific tokenization and training-data packing.** COMPLETE: FSCODEC1 validation, 300-frame four-codebook examples, BOS/EOS and masks, segment metadata, conditioning, split isolation, and authenticated JSONL preparation endpoint. Memory update boundaries are recorded; learned memory states are generated by the model runtime.
 4. **Implement versioned neural artifacts and initialization/import.** IN PROGRESS: custom FSTENSOR1 has been replaced by standard Safetensors in the working branch. Current artifact has one flat float32 tensor plus a metadata manifest; named tensor mapping, reduced precision, migration of old FSTENSOR1 files, and UI integration remain unsupported.
@@ -177,20 +175,18 @@ The milestone-oriented implementation plan has nine active tasks grouped into th
 8. **Complete scalable preprocessing orchestration.** Add resumable/chunked processing, bounded queues/backpressure, caching, per-item processing status, and safe expiry/garbage collection of abandoned uploads and temporary data.
 9. **Integrate the neural lifecycle into the UI.** Support initialization/import, dataset preparation, training/resume/cancel, model revision selection, generation, and playback/download while preserving Spectral model.
 
-Milestone 1 has an initial end-to-end prototype, but is not accepted as complete for the user's Rust-native deployment target. The current active foundation work is Safetensors migration, replacing the Python EnCodec worker, and replacing the PyTorch trainer with native Rust tensor/autodiff/optimizer code. Milestone 2 inference/generation should follow only after that foundation is implemented and validated. The EnCodec input path preserves stereo independently of the mono canonical-example derivative.
+Milestone 1 has an initial end-to-end prototype, but is not accepted as complete for the user's Rust-native deployment target. The current active foundation work is Safetensors migration, replacing the Python EnCodec worker, and replacing the PyTorch trainer with native Rust tensor/autodiff/optimizer code. Milestone 2 inference/generation should follow only after that foundation is implemented and validated. The EnCodec input path preserves stereo.
 
 Transformer causal frame-Transformer architecture contract, versioned config validation, parameter and memory estimates, and architecture report endpoint.
 
 Completed foundation:
 - [x] Versioned dataset manifest, authenticated validation/persistence, source WAV ingestion, digest verification, receipts, and corpus integrity/status.
-- [x] Resumable source upload protocol v1 and deterministic canonical WAV preprocessing v1.
+- [x] Resumable source upload protocol v1.
 - [x] Leakage checks and deterministic group-aware split assignment.
 - [x] Filename-derived descriptive artist/track/album metadata parsing.
-- [x] Optional authenticated PCM8/μ-law8 reference evaluation with 4,096-token streaming packing statistics; these baselines do not gate codec selection.
 - [x] Initial EnCodec 48 kHz stereo 6 kbps integration: pinned Python worker, versioned FSCODEC1 code container, retained per-segment scales, Rust tokenization adapter/API, and CPU/CUDA device selection.
 - [x] Preserve source stereo for codec tokenization by decoding the verified source directly; mono is duplicated, and sources above two channels require explicit conversion.
 - [x] Live runtime telemetry during encode/decode jobs, including operation/worker timings, audio and token throughput, process/device memory, and optional GPU utilization; aggregate dataset tokenization timing.
-- [x] Bounded, order-preserving token sequence packer with buffer recycling and regression tests; integrated into baseline evaluation to report sequence/token counts. It remains a packing primitive, not a persisted codec-token dataset.
 - [x] Regression coverage and documentation for the above.
 
 ### Explicitly on hold (current phase)
@@ -203,7 +199,7 @@ These are deferred project gates, not completed tasks or evidence that the corpu
 
 ## Next engineering milestone
 
-Milestone 1, Task 1 now has an initial codec implementation: Meta EnCodec 48 kHz stereo at 6 kbps, four 1,024-entry residual codebooks at 150 code frames per second, one-second segments with 1% overlap, and per-segment scale metadata. The Python worker is pinned to encodec 0.1.1; the Rust API invokes it and stores content-addressed FSCODEC1 token artifacts. CPU/CUDA selection is deployment-configurable. Ordinary encode/decode jobs now emit runtime telemetry (model-load and operation time, end-to-end worker time, audio duration, real-time factor, audio-seconds per wall-second, token throughput, peak process RSS, device identity, CUDA peak memory, and GPU utilization when available); dataset tokenization aggregates elapsed time. No comparative pre-run hardware benchmarking is required or claimed. The canonical preprocessing pipeline remains mono 22.05 kHz, but the EnCodec path does not use that derivative and preserves source stereo. Next, specify the generator architecture (Milestone 1, Task 2), Task 3 will build codec-specific training windows and masks on top of the preserved codec input. Rights clearance, stable artist identity, and human corpus review remain explicitly on hold.
+Milestone 1, Task 1 now has an initial codec implementation: Meta EnCodec 48 kHz stereo at 6 kbps, four 1,024-entry residual codebooks at 150 code frames per second, one-second segments with 1% overlap, and per-segment scale metadata. The Python worker is pinned to encodec 0.1.1; the Rust API invokes it and stores content-addressed FSCODEC1 token artifacts. CPU/CUDA selection is deployment-configurable. Ordinary encode/decode jobs now emit runtime telemetry (model-load and operation time, end-to-end worker time, audio duration, real-time factor, audio-seconds per wall-second, token throughput, peak process RSS, device identity, CUDA peak memory, and GPU utilization when available); dataset tokenization aggregates elapsed time. No comparative pre-run hardware benchmarking is required or claimed. The EnCodec path preserves source stereo. Next, specify the generator architecture (Milestone 1, Task 2), Task 3 will build codec-specific training windows and masks on top of the preserved codec input. Rights clearance, stable artist identity, and human corpus review remain explicitly on hold.
 
 ## Compute and quality policy
 

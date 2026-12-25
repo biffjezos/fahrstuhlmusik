@@ -146,8 +146,8 @@ writes, and the same 512 MiB per-item ceiling applies. Session expiration and
 automated cleanup of abandoned sessions are not yet implemented; operators
 should account for retained staging disk usage.
 
-The one-shot WAV endpoint remains supported. Both upload paths decode the supported formats above; canonical resampling and
-downmixing remain a separate, versioned preprocessing operation.
+The one-shot WAV endpoint remains supported. Both upload paths decode the supported formats above; resampling for
+EnCodec is a separate, versioned preparation step.
 
 
 
@@ -171,40 +171,12 @@ audio quality or licensing. A receipt is considered ingested only while its
 corresponding object exists.
 
 
-## Canonical audio preprocessing v2
+## Audio preparation
 
-Codec evaluation creates a canonical copy of each source recording, uses it and
-removes it again. No derivative audio is kept. Preprocessing reads only the
-manifest-declared content-addressed source object and verifies its SHA-256
-before processing.
-
-Version `mono-22050-hmmly-v3` applies these fixed rules:
-
-- Decode WAV, FLAC, MP3, and Ogg/Vorbis with the `hmmly-audio`
-  decoder; reject unsupported formats, malformed packets, incomplete frames,
-  and non-finite decoded samples.
-- Downmix channels using the arithmetic mean, without per-recording loudness
-  normalization or automatic gain.
-- Resample to 22,050 Hz with the band-limited resampler of `hmmly-audio`.
-- Write mono, signed 16-bit PCM WAV. Output frame count is rounded to the
-  nearest integer from the source frame count and sample-rate ratio.
-- Clamp only at final PCM quantization; no peak normalization or compression.
-
-The decoder processes bounded packets and caps temporary decoded staging at
-2 GiB. The resampler keeps a bounded input window rather than loading the full
-recording into memory. Repeated preprocessing of the same source with the same
-version produces the same digest. A future change to coefficients,
-channel policy, quantization or output format must use a new version identifier.
-
-Training input for EnCodec is prepared the same way, with `hmmly-audio`, as
-48 kHz stereo float (mono is copied to both channels). Stored tokens record
-their preprocessing version and are made again when it differs.
-
-This is deterministic technical preprocessing, not a codec/tokenizer or a
-complete model-ready dataset pipeline. Rights review, metadata normalization,
-additional source formats beyond WAV/FLAC/MP3/Ogg-Vorbis, abandoned upload
-cleanup, and production neural codec evaluation remain separate work.
-
+Training input for EnCodec is prepared with `hmmly-audio`: 48 kHz stereo float
+(mono is copied to both channels), decoded from the verified source object. No
+prepared audio is kept. Stored tokens record their preprocessing version and are
+made again when it differs.
 
 ## Deterministic split assignment helper
 
@@ -289,49 +261,10 @@ Each container has a validated JSON header and little-endian 16-bit codebook ind
 
 The image carries the model weights; `ENCODEC_WEIGHTS` names another copy of the same file.
 
-**Codec channel policy:** codec tokenization decodes the verified source object directly rather than using the mono canonical derivative. Mono is copied to both channels; stereo inputs retain their distinct left/right channels. Inputs with more than two channels are rejected and must be explicitly converted to stereo before tokenization. The separate canonical dataset-example pipeline remains mono 22.05 kHz.
+**Codec channel policy:** Mono is copied to both channels; stereo inputs retain their distinct left/right channels. Inputs with more than two channels are rejected and must be explicitly converted to stereo before tokenization.
 
 These token containers are codec-specific discrete audio tokens, but they are not yet complete generator training examples: codec-aware window boundaries, BOS/EOS policy, padding/masks, conditioning alignment, split-isolated packing, and model-ready batches remain Milestone 1, Task 3. Use only source audio that you are authorized to process. Confirm the pretrained model checkpoint's applicable usage terms for your deployment before redistribution.
 
-## Codec candidate baseline evaluation v1
-
-After all source items are ingested, run
-the authenticated reference evaluation:
-
-`POST /datasets/<dataset-id>/codec-evaluation/run`
-
-The endpoint verifies each manifest source through the existing canonical
-preprocessing path, then measures two deterministic 8-bit waveform baselines
-against the canonical mono 22.05 kHz signed-16-bit audio:
-
-- `linear-pcm8-baseline-v1`: uniform 8-bit scalar quantization.
-- `mu-law8-baseline-v1`: logarithmic 8-bit scalar companding.
-
-Per item and candidate, the report includes nominal bitrate, encoded byte count,
-signal-to-noise ratio (when defined), RMS and peak reconstruction error, and
-CPU encode/decode throughput. The report records source/canonical digests and
-the canonical preprocessing version so measurements can be traced to inputs.
-The operation runs in a blocking worker and does not modify source or canonical
-audio objects.
-
-**Selection boundary:** these are deliberately simple scalar quantizer
-baselines, not neural audio codecs, learned tokenizers, or suitable production
-music representations. They establish a reproducible lower-level reference
-for bitrate/distortion/throughput; they do not measure GPU codec performance,
-long-context token efficiency, perceptual music quality, or decode quality of a
-learned codec. Do not select a production codec or train a Transformer model from
-these results. A learned codec comparison still requires a pinned candidate,
-its decoder, target-GPU measurements, and an evaluation corpus approved for
-that use. Human corpus review and rights clearance remain on hold as directed.
-
-
-The baseline report also streams each candidate's 8-bit token IDs through a
-bounded sequence packer (maximum 4,096 tokens per sequence) and reports packed
-sequence count, total packed tokens, and final partial-sequence length. The
-packer preserves token order and recycles its bounded buffer; it does not yet
-add model-specific BOS/EOS tokens, padding, attention masks, cross-window
-concatenation, or persist token arrays. These packing metrics are context-length
-planning measurements only, not a training-ready dataset.
 
 ## EnCodec Transformer training examples v1
 

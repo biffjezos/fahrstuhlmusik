@@ -1,6 +1,6 @@
 //! Dataset routes.
 use crate::{
-    claims, codec_evaluation, dataset_ingest,
+    claims, dataset_ingest,
     dataset_manifest::{self, DatasetManifest},
     http::api_error,
     AppState,
@@ -28,10 +28,6 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/datasets/{dataset_id}/metadata/parse-filenames",
             post(parse_dataset_filenames),
-        )
-        .route(
-            "/datasets/{dataset_id}/codec-evaluation/run",
-            post(evaluate_dataset_codecs),
         )
         .route(
             "/datasets/{dataset_id}/items/{item_id}/availability",
@@ -325,42 +321,6 @@ async fn dataset_status(State(s): State<AppState>, Path(dataset_id): Path<String
         Err(error) => api_error(
             StatusCode::NOT_FOUND,
             "DATASET_STATUS_UNAVAILABLE",
-            format!("{error:#}"),
-        ),
-    }
-}
-
-async fn evaluate_dataset_codecs(
-    State(s): State<AppState>,
-    Path(dataset_id): Path<String>,
-) -> Response {
-    let guard = Arc::new(s.dataset_lock.clone().read_owned().await);
-    let manifest = match dataset_ingest::load_manifest(&s.dataset_dir, &dataset_id).await {
-        Ok(value) => value,
-        Err(error) => {
-            return api_error(
-                StatusCode::NOT_FOUND,
-                "DATASET_MANIFEST_NOT_FOUND",
-                format!("{error:#}"),
-            )
-        }
-    };
-    let root = s.dataset_dir.clone();
-    match tokio::task::spawn_blocking(move || {
-        let _guard = guard;
-        codec_evaluation::evaluate_dataset(&root, &manifest)
-    })
-    .await
-    {
-        Ok(Ok(report)) => Json(report).into_response(),
-        Ok(Err(error)) => api_error(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "CODEC_EVALUATION_FAILED",
-            format!("{error:#}"),
-        ),
-        Err(error) => api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "CODEC_EVALUATION_TASK_FAILED",
             format!("{error:#}"),
         ),
     }
