@@ -291,7 +291,7 @@ async function showFile(blob, seconds, began) {
   await $("player").play().catch(() => status("spectralGenerateStatus", "Audio is ready. Press play."));
 }
 
-async function fromServer(model, seconds, temperature) {
+function fromServer(model, seconds, temperature) {
   const { backend, cards: [card] } = chosen("generate");
   return blobRequest("/generate", { server: "generate", method: "POST", json: { model_id: model, backend, card, seconds, temperature } });
 }
