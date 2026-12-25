@@ -1,16 +1,69 @@
-//! The Spectral model's spectra, computed in the browser by `hmmly-audio`.
+//! What the page does with recordings and their dataset, done by `hmmly-media`:
+//! the upload format, the Spectral model's input, file names and splits.
+use hmmly_audio::{pcm, spectrogram};
+use hmmly_dataset::{DatasetItem, FilenameKind};
 use wasm_bindgen::prelude::*;
 
-/// Magnitude frames of `samples`, `window_size / 2 + 1` values each, at most
-/// `max_frames` of them; see `hmmly_audio::spectrogram`.
+fn error(error: impl std::fmt::Display) -> JsError {
+    JsError::new(&error.to_string())
+}
+
+/// The channels of audio given one after the other.
+fn split(planar: &[f32], channels: usize) -> Result<Vec<&[f32]>, JsError> {
+    if channels == 0 || planar.is_empty() || !planar.len().is_multiple_of(channels) {
+        return Err(JsError::new("The audio does not fit its channel count."));
+    }
+    Ok(planar.chunks_exact(planar.len() / channels).collect())
+}
+
+/// The upload file for decoded audio; see `hmmly_audio::pcm::encode`.
 #[wasm_bindgen]
-pub fn spectrogram(
-    samples: &[f32],
-    window_size: usize,
-    hop_size: usize,
+pub fn pcm_file(sample_rate: u32, planar: &[f32], channels: usize) -> Result<Vec<u8>, JsError> {
+    pcm::encode(sample_rate, &split(planar, channels)?).map_err(error)
+}
+
+/// The model input made from a recording, `window / 2 + 1` values per frame;
+/// see `hmmly_audio::spectrogram::spectral_frames`.
+#[wasm_bindgen]
+pub fn spectral_frames(
+    planar: &[f32],
+    channels: usize,
+    source_rate: u32,
+    target_rate: u32,
+    window: usize,
+    hop: usize,
     max_frames: usize,
 ) -> Result<Vec<f32>, JsError> {
-    hmmly_audio::spectrogram::spectrogram(samples, window_size, hop_size, max_frames)
-        .map(|spectra| spectra.values)
-        .map_err(|error| JsError::new(&error.to_string()))
+    spectrogram::spectral_frames(
+        &split(planar, channels)?,
+        source_rate,
+        target_rate,
+        window,
+        hop,
+        max_frames,
+    )
+    .map(|spectra| spectra.values)
+    .map_err(error)
+}
+
+/// What a track's file name says about it, as a JSON object.
+#[wasm_bindgen]
+pub fn track_metadata(filename: &str) -> Result<String, JsError> {
+    let metadata =
+        hmmly_dataset::parse_filename_metadata(filename, FilenameKind::Track).map_err(error)?;
+    serde_json::to_string(&metadata).map_err(error)
+}
+
+/// A file name without folders, extension, quality tags and upload labels.
+#[wasm_bindgen]
+pub fn clean_stem(filename: &str) -> String {
+    hmmly_dataset::clean_stem(filename)
+}
+
+/// The manifest items, given as JSON, with 80/10/10 splits assigned.
+#[wasm_bindgen]
+pub fn assign_splits(items: &str, seed: &str) -> Result<String, JsError> {
+    let mut items: Vec<DatasetItem> = serde_json::from_str(items).map_err(error)?;
+    hmmly_dataset::assign_splits(&mut items, seed, 0.8, 0.1, 0.1).map_err(error)?;
+    serde_json::to_string(&items).map_err(error)
 }

@@ -1,11 +1,9 @@
 //! Manifest-bound streaming WAV ingestion with SHA-256 verification.
-use crate::{
-    audio_decode::decode_to_float_wav,
-    dataset_manifest::{DatasetItem, DatasetManifest},
-};
+use crate::audio_decode::decode_to_float_wav;
 use anyhow::{anyhow, Result};
 use axum::body::{Body, Bytes};
 use futures_util::StreamExt;
+use hmmly_dataset::{DatasetItem, DatasetManifest};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -868,8 +866,8 @@ pub async fn ingest(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dataset_manifest::{DatasetSplit, DATASET_MANIFEST_VERSION};
-    use std::collections::HashMap;
+    use hmmly_dataset::{DatasetSplit, DATASET_MANIFEST_VERSION};
+    use std::collections::BTreeMap;
 
     fn fixture_item(digest: String) -> DatasetItem {
         DatasetItem {
@@ -881,7 +879,7 @@ mod tests {
             split: DatasetSplit::Train,
             provenance: "Test fixture".into(),
             rights_basis: "Synthetic test audio".into(),
-            metadata: HashMap::new(),
+            metadata: BTreeMap::new(),
         }
     }
     #[test]

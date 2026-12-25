@@ -1,5 +1,6 @@
 // The recordings of a training run: read them in the browser, keep them between
 // visits and upload them to the server.
+import init, * as library from "./pkg/audio_preprocessor.js";
 import { connection, request } from "./http.js?v=dev";
 import { $, button, element, emit, on, status } from "./ui.js?v=dev";
 
@@ -9,6 +10,7 @@ const STORE = "workspace";
 let items = [];
 let uploadComplete = false;
 let uploadQueue = null;
+const loaded = init();
 // Recordings are read one after the other, in the order they were chosen.
 let reading = Promise.resolve();
 // Who waits for the background upload to end.
@@ -139,99 +141,34 @@ function safeItemId(filename, index) {
   return `${slug || "audio"}-${index + 1}`;
 }
 function pcmFromAudioBuffer(buffer) {
-  const channels = buffer.numberOfChannels > 1 ? 2 : 1;
-  const frames = buffer.length;
-  const source = Array.from({length: buffer.numberOfChannels}, (_, i) => buffer.getChannelData(i));
-  const interleaved = new Float32Array(frames * channels);
-  let offset = 0;
-  for (let i = 0; i < frames; i++) {
-    for (let c = 0; c < channels; c++) {
-      let sample;
-      if (channels === 1) sample = source.reduce((sum, channel) => sum + channel[i] / source.length, 0);
-      else if (source.length === 2) sample = source[c][i];
-      else {
-        const group = source.filter((_, channelIndex) => channelIndex % 2 === c);
-        sample = group.reduce((sum, channel) => sum + channel[i] / group.length, 0);
-      }
-      interleaved[offset++] = Math.max(-1, Math.min(1, sample));
-    }
-  }
-  const payload = new Uint8Array(32 + interleaved.byteLength);
-  const header = new DataView(payload.buffer);
-  payload.set(new TextEncoder().encode("FMSKPCM1"), 0);
-  header.setUint32(8, buffer.sampleRate, true);
-  header.setUint16(12, channels, true);
-  header.setUint16(14, 1, true);
-  header.setBigUint64(16, BigInt(frames), true);
-  header.setBigUint64(24, BigInt(interleaved.byteLength), true);
-  payload.set(new Uint8Array(interleaved.buffer), 32);
-  return new Blob([payload], {type:"application/vnd.fahrstuhlmusik.pcm"});
+  const planar = new Float32Array(buffer.length * buffer.numberOfChannels);
+  for (let c = 0; c < buffer.numberOfChannels; c++) planar.set(buffer.getChannelData(c), c * buffer.length);
+  const file = library.pcm_file(buffer.sampleRate, planar, buffer.numberOfChannels);
+  return new Blob([file], { type: "application/vnd.fahrstuhlmusik.pcm" });
 }
 async function sha256(blob) {
   const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
   return [...new Uint8Array(digest)].map(x => x.toString(16).padStart(2, "0")).join("");
 }
-async function sha256Text(value) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  return [...new Uint8Array(digest)].map(x => x.toString(16).padStart(2, "0")).join("");
-}
-async function assignInitialSplits(entries, seed) {
-  const groups = new Map();
-  for (const item of entries) {
-    item.metadata ||= {};
-    const artistId = String(item.metadata.artist_id || "").trim().toLowerCase();
-    const key = artistId ? `artist:${artistId}` : `audio:${String(item.audio_sha256 || "").toLowerCase()}`;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(item);
+// Keeps each artist in one split. With fewer than three artists everything is
+// for training and false is returned: the recordings can still be uploaded.
+function assignInitialSplits(entries, seed) {
+  let splits = null;
+  try {
+    splits = JSON.parse(library.assign_splits(JSON.stringify(entries), seed));
+  } catch {
+    // Whether it can be trained on is checked when training starts.
   }
-  if (groups.size < 3) {
-    // Keep the dataset uploadable; training readiness is checked only when Start training is pressed.
-    for (const item of entries) item.split = "train";
-    return false;
-  }
-  const ordered = await Promise.all([...groups.entries()].map(async ([key, group]) => ({
-    key, group, orderHash: await sha256Text(`${seed}${key}`)
-  })));
-  ordered.sort((a,b) => {
-    const sizeOrder = b.group.length - a.group.length;
-    if (sizeOrder) return sizeOrder;
-    return a.orderHash < b.orderHash ? -1 : a.orderHash > b.orderHash ? 1 : 0;
-  });
-  const targets = [0.8, 0.1, 0.1].map(ratio => entries.length * ratio);
-  const counts = [0, 0, 0];
-  const splitNames = ["train", "validation", "test"];
-  ordered.forEach(({group}, index) => {
-    let targetIndex = index;
-    if (index >= 3) {
-      targetIndex = 0;
-      for (let candidate = 1; candidate < 3; candidate++) {
-        const deficit = targets[candidate] - counts[candidate];
-        const selectedDeficit = targets[targetIndex] - counts[targetIndex];
-        if (deficit > selectedDeficit) targetIndex = candidate;
-      }
-    }
-    for (const item of group) item.split = splitNames[targetIndex];
-    counts[targetIndex] += group.length;
-  });
-  return true;
+  entries.forEach((entry, index) => { entry.split = splits ? splits[index].split : "train"; });
+  return splits !== null;
 }
-function cleanDatasetStem(filename) {
-  return filename.replace(/\.[^.]+$/, "")
-    .replace(/\s*\((?:\d+\s*kbps|\d{3,4}p)\)\s*/gi, " ")
-    .replace(/\b\d{3,4}p\b/gi, " ")
-    .replace(/\b(?:official\s+video|official\s+audio|lyrics|lyric\s+video|music\s+video)\b/gi, " ")
-    .replace(/\s+/g, " ").trim();
-}
-function extractArtistTrack(filename) {
-  const stem = cleanDatasetStem(filename);
-  let parts = stem.split(/\s+-\s+|---+/).map(value => value.trim()).filter(Boolean);
-  if (parts.length >= 2 && !/\s+-\s+/.test(stem)) parts = parts.map(value => value.replace(/-/g, " ").trim());
-  if (parts.length < 2) {
-    const compact = stem.match(/^(.+?)---(.+)$/);
-    if (compact) parts = [compact[1].replace(/-/g, " ").trim(), compact[2].replace(/-/g, " ").trim()];
+function trackMetadata(filename) {
+  try {
+    return JSON.parse(library.track_metadata(filename));
+  } catch {
+    // Not "artist - title": the name is the title.
+    return { track_name: library.clean_stem(filename) };
   }
-  if (parts.length < 2) return { artist_name: "", track_name: stem };
-  return { artist_name: parts[0], track_name: parts.slice(1).join(" - ").replace(/\s*\(.*?\)\s*$/, "").trim() };
 }
 
 function renderManifest() {
@@ -268,6 +205,7 @@ function renderManifest() {
 
 // Decode the new recordings to the server's PCM format.
 async function read() {
+  await loaded;
   const context = new AudioContext();
   try {
     for (const item of items.filter((entry) => !entry.payload && entry.sourceFile)) {
@@ -294,7 +232,9 @@ async function read() {
   }
   if (items.some((item) => item.payload)) {
     const manifest = renderManifest();
-    if (await assignInitialSplits(items.filter((item) => item.payload), manifest.dataset_id)) renderManifest();
+    assignInitialSplits(manifest.items, manifest.dataset_id);
+    for (const entry of manifest.items) items.find((item) => item.item_id === entry.item_id).split = entry.split;
+    renderManifest();
   }
   renderFiles();
   const unreadable = items.filter((item) => !item.payload).length;
@@ -306,12 +246,13 @@ $("datasetAudioFiles").addEventListener("change", async (event) => {
   const files = [...event.target.files];
   event.target.value = "";
   await restored;
+  await loaded;
   const known = new Set(items.map((item) => item.source_key));
   for (const file of files) {
     const sourceKey = `${file.name}:${file.size}:${file.lastModified}`;
     if (known.has(sourceKey)) continue;
-    const parsed = extractArtistTrack(file.name);
-    const artistId = parsed.artist_name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    const parsed = trackMetadata(file.name);
+    const artistId = (parsed.artist_name || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
     const usedIds = new Set(items.map((item) => item.item_id));
     let index = items.length;
     while (usedIds.has(safeItemId(file.name, index))) index++;
@@ -319,7 +260,7 @@ $("datasetAudioFiles").addEventListener("change", async (event) => {
     items.push({
       item_id: safeItemId(file.name, index), original_filename: file.name, source_key: sourceKey, sourceFile: file,
       payload: null, state: "ADDED",
-      metadata: { source_filename: file.name, artist_id: artistId || "unknown-artist", ...(parsed.artist_name ? { artist_name: parsed.artist_name } : {}), track_name: parsed.track_name },
+      metadata: { source_filename: file.name, artist_id: artistId || "unknown-artist", ...parsed },
     });
   }
   renderFiles();
@@ -431,6 +372,7 @@ async function onServer(datasetId) {
 }
 
 async function upload() {
+  await loaded;
   let manifest;
   try {
     manifest = JSON.parse($("datasetManifestEditor").value);
@@ -445,7 +387,7 @@ async function upload() {
     entry.provenance = entry.provenance?.trim() || `Imported locally: ${entry.item_id}`;
     Object.assign(entry, { audio_sha256: source.audio_sha256, duration_ms: source.duration_ms, sample_rate: source.sample_rate, channels: source.channels });
   }
-  const splitsAssigned = $("datasetAutoSplits").checked && await assignInitialSplits(manifest.items, manifest.dataset_id);
+  const splitsAssigned = $("datasetAutoSplits").checked && assignInitialSplits(manifest.items, manifest.dataset_id);
   $("transformerDatasetId").value = manifest.dataset_id;
   $("datasetManifestEditor").value = JSON.stringify(manifest, null, 2);
   report("Checking the manifest…");

@@ -2,6 +2,7 @@
 //! chunks by `hmmly-codec-tokens` and labelled with their split.
 use anyhow::{anyhow, Context, Result};
 use hmmly_codec_tokens::{chunks, Frame, SpecialTokens, TokenFile};
+use hmmly_dataset::conditioning;
 use hmmly_ml_audio::model::{BOS, EOS};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -86,43 +87,9 @@ pub struct PrepareRequest {
     pub items: Vec<TokenizedItemRef>,
 }
 
-fn conditioning(item: &crate::dataset_manifest::DatasetItem) -> Result<BTreeMap<String, Value>> {
-    let mut values = BTreeMap::new();
-    for key in [
-        "genre",
-        "mood",
-        "key",
-        "instrumentation",
-        "tempo_bpm",
-        "artist_name",
-        "track_name",
-        "release_year",
-    ] {
-        if let Some(raw) = item.metadata.get(key) {
-            let value = raw.trim();
-            if value.is_empty() {
-                continue;
-            }
-            if key == "tempo_bpm" {
-                let tempo: f64 = value.parse().context("Invalid tempo_bpm conditioning.")?;
-                if !tempo.is_finite() || !(20.0..=300.0).contains(&tempo) {
-                    return Err(anyhow!("tempo_bpm must be between 20 and 300."));
-                }
-                values.insert(key.to_owned(), serde_json::json!(tempo));
-            } else {
-                values.insert(
-                    key.to_owned(),
-                    serde_json::json!(value.chars().take(256).collect::<String>().to_lowercase()),
-                );
-            }
-        }
-    }
-    Ok(values)
-}
-
 pub fn prepare(
     root: &Path,
-    manifest: &crate::dataset_manifest::DatasetManifest,
+    manifest: &hmmly_dataset::DatasetManifest,
     request: PrepareRequest,
 ) -> Result<PreparedCodecTrainingData> {
     manifest
@@ -171,7 +138,7 @@ pub fn prepare(
         let file = File::open(&token_path)
             .with_context(|| format!("Cannot open token file {}", token_path.display()))?;
         let file = TokenFile::read(BufReader::new(file))?;
-        let condition = conditioning(item)?;
+        let condition = conditioning(&item.metadata)?;
         for chunk in chunks(&file, special_tokens())? {
             frame_total = frame_total.saturating_add(chunk.frame_count as u64);
             examples.push(TrainingExample {
