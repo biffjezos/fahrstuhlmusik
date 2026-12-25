@@ -1,6 +1,7 @@
 # Only what backend/Dockerfile copies.
 *
 !Cargo.toml
+!Cargo.lock
 !backend
 !crates
 !frontend/wasm

@@ -2,7 +2,8 @@
 //! with hmmly-ml; one job owns the GPU at a time.
 use crate::{
     capabilities::{self, Work},
-    cards::{self, Claim, Lease},
+    cards,
+    claims::{self, Claim, Lease},
     codec_runtime, codec_training_data, dataset_ingest,
     dataset_manifest::DatasetManifest,
     http::api_error,
@@ -150,7 +151,7 @@ async fn initialize(
     let store = s.jobs.artifacts();
     let lease = match Lease::acquire([Claim::Model(request.model_id.clone())]) {
         Ok(lease) => lease,
-        Err(taken) => return cards::busy_response(taken),
+        Err(taken) => return claims::busy_response(taken),
     };
     match model_store::latest(store.as_ref(), &id) {
         Ok(None) => {}
@@ -354,7 +355,7 @@ impl TrainingJob {
             RunEnd::Completed { validation_loss } => {
                 let steps = engine.steps();
                 self.publish(
-                    engine.snapshot()?.0,
+                    pollster::block_on(engine.snapshot())?.0,
                     json!({"step": steps, "validation_loss": validation_loss}),
                 )
             }
@@ -476,7 +477,7 @@ async fn start_training(
     ]);
     let lease = match Lease::acquire(claims) {
         Ok(lease) => lease,
-        Err(taken) => return cards::busy_response(taken),
+        Err(taken) => return claims::busy_response(taken),
     };
     let store = s.jobs.artifacts();
     let (models, name) = (store.clone(), request.model_id.clone());

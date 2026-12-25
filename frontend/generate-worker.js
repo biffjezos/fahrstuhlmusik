@@ -19,7 +19,7 @@ self.addEventListener("message", async ({ data }) => {
   try {
     await init();
     const codec = await codecWeights(codecUrl());
-    generate(new Uint8Array(data.model), new Uint8Array(codec), data.seconds, data.temperature, BigInt(data.seed),
+    await generate(new Uint8Array(data.model), new Uint8Array(codec), data.seconds, data.temperature, BigInt(data.seed),
       (wav, report) => self.postMessage({ wav, report: JSON.parse(report) }, [wav.buffer]));
     self.postMessage({ done: true });
   } catch (error) {

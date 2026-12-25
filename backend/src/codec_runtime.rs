@@ -221,7 +221,7 @@ fn tokenize_item(
     let temporary = staging.join(format!("encodec-{}-{nonce}.fsc", std::process::id()));
 
     let encoded = write_container(codec_input_path, &temporary, &spec, &|audio| {
-        Ok(encoder.encode_segment(audio)?)
+        Ok(pollster::block_on(encoder.encode_segment(audio))?)
     });
     let encoded = match encoded {
         Ok(value) => value,

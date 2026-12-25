@@ -9,13 +9,12 @@ FROM --platform=$PLATFORM rust:1.97.0-bookworm AS builder
 # workspace, and Cargo needs every member's files.
 WORKDIR /src
 
-COPY Cargo.toml ./
+COPY Cargo.toml Cargo.lock ./
 COPY backend ./backend
 COPY crates ./crates
 COPY frontend/wasm ./frontend/wasm
 
-RUN cargo generate-lockfile \
-    && cargo build --release --locked -p fahrstuhlmusik-backend \
+RUN cargo build --release --locked -p fahrstuhlmusik-backend \
     && file target/release/fahrstuhlmusik-backend
 
 # --- Runtime stage ---

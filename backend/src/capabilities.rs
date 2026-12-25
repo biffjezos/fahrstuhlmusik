@@ -2,8 +2,7 @@
 //! model fits.
 use crate::cards::{self, Card};
 use anyhow::{anyhow, Result};
-use hmmly_ml_audio::config::GeneratorConfig;
-use hmmly_ml_audio_cuda::memory;
+use hmmly_ml_audio::{config::GeneratorConfig, memory};
 use serde::Serialize;
 use std::process::Command;
 

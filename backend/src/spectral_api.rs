@@ -2,7 +2,8 @@
 //! little-endian `f32`, one frame after the other.
 
 use crate::{
-    cards::{self, Claim, Lease},
+    cards,
+    claims::{self, Claim, Lease},
     http::{api_error, MAX_BODY_BYTES},
     model_store, AppState,
 };
@@ -16,7 +17,7 @@ use axum::{
     Json, Router,
 };
 use hmmly_compute_cuda::CudaRuntime;
-use hmmly_ml_audio::spectral::{Frames, Model, Preprocessing, SAMPLE_RATE};
+use hmmly_ml_audio::spectral::{Engine as _, Frames, Model, Preprocessing, SAMPLE_RATE};
 use hmmly_ml_audio_cuda::SpectralEngine;
 use hmmly_ml_session::SessionError;
 use serde::{Deserialize, Serialize};
@@ -210,7 +211,7 @@ async fn train(State(s): State<AppState>, Path(session_id): Path<String>, body: 
     ];
     let lease = match Lease::acquire(claims) {
         Ok(lease) => lease,
-        Err(taken) => return cards::busy_response(taken),
+        Err(taken) => return claims::busy_response(taken),
     };
     blocking(move || {
         let _lease = lease;
@@ -235,7 +236,7 @@ fn train_batch(s: &AppState, session: &TrainingSession, frames: &Frames) -> Resp
             return api_error(StatusCode::CONFLICT, "MODEL_UNUSABLE", format!("{error:#}"))
         }
     };
-    if let Err(error) = engine.train(&mut model, frames) {
+    if let Err(error) = pollster::block_on(engine.train(&mut model, frames)) {
         return api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "MODEL_TRAINING_FAILED",
@@ -315,7 +316,7 @@ async fn generate(
 
     let lease = match Lease::acquire([Claim::Card(req.card)]) {
         Ok(lease) => lease,
-        Err(taken) => return cards::busy_response(taken),
+        Err(taken) => return claims::busy_response(taken),
     };
     let cancel = CancelOnDrop(Arc::new(AtomicBool::new(false)));
     let cancelled = cancel.0.clone();
@@ -325,7 +326,7 @@ async fn generate(
             Ok(engine) => engine,
             Err(error) => return engine_failed(error),
         };
-        match engine.generate(&model, seconds, temperature, &cancelled) {
+        match pollster::block_on(engine.generate(&model, seconds, temperature, &cancelled)) {
             Ok(audio) => wav_response(&audio),
             Err(error) => api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -370,7 +371,7 @@ mod tests {
 
     #[test]
     fn a_second_batch_for_a_model_is_refused_at_once() {
-        let _serial = cards::GPU_TESTS.lock().unwrap();
+        let _serial = claims::GPU_TESTS.lock().unwrap();
         let root = std::env::temp_dir().join(format!("spectral-busy-{}", std::process::id()));
         let state = AppState {
             jobs: crate::jobs::test_jobs(&root),

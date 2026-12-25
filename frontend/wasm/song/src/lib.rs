@@ -20,20 +20,21 @@ pub fn codec_url() -> String {
 }
 
 /// Generate `seconds` of audio and call `piece(wav, report)` for each piece,
-/// with the report as JSON. The call returns when the song is done, so run it in a worker.
+/// with the report as JSON. The CPU does not yield while it works, so run it
+/// in a worker.
 #[wasm_bindgen]
-pub fn generate(
-    model: &[u8],
-    codec: &[u8],
+pub async fn generate(
+    model: Vec<u8>,
+    codec: Vec<u8>,
     seconds: u32,
     temperature: f32,
     seed: u64,
-    piece: &js_sys::Function,
+    piece: js_sys::Function,
 ) -> Result<(), JsError> {
-    let model = artifact::load(model).map_err(error)?;
+    let model = artifact::load(model.as_slice()).map_err(error)?;
     // The page drops its stored copy when it sees this prefix.
-    let decoder =
-        EncodecDecoder::load(codec).map_err(|cause| error(format!("EnCodec weights: {cause}")))?;
+    let decoder = EncodecDecoder::load(codec.as_slice())
+        .map_err(|cause| error(format!("EnCodec weights: {cause}")))?;
     let mut engine = CpuEngine::new(&model);
     let options = GenerateOptions {
         seconds,
@@ -62,5 +63,6 @@ pub fn generate(
             })
         },
     )
+    .await
     .map_err(error)
 }
