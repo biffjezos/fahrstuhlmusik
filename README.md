@@ -19,7 +19,7 @@ Fahrstuhlmusik is an experimental music-model workspace: a web page, and a serve
 
 `ALLOWED_ORIGINS` lists the frontend's origins, separated by commas; a wildcard is refused. `API_TOKEN` is an application secret of at least 32 characters (the server does not start without it), not the Vast.ai account API key. Keep `/app/data` on persistent storage.
 
-The server speaks plain HTTP and listens on `127.0.0.1` only. The image reaches it through its Cloudflare quick tunnel (`CLOUDFLARE_TUNNEL=quick`, the default), so mapping port 8080 does not reach it, and if the tunnel fails it is unreachable from outside until a restart. Behind a platform that terminates TLS, set `CLOUDFLARE_TUNNEL=` (empty) and `BIND_ADDRESS=0.0.0.0`. The server refuses to start with the tunnel and another `BIND_ADDRESS`.
+The server speaks plain HTTP and listens on `127.0.0.1` only. The image reaches it through its Cloudflare quick tunnel (`CLOUDFLARE_TUNNEL=quick`, the default), so mapping port 8080 does not reach it, and if the tunnel fails it is unreachable from outside until a restart. Behind a platform that terminates TLS, set `CLOUDFLARE_TUNNEL=` (empty) and `BIND_ADDRESS=0.0.0.0`. The server refuses to start with the tunnel and another `BIND_ADDRESS`. After 20 wrong tokens in 5 minutes a client address has to wait; behind your own proxy set `TRUSTED_PROXY_HOPS` to the number of proxies, or every client counts as one address.
 
 ## Training and generation servers
 

@@ -22,6 +22,9 @@ if [ "$CLOUDFLARE_TUNNEL" = "quick" ]; then
   fi
   BIND_ADDRESS=127.0.0.1
   export BIND_ADDRESS
+  # Only the tunnel reaches the server, and Cloudflare adds the client's address.
+  TRUSTED_PROXY_HOPS=1
+  export TRUSTED_PROXY_HOPS
   (
     env -u API_TOKEN cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$PORT" 2>&1 \
       | while IFS= read -r line; do

@@ -1,6 +1,5 @@
 //! Errors, authentication and origins shared by every route.
 use anyhow::{anyhow, Result};
-use async_trait::async_trait;
 use axum::{
     extract::Request,
     http::{HeaderValue, StatusCode},
@@ -8,10 +7,9 @@ use axum::{
     response::{IntoResponse, Response},
     Json, Router,
 };
-use hmmly_ml_server::{require_bearer, Authenticator, Principal, PrincipalKind, MAX_TOKEN_BYTES};
+use hmmly_ml_server::{require_bearer, Authenticator, Principal, PrincipalKind};
 use serde::Serialize;
 use std::sync::Arc;
-use subtle::ConstantTimeEq;
 
 /// Largest request body a handler reads.
 pub(crate) const MAX_BODY_BYTES: usize = 512 * 1024 * 1024;
@@ -44,47 +42,6 @@ pub(crate) fn api_error(
         }),
     )
         .into_response()
-}
-
-pub(crate) const MIN_API_TOKEN_CHARS: usize = 32;
-
-/// Values published in this repository or its history. They are long enough to
-/// pass the length check, so anyone could use them: never accept them.
-pub(crate) const PUBLISHED_API_TOKENS: [&str; 3] = [
-    "REPLACE_WITH_A_LONG_RANDOM_SECRET",
-    "REPLACE_WITH_A_LONG_RANDOM_APPLICATION_TOKEN",
-    "0123456789abcdef0123456789abcdef",
-];
-
-/// The one holder of the server token, as the library's authenticator sees it.
-pub(crate) const SUBJECT: &str = "api";
-
-/// The server token. The server never runs without authentication.
-pub(crate) struct ApiToken(String);
-
-impl ApiToken {
-    pub(crate) fn new(value: Option<String>) -> Result<Self> {
-        value
-            .filter(|token| token.chars().count() >= MIN_API_TOKEN_CHARS)
-            .filter(|token| !PUBLISHED_API_TOKENS.contains(&token.as_str()))
-            // A request cannot carry anything else.
-            .filter(|token| {
-                token.len() <= MAX_TOKEN_BYTES && token.bytes().all(|b| b.is_ascii_graphic())
-            })
-            .map(Self)
-            .ok_or_else(|| anyhow!("API_TOKEN must be a secret of your own with at least {MIN_API_TOKEN_CHARS} characters, without spaces."))
-    }
-}
-
-#[async_trait]
-impl Authenticator for ApiToken {
-    async fn authenticate(&self, bearer: &str) -> Option<Principal> {
-        let matches: bool = bearer.as_bytes().ct_eq(self.0.as_bytes()).into();
-        matches.then(|| Principal {
-            subject: SUBJECT.to_owned(),
-            kind: PrincipalKind::User,
-        })
-    }
 }
 
 /// Lets only a user past. `require_bearer` says who is calling, not what kind.
@@ -171,6 +128,8 @@ mod origin_tests {
 #[cfg(test)]
 mod auth_tests {
     use super::*;
+    use crate::auth::ServerToken;
+    use async_trait::async_trait;
     use axum::{body::Body, http::header::AUTHORIZATION, routing::get};
     use tower::ServiceExt;
 
@@ -180,27 +139,10 @@ mod auth_tests {
         format!("{nanos:032x}")
     }
 
-    #[test]
-    fn refuses_missing_or_short_tokens() {
-        let token = test_token();
-        assert!(ApiToken::new(None).is_err());
-        assert!(ApiToken::new(Some(String::new())).is_err());
-        assert!(ApiToken::new(Some(token[1..].into())).is_err());
-        assert!(ApiToken::new(Some(format!("{token} x"))).is_err());
-        assert!(ApiToken::new(Some(token)).is_ok());
-    }
-
-    #[test]
-    fn refuses_published_tokens() {
-        for token in PUBLISHED_API_TOKENS {
-            assert!(ApiToken::new(Some(token.into())).is_err(), "{token}");
-        }
-    }
-
     #[tokio::test]
     async fn only_the_matching_bearer_token_reaches_a_route() {
         let token = test_token();
-        let auth = Arc::new(ApiToken::new(Some(token.clone())).unwrap());
+        let auth = Arc::new(ServerToken::new(Some(token.clone())).unwrap());
         let app: Router = protected(Router::new().route("/x", get(|| async {})), auth);
         let status = |values: Vec<String>| {
             let app = app.clone();

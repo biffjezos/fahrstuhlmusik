@@ -153,7 +153,7 @@ mod tests {
     impl Authenticator for Is {
         async fn authenticate(&self, _: &str) -> Option<Principal> {
             Some(Principal {
-                subject: crate::http::SUBJECT.to_owned(),
+                subject: crate::auth::SUBJECT.to_owned(),
                 kind: self.0,
             })
         }
