@@ -72,7 +72,7 @@ pub(crate) enum Claim {
     /// Excludes every single card: the GPU check and deleting a model.
     EveryCard,
     /// A model's folder.
-    Model(PathBuf),
+    Model(String),
     /// A training job's folder.
     Job(PathBuf),
     /// A dataset's tokens and source audio.
@@ -99,7 +99,7 @@ impl Claim {
         match self {
             Self::Card(number) => format!("Card {number} is busy with another job or check."),
             Self::EveryCard => "Wait until the running jobs and checks have finished.".to_owned(),
-            Self::Model(path) => format!("The model '{}' is being written.", name(path)),
+            Self::Model(model) => format!("The model '{model}' is being written."),
             Self::Job(path) => format!("The job '{}' is running.", name(path)),
             Self::Dataset(id) => format!("The dataset '{id}' is in use by another job."),
             Self::Song => "A song is already being generated.".to_owned(),

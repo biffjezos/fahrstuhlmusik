@@ -2,71 +2,87 @@
 //! job's checkpoint files, the settings that change while it runs, cancelling
 //! and the progress it reports.
 use crate::codec_training_data::TrainingExample;
+use crate::model_store::{self, Sink};
 use anyhow::{anyhow, Context, Result};
 use hmmly_ml_audio::{
     artifact::{self, MusicTransformer},
     config::CODEBOOKS,
     train::{self, Data, Event, Example, RunEnd, Settings, TrainEngine},
 };
+use hmmly_ml_session::{ArtifactStore, SessionError};
 use serde_json::{json, Value};
 use std::{
     cell::{Cell, RefCell},
     fs::{self, File},
-    io::{BufReader, BufWriter, Write},
-    path::{Path, PathBuf},
+    io::{BufReader, BufWriter, Read, Write},
+    path::Path,
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
-/// Names the step of the last checkpoint whose two files were both written.
-const LATEST: &str = "checkpoint.step";
 const CANCEL_POLL: Duration = Duration::from_millis(250);
 
-fn checkpoint_file(job: &Path, step: u64) -> PathBuf {
-    job.join(format!("checkpoint-{step}.safetensors"))
+/// The checkpoints of one job: its model and optimizer state, each an artifact
+/// whose version is the step. Only the newest is kept.
+pub(crate) struct Checkpoints<'a> {
+    pub(crate) store: &'a dyn ArtifactStore,
+    pub(crate) job: &'a str,
 }
 
-fn optimizer_file(job: &Path, step: u64) -> PathBuf {
-    job.join(format!("optimizer-state-{step}.safetensors"))
-}
-
-fn latest_step(job: &Path) -> Option<u64> {
-    fs::read_to_string(job.join(LATEST)).ok()?.parse().ok()
-}
-
-/// Whether a job has what resuming needs.
-pub(crate) fn can_resume(job: &Path) -> bool {
-    checkpoint_path(job).is_some_and(|model| model.is_file())
-        && latest_step(job).is_some_and(|step| optimizer_file(job, step).is_file())
-}
-
-/// The model of the last complete checkpoint.
-pub(crate) fn checkpoint_path(job: &Path) -> Option<PathBuf> {
-    latest_step(job).map(|step| checkpoint_file(job, step))
-}
-
-/// Writes both files of a step, then names it, then removes the one before.
-fn save_checkpoint(
-    job: &Path,
-    step: u64,
-    model: &MusicTransformer,
-    optimizer: impl FnOnce(&mut BufWriter<File>) -> Result<()>,
-) -> Result<()> {
-    let previous = latest_step(job);
-    replace(&optimizer_file(job, step), optimizer)?;
-    save_model(model, &checkpoint_file(job, step))?;
-    replace(&job.join(LATEST), |sink| Ok(write!(sink, "{step}")?))?;
-    if let Some(old) = previous.filter(|&old| old != step) {
-        for file in [checkpoint_file(job, old), optimizer_file(job, old)] {
-            let _ = fs::remove_file(file);
-        }
+impl Checkpoints<'_> {
+    /// The step of the newest checkpoint whose two files were both written.
+    fn latest_step(&self) -> Result<Option<u32>> {
+        // The model is written last.
+        model_store::latest(self.store, &model_store::checkpoint_id(self.job)?)
     }
-    Ok(())
+
+    /// Whether the job has what resuming needs.
+    pub(crate) fn can_resume(&self) -> Result<bool> {
+        let Some(step) = self.latest_step()? else {
+            return Ok(false);
+        };
+        let optimizer = model_store::optimizer_id(self.job)?;
+        Ok(self.store.open(&optimizer, step).is_ok())
+    }
+
+    /// Writes both files of a step, then removes the ones before.
+    fn save(
+        &self,
+        step: u64,
+        model: &MusicTransformer,
+        optimizer: impl FnOnce(&mut BufWriter<Sink>) -> Result<()>,
+    ) -> Result<()> {
+        let step = u32::try_from(step).context("Too many steps for a checkpoint.")?;
+        let previous = self.latest_step()?;
+        let weights = model_store::checkpoint_id(self.job)?;
+        let state = model_store::optimizer_id(self.job)?;
+        // Versions are immutable; a run that was cut off may have left one.
+        self.remove(step)?;
+        model_store::put(self.store, &state, step, optimizer)?;
+        model_store::put(self.store, &weights, step, |sink| Ok(model.save(sink)?))?;
+        if let Some(old) = previous.filter(|&old| old != step) {
+            self.remove(old)?;
+        }
+        Ok(())
+    }
+
+    /// Removes what is stored of one step.
+    fn remove(&self, step: u32) -> Result<()> {
+        for id in [
+            model_store::checkpoint_id(self.job)?,
+            model_store::optimizer_id(self.job)?,
+        ] {
+            match self.store.delete_version(&id, step) {
+                Ok(()) | Err(SessionError::NotFound) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
+    }
 }
 
-pub(crate) fn load_model(path: &Path) -> Result<MusicTransformer> {
-    let file = File::open(path).with_context(|| format!("Cannot open {}", path.display()))?;
-    artifact::load(BufReader::new(file)).with_context(|| format!("Cannot load {}", path.display()))
+pub(crate) fn load_model(source: impl Read) -> Result<MusicTransformer> {
+    artifact::load(BufReader::new(source)).context("Cannot load the model.")
 }
 
 /// Writes through a temporary file, so a reader never sees half of one.
@@ -82,25 +98,25 @@ pub(crate) fn replace(
     Ok(())
 }
 
-pub(crate) fn save_model(model: &MusicTransformer, path: &Path) -> Result<()> {
-    replace(path, |sink| Ok(model.save(sink)?))
-}
-
 /// The model a run starts from: the job's checkpoint with its optimizer state
 /// when resuming, the model's weights otherwise.
 pub(crate) fn starting_point<O>(
-    weights: &Path,
-    job: &Path,
+    weights: &[u8],
+    checkpoints: &Checkpoints<'_>,
     resume: bool,
-    load_optimizer: impl FnOnce(&MusicTransformer, BufReader<File>) -> Result<O>,
+    load_optimizer: impl FnOnce(&MusicTransformer, BufReader<Box<dyn Read + Send>>) -> Result<O>,
 ) -> Result<(MusicTransformer, Option<O>)> {
     if !resume {
         return Ok((load_model(weights)?, None));
     }
-    let step = latest_step(job).context("This job has no checkpoint.")?;
-    let model = load_model(&checkpoint_file(job, step))?;
-    let state =
-        File::open(optimizer_file(job, step)).context("Cannot open the optimizer state.")?;
+    let step = checkpoints
+        .latest_step()?
+        .context("This job has no checkpoint.")?;
+    let store = checkpoints.store;
+    let id = model_store::checkpoint_id(checkpoints.job)?;
+    let model = load_model(model_store::open(store, &id, step)?)?;
+    let id = model_store::optimizer_id(checkpoints.job)?;
+    let state = model_store::open(store, &id, step).context("Cannot open the optimizer state.")?;
     let optimizer = load_optimizer(&model, BufReader::new(state))?;
     Ok((model, Some(optimizer)))
 }
@@ -138,7 +154,7 @@ pub(crate) fn decode_scale(prepared: &[TrainingExample]) -> f32 {
 pub(crate) fn run(
     engine: &mut dyn TrainEngine,
     data: Data<'_>,
-    job: &Path,
+    checkpoints: &Checkpoints<'_>,
     settings: impl Fn() -> Option<Settings>,
     cancelled: impl Fn() -> bool + Sync,
     report: impl Fn(&str, Value),
@@ -245,10 +261,11 @@ pub(crate) fn run(
                         send("running");
                     }
                     Event::Checkpoint { model, optimizer } => {
-                        save_checkpoint(job, optimizer.step, model, |sink| {
-                            Ok(train::save_optimizer(optimizer, model, sink)?)
-                        })
-                        .map_err(|e| format!("Could not save a checkpoint: {e:#}"))?;
+                        checkpoints
+                            .save(optimizer.step, model, |sink| {
+                                Ok(train::save_optimizer(optimizer, model, sink)?)
+                            })
+                            .map_err(|e| format!("Could not save a checkpoint: {e:#}"))?;
                         set_field(
                             &mut progress.borrow_mut(),
                             "checkpoint_step",
@@ -302,9 +319,13 @@ mod tests {
     /// The smallest model the app accepts, trained on the CPU engine.
     #[test]
     fn trains_saves_resumes_and_cancels_a_job() {
-        let job = std::env::temp_dir().join(format!("training-job-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&job);
-        fs::create_dir_all(&job).unwrap();
+        let root = std::env::temp_dir().join(format!("training-job-{}", std::process::id()));
+        let jobs = crate::jobs::test_jobs(&root);
+        let store = jobs.artifacts();
+        let job = Checkpoints {
+            store: store.as_ref(),
+            job: "job",
+        };
         let config = GeneratorConfig {
             layers: 2,
             hidden_size: 128,
@@ -316,8 +337,9 @@ mod tests {
             ..GeneratorConfig::example()
         };
         // A model the app initialized, as a job finds it.
-        crate::neural_artifact::initialize(&job, "tiny", config, 3).unwrap();
-        let weights = job.join("models/tiny/model.safetensors");
+        let weights = crate::neural_artifact::initialize("tiny", config, 3)
+            .unwrap()
+            .1;
         let example = |split: &str| TrainingExample {
             split: split.to_owned(),
             item_id: "a".to_owned(),
@@ -361,7 +383,7 @@ mod tests {
         };
         let load = |model: &MusicTransformer, source| Ok(train::load_optimizer(model, source)?);
 
-        assert!(!can_resume(&job));
+        assert!(!job.can_resume().unwrap());
         let (model, optimizer) = starting_point(&weights, &job, false, load).unwrap();
         let mut engine = CpuTrainer::new(model, optimizer).unwrap();
         let RunEnd::Completed {
@@ -370,7 +392,7 @@ mod tests {
         else {
             panic!("cancelled")
         };
-        assert!(can_resume(&job));
+        assert!(job.can_resume().unwrap());
         assert!(states
             .borrow()
             .iter()
@@ -381,7 +403,13 @@ mod tests {
             (Some(1), Some(1))
         );
         // What training saves, the app still accepts.
-        crate::neural_artifact::validate(&checkpoint_path(&job).unwrap(), Some("tiny")).unwrap();
+        let checkpoint = model_store::checkpoint_id("job").unwrap();
+        let mut saved = Vec::new();
+        model_store::open(job.store, &checkpoint, 1)
+            .unwrap()
+            .read_to_end(&mut saved)
+            .unwrap();
+        crate::neural_artifact::validate(&saved, Some("tiny")).unwrap();
 
         let (model, optimizer) = starting_point(&weights, &job, true, load).unwrap();
         let mut engine = CpuTrainer::new(model, optimizer).unwrap();
@@ -394,10 +422,17 @@ mod tests {
         };
         assert_eq!(engine.steps(), 3);
         assert!(second < first, "{second} is not below {first}");
-        assert!(!checkpoint_file(&job, 1).exists() && !optimizer_file(&job, 1).exists());
-        // Files of a step that was never named are not resumed from.
-        fs::write(optimizer_file(&job, 4), b"half").unwrap();
-        assert_eq!(latest_step(&job), Some(3));
+        let optimizer_state = model_store::optimizer_id("job").unwrap();
+        for id in [&checkpoint, &optimizer_state] {
+            assert!(job.store.open(id, 1).is_err());
+        }
+        // A step whose model was never written is not resumed from.
+        model_store::put(job.store, &optimizer_state, 4, |sink| {
+            Ok(sink.write_all(b"half")?)
+        })
+        .unwrap();
+        assert_eq!(job.latest_step().unwrap(), Some(3));
+        assert!(job.can_resume().unwrap());
 
         cancelled.store(true, Ordering::Release);
         assert_eq!(go(&mut engine, 1), RunEnd::Cancelled);
@@ -405,6 +440,6 @@ mod tests {
             (states.borrow().last().unwrap().0.as_str(), engine.steps()),
             ("cancelled", 3)
         );
-        let _ = fs::remove_dir_all(job);
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -5,10 +5,12 @@ use crate::http::SUBJECT;
 use anyhow::{anyhow, Context, Result};
 use axum::Router;
 use futures_executor::block_on;
-use hmmly_ml_server::{read_router, scope, Authenticator, Config, Services, SystemClock};
+use hmmly_ml_server::{
+    artifact_router, read_router, scope, Authenticator, Config, Services, SystemClock,
+};
 use hmmly_ml_session::{
-    Action, EventKind, Job, JobId, JobKind, JobState, SessionError, SessionId, SessionStore,
-    WorkerId, MAX_DETAIL_BYTES, MAX_LEASE_TTL_MS,
+    Action, ArtifactStore, EventKind, Job, JobId, JobKind, JobState, SessionError, SessionId,
+    SessionStore, WorkerId, MAX_DETAIL_BYTES, MAX_LEASE_TTL_MS,
 };
 use hmmly_ml_store_sqlite::{Limits, SqliteStore};
 use serde_json::{json, Value};
@@ -24,6 +26,10 @@ const EVENT_CAPACITY: usize = 256;
 /// The longest job name. With the owner prefix and a run number it still fits
 /// the library's identifier limit.
 pub(crate) const MAX_NAME_BYTES: usize = 80;
+
+/// The largest model, checkpoint or optimizer state the store takes. The
+/// optimizer state of the largest model is about 1 GiB.
+const MAX_ARTIFACT_BYTES: u64 = 3 * 512 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
@@ -106,7 +112,7 @@ impl Jobs {
         fs::create_dir_all(data_dir).context("Cannot create the data directory.")?;
         let limits = Limits {
             event_capacity: EVENT_CAPACITY,
-            max_artifact_bytes: crate::http::MAX_BODY_BYTES as u64,
+            max_artifact_bytes: MAX_ARTIFACT_BYTES,
         };
         let sqlite = SqliteStore::open(
             &data_dir.join("jobs.db"),
@@ -126,9 +132,12 @@ impl Jobs {
         })))
     }
 
-    /// The library's routes to read a job and its events. Only this server's
-    /// own routes start and cancel work.
-    pub(crate) fn routes(&self, auth: Arc<dyn Authenticator>) -> Result<Router> {
+    /// The store of models and checkpoints.
+    pub(crate) fn artifacts(&self) -> Arc<dyn ArtifactStore> {
+        self.0.sqlite.clone()
+    }
+
+    fn library(&self, auth: Arc<dyn Authenticator>) -> (Services, Config) {
         let services = Services {
             sessions: self.0.sqlite.clone(),
             artifacts: self.0.sqlite.clone(),
@@ -140,7 +149,21 @@ impl Jobs {
             max_body_bytes: 1,
             max_events_per_request: EVENT_CAPACITY,
         };
+        (services, config)
+    }
+
+    /// The library's routes to read a job and its events. Only this server's
+    /// own routes start and cancel work.
+    pub(crate) fn routes(&self, auth: Arc<dyn Authenticator>) -> Result<Router> {
+        let (services, config) = self.library(auth);
         Ok(read_router(services, config)?)
+    }
+
+    /// The library's routes to list, read and delete artifacts. Only this
+    /// server's own routes write them, after checking them.
+    pub(crate) fn artifact_routes(&self, auth: Arc<dyn Authenticator>) -> Result<Router> {
+        let (services, config) = self.library(auth);
+        Ok(artifact_router(services, config)?)
     }
 
     fn gate(&self) -> MutexGuard<'_, ()> {

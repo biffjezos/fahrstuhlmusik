@@ -1,5 +1,5 @@
 // The models on the server and the published models.
-import { blobRequest, request, save, separate, SERVERS } from "./http.js?v=dev";
+import { modelBlob, request, save, separate, SERVERS } from "./http.js?v=dev";
 import { $, button, element, emit, on, status } from "./ui.js?v=dev";
 
 // The server whose models are listed, and the other one.
@@ -20,9 +20,9 @@ function changed(message) {
 // is only shown.
 const path = (model) => `/models/${encodeURIComponent(model.model_id)}`;
 const typeName = (type) => window.Trainers.list.find((trainer) => trainer.id === type)?.name ?? type;
-const isName = (name) => /^[A-Za-z0-9_-]{1,96}$/.test(name);
+const isName = (name) => /^[A-Za-z0-9_-]{1,95}$/.test(name);
 
-const modelFile = (model) => blobRequest(`${path(model)}/file`, { server: shown() });
+const modelFile = (model) => modelBlob(model.model_id, { server: shown() });
 
 async function exportModel(model) {
   save(await modelFile(model), `${model.model_id}.safetensors`);
@@ -46,7 +46,7 @@ async function copyModel(model) {
 
 async function deleteModel(model) {
   if (!confirm(`Delete the model "${model.model_id}" from the server?`)) return;
-  await api(path(model), { method: "DELETE" });
+  await api(`/v1/artifacts/${encodeURIComponent(model.model_id)}`, { method: "DELETE" });
   changed(`Deleted ${model.model_id}.`);
 }
 

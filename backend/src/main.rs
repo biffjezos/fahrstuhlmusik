@@ -24,7 +24,6 @@ mod models_api;
 mod spectral;
 mod spectral_api;
 mod spectral_gpu;
-mod transformer_api;
 
 use crate::{
     http::{origins_of, protected, ApiToken},
@@ -63,17 +62,18 @@ async fn health(State(_s): State<AppState>) -> Json<serde_json::Value> {
 /// the server token. Building it panics on a path the router does not accept.
 fn api(auth: Arc<dyn Authenticator>, jobs: &jobs::Jobs) -> Result<Router<AppState>> {
     let library = jobs.routes(auth.clone())?;
+    let artifacts = models_api::claimed(jobs.artifact_routes(auth.clone())?);
     let routes = Router::new()
         .merge(transformer::routes())
         .merge(gpu_check::routes())
         .merge(generation::routes())
         .merge(models_api::routes())
         .merge(spectral_api::routes())
-        .merge(datasets_api::routes())
-        .merge(transformer_api::routes());
+        .merge(datasets_api::routes());
     Ok(Router::new()
         .route("/health", get(health))
-        .merge(protected(routes, auth))
+        .merge(protected(routes, auth.clone()))
+        .merge(protected(artifacts, auth).with_state(()))
         .merge(library.with_state(())))
 }
 

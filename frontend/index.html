@@ -58,7 +58,7 @@
 <div id="datasetFileList" class="file-list" aria-live="polite"></div>
 <div id="datasetStatus" class="inline-status" role="status">No recordings yet.</div>
 <div class="form-grid">
-<div><label class="field-label" for="transformerModelId">Model name</label><input type="text" id="transformerModelId" class="form-control dark-input" maxlength="96" pattern="[A-Za-z0-9_\-]{1,96}" required data-save></div>
+<div><label class="field-label" for="transformerModelId">Model name</label><input type="text" id="transformerModelId" class="form-control dark-input" maxlength="95" pattern="[A-Za-z0-9_\-]{1,95}" required data-save></div>
 <div><label class="field-label" for="transformerEpochs">Epochs</label><input id="transformerEpochs" class="form-control dark-input" required type="number" min="1" max="100" value="1" data-save></div>
 <div><label class="field-label" for="transformerLearningRate">Learning rate</label><input id="transformerLearningRate" class="form-control dark-input" required type="number" min="0.0000001" max="0.01" step="any" value="0.0001" data-save></div>
 <div><label class="field-label" for="checkpointEvery">Save a checkpoint every N steps</label><input id="checkpointEvery" class="form-control dark-input" required type="number" min="1" max="100000" value="200" data-save></div>
@@ -108,7 +108,7 @@
 <label class="field-label" for="musicFiles">Recordings</label>
 <input id="musicFiles" class="form-control file-input" type="file" accept=".mp3,.mp4,.m4a,.mp4a,.mp4v,audio/*,video/mp4" multiple>
 <label class="field-label" for="spectralModelId">Model name (an existing model is trained further)</label>
-<input type="text" id="spectralModelId" class="form-control dark-input" pattern="[A-Za-z0-9_\-]{1,96}" required data-save>
+<input type="text" id="spectralModelId" class="form-control dark-input" pattern="[A-Za-z0-9_\-]{1,95}" required data-save>
 <div class="button-row"><button id="train" class="btn-primary-custom" type="button">Train ↗</button></div>
 <div class="inline-status" data-cardhint="train"></div>
 <div id="trainStatus" class="inline-status" role="status">Choose recordings, then press Train.</div>

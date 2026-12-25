@@ -1,6 +1,6 @@
 // One panel generates with either trainer. A Transformer song is a job whose
 // segments play as they appear; the Spectral model returns one finished file.
-import { blobRequest, request, save } from "./http.js?v=dev";
+import { blobRequest, modelBlob, request, save } from "./http.js?v=dev";
 import { $, fill, invalid, keepOnChange, on, status } from "./ui.js?v=dev";
 import { duration, gpuTiles, number, tiles } from "./metrics.js?v=dev";
 import { browserSong } from "./browser-song.js?v=dev";
@@ -231,7 +231,7 @@ async function generateHere(model, seconds, temperature) {
   try {
     await newSong();
     const file = $("generateModelFile").files[0];
-    const bytes = await (file ?? await blobRequest(`/models/${encodeURIComponent(model)}/file`, { server: "generate" })).arrayBuffer();
+    const bytes = await (file ?? await modelBlob(model, { server: "generate" })).arrayBuffer();
     const seed = Number($("generateSeed").value.trim() || crypto.getRandomValues(new Uint32Array(1))[0]);
     songName = `${file ? file.name.replace(/\.safetensors$/i, "") : model}-${seed}`;
     let playing = Promise.resolve();

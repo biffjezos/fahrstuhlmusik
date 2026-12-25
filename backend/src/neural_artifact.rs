@@ -4,22 +4,16 @@
 use crate::generator_architecture::{GeneratorConfig, Precision};
 use anyhow::{anyhow, Context, Result};
 use safetensors::tensor::TensorView;
-use safetensors::{serialize_to_file, Dtype, SafeTensors};
+use safetensors::{Dtype, SafeTensors};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{
-    collections::HashMap,
-    fs,
-    path::Path,
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::collections::HashMap;
 
 const FORMAT_VERSION: u32 = 1;
 const MAX_PARAMETERS: u64 = 130_000_000;
 const MAX_ARTIFACT_BYTES: u64 = 512 * 1024 * 1024;
 const TENSOR_NAME: &str = "flat_parameters_v1";
 pub(crate) const MANIFEST_KEY: &str = "fahrstuhl_manifest";
-static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NeuralArtifactManifest {
@@ -37,24 +31,20 @@ pub struct NeuralArtifactManifest {
     pub payload_bytes: u64,
     pub payload_sha256: String,
     pub initialization: InitializationInfo,
+    /// The scale to decode audio with. hmmly-ml writes it when it saves a
+    /// trained model; a new one has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decode_scale: Option<f32>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InitializationInfo {
     pub scheme: String,
     pub seed: u64,
 }
-#[derive(Debug, Serialize)]
-pub struct ArtifactReceipt {
-    pub manifest: NeuralArtifactManifest,
-    pub artifact_path: String,
-    pub artifact_bytes: u64,
-    pub artifact_sha256: String,
-}
-
-/// The one rule for model and job IDs, which become file names.
+/// The one rule for model and job IDs, which become file names and artifact ids.
 pub(crate) fn safe_id(value: &str) -> bool {
     !value.is_empty()
-        && value.len() <= 96
+        && value.len() <= 95
         && value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -64,9 +54,6 @@ fn digest(bytes: &[u8]) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
-}
-fn digest_file(path: &Path) -> Result<String> {
-    Ok(digest(&fs::read(path)?))
 }
 fn next_random(state: &mut u64) -> u64 {
     *state ^= *state >> 12;
@@ -111,14 +98,14 @@ fn initialized_payload(config: &GeneratorConfig, parameters: u64, seed: u64) -> 
     Ok(buffer)
 }
 
+/// A new model's file with seeded weights.
 pub fn initialize(
-    root: &Path,
     model_id: &str,
     config: GeneratorConfig,
     seed: u64,
-) -> Result<ArtifactReceipt> {
+) -> Result<(NeuralArtifactManifest, Vec<u8>)> {
     if !safe_id(model_id) {
-        return Err(anyhow!("Model ID must contain only ASCII letters, digits, '-' or '_' and be at most 96 characters."));
+        return Err(anyhow!("Model ID must contain only ASCII letters, digits, '-' or '_' and be at most 95 characters."));
     }
     config.validate()?;
     if config.precision != Precision::Float32 {
@@ -134,17 +121,6 @@ pub fn initialize(
     }
     let payload = initialized_payload(&config, parameter_count, seed)?;
     let payload_sha256 = digest(&payload);
-    let directory = crate::model_store::folder(root, model_id)?;
-    let destination = crate::model_store::file(root, model_id)?;
-    fs::create_dir_all(root.join("models"))?;
-    // Claims the name: a stored model is never replaced.
-    fs::create_dir(&directory)
-        .with_context(|| format!("A model named '{model_id}' already exists."))?;
-    let nonce = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let temporary = directory.join(format!(
-        ".artifact-{}-{nonce}.safetensors.tmp",
-        std::process::id()
-    ));
     let manifest = NeuralArtifactManifest {
         format: "safetensors".to_owned(),
         format_version: FORMAT_VERSION,
@@ -163,50 +139,31 @@ pub fn initialize(
             seed,
         },
         config,
+        decode_scale: None,
     };
     let metadata_json = serde_json::to_string(&manifest)?;
     let mut metadata = HashMap::new();
     metadata.insert(MANIFEST_KEY.to_owned(), metadata_json);
     let shape = vec![usize::try_from(parameter_count)?];
     let tensor = TensorView::new(Dtype::F32, shape, &payload)?;
-    let result = (|| -> Result<ArtifactReceipt> {
-        serialize_to_file(vec![(TENSOR_NAME, tensor)], Some(metadata), &temporary)
-            .context("Could not serialize Safetensors model weights")?;
-        let size = fs::metadata(&temporary)?.len();
-        if size > MAX_ARTIFACT_BYTES {
-            return Err(anyhow!(
-                "Safetensors artifact exceeds the configured size limit."
-            ));
-        }
-        fs::rename(&temporary, &destination)?;
-        let artifact_bytes = fs::metadata(&destination)?.len();
-        let artifact_sha256 = digest_file(&destination)?;
-        Ok(ArtifactReceipt {
-            manifest,
-            artifact_path: destination.to_string_lossy().into_owned(),
-            artifact_bytes,
-            artifact_sha256,
-        })
-    })();
-    if result.is_err() {
-        // Nothing was stored, so the name is free again.
-        let _ = fs::remove_dir_all(&directory);
+    let bytes = safetensors::serialize(vec![(TENSOR_NAME, tensor)], Some(metadata))
+        .context("Could not serialize Safetensors model weights")?;
+    if bytes.len() as u64 > MAX_ARTIFACT_BYTES {
+        return Err(anyhow!(
+            "Safetensors artifact exceeds the configured size limit."
+        ));
     }
-    result
+    Ok((manifest, bytes))
 }
 
-pub fn validate(path: &Path, expected_model_id: Option<&str>) -> Result<NeuralArtifactManifest> {
-    let size = fs::metadata(path)
-        .with_context(|| format!("Cannot stat artifact {}", path.display()))?
-        .len();
+pub fn validate(bytes: &[u8], expected_model_id: Option<&str>) -> Result<NeuralArtifactManifest> {
+    let size = bytes.len() as u64;
     if size == 0 || size > MAX_ARTIFACT_BYTES {
         return Err(anyhow!(
             "Safetensors artifact size is outside the permitted range."
         ));
     }
-    let bytes =
-        fs::read(path).with_context(|| format!("Cannot read artifact {}", path.display()))?;
-    let (_, header) = SafeTensors::read_metadata(&bytes).context("Invalid Safetensors header")?;
+    let (_, header) = SafeTensors::read_metadata(bytes).context("Invalid Safetensors header")?;
     let metadata = header
         .metadata()
         .as_ref()
@@ -219,7 +176,7 @@ pub fn validate(path: &Path, expected_model_id: Option<&str>) -> Result<NeuralAr
     if !safe_id(&manifest.model_id) {
         return Err(anyhow!("Safetensors manifest has an unusable model ID."));
     }
-    let tensors = SafeTensors::deserialize(&bytes).context("Invalid Safetensors tensor payload")?;
+    let tensors = SafeTensors::deserialize(bytes).context("Invalid Safetensors tensor payload")?;
     if manifest.format != "safetensors"
         || manifest.format_version != FORMAT_VERSION
         || manifest.architecture_id != crate::generator_architecture::ARCHITECTURE_ID
@@ -276,24 +233,16 @@ mod tests {
     }
     #[test]
     fn seeded_initialization_is_reproducible_and_validates() {
-        let root =
-            std::env::temp_dir().join(format!("transformer-artifact-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let first = initialize(&root, "seeded-test", small_config(), 42).unwrap();
-        let checked = validate(Path::new(&first.artifact_path), Some("seeded-test")).unwrap();
+        let (manifest, first) = initialize("seeded-test", small_config(), 42).unwrap();
+        let checked = validate(&first, Some("seeded-test")).unwrap();
         assert_eq!(checked.architecture_id, ARCHITECTURE_ID);
-        assert_eq!(checked.parameter_count, first.manifest.parameter_count);
-        let second = initialize(&root.join("again"), "seeded-test", small_config(), 42).unwrap();
-        assert_eq!(first.artifact_sha256, second.artifact_sha256);
-        let _ = fs::remove_dir_all(root);
+        assert_eq!(checked.parameter_count, manifest.parameter_count);
+        let second = initialize("seeded-test", small_config(), 42).unwrap().1;
+        assert_eq!(first, second);
     }
     #[test]
-    fn rejects_a_model_id_that_would_leave_its_folder() {
-        let root =
-            std::env::temp_dir().join(format!("transformer-artifact-path-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let receipt = initialize(&root, "path-test", small_config(), 7).unwrap();
-        let original = fs::read(&receipt.artifact_path).unwrap();
+    fn rejects_a_model_id_that_is_not_a_name() {
+        let original = initialize("path-test", small_config(), 7).unwrap().1;
         // The header keeps its length, so only the ID changes.
         let at = original
             .windows(9)
@@ -301,25 +250,15 @@ mod tests {
             .unwrap();
         let mut crafted = original.clone();
         crafted[at..at + 9].copy_from_slice(b"../x-test");
-        fs::write(&receipt.artifact_path, crafted).unwrap();
-        let error = validate(Path::new(&receipt.artifact_path), None).unwrap_err();
+        let error = validate(&crafted, None).unwrap_err();
         assert!(error.to_string().contains("unusable model ID"), "{error}");
-        let _ = fs::remove_dir_all(root);
     }
     #[test]
     fn rejects_wrong_identity_and_corrupt_payload() {
-        let root = std::env::temp_dir().join(format!(
-            "transformer-artifact-corrupt-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        let receipt = initialize(&root, "corrupt-test", small_config(), 7).unwrap();
-        assert!(validate(Path::new(&receipt.artifact_path), Some("other-id")).is_err());
-        let mut bytes = fs::read(&receipt.artifact_path).unwrap();
+        let mut bytes = initialize("corrupt-test", small_config(), 7).unwrap().1;
+        assert!(validate(&bytes, Some("other-id")).is_err());
         let last = bytes.len() - 1;
         bytes[last] ^= 0x01;
-        fs::write(&receipt.artifact_path, bytes).unwrap();
-        assert!(validate(Path::new(&receipt.artifact_path), Some("corrupt-test")).is_err());
-        let _ = fs::remove_dir_all(root);
+        assert!(validate(&bytes, Some("corrupt-test")).is_err());
     }
 }

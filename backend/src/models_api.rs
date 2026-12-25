@@ -8,10 +8,11 @@ use crate::{
 use anyhow::Result;
 use axum::{
     body::{to_bytes, Body},
-    extract::{rejection::JsonRejection, Path, State},
-    http::{header, StatusCode},
+    extract::{rejection::JsonRejection, Path, RawPathParams, Request, State},
+    http::{Method, StatusCode},
+    middleware::{from_fn, Next},
     response::{IntoResponse, Response},
-    routing::{delete, get, post},
+    routing::{get, post},
     Json, Router,
 };
 use serde::Deserialize;
@@ -20,9 +21,26 @@ use serde_json::json;
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/models", get(list).post(import))
-        .route("/models/{id}", delete(remove))
-        .route("/models/{id}/file", get(export))
         .route("/models/{id}/copy", post(copy))
+}
+
+/// The library's artifact routes, where a delete holds what a job that writes
+/// or uses the artifact would clash with.
+pub(crate) fn claimed(artifacts: Router) -> Router {
+    artifacts.route_layer(from_fn(claim_delete))
+}
+
+async fn claim_delete(params: RawPathParams, request: Request, next: Next) -> Response {
+    if request.method() != Method::DELETE {
+        return next.run(request).await;
+    }
+    let id = params.iter().find(|(name, _)| *name == "id");
+    let id = id.map(|(_, id)| id.to_owned()).unwrap_or_default();
+    let _lease = match Lease::acquire([Claim::EveryCard, Claim::Model(id)]) {
+        Ok(lease) => lease,
+        Err(taken) => return cards::busy_response(taken),
+    };
+    next.run(request).await
 }
 
 /// Run file work off the request threads; its failure answers `code`.
@@ -51,11 +69,11 @@ fn taken() -> Response {
 }
 
 async fn list(State(s): State<AppState>) -> Response {
-    let root = s.dataset_dir.clone();
+    let store = s.jobs.artifacts();
     let listed = blocking(
         "MODEL_LIST_FAILED",
         StatusCode::INTERNAL_SERVER_ERROR,
-        move || model_store::list(&root),
+        move || model_store::list(store.as_ref()),
     );
     match listed.await {
         Ok(models) => Json(models).into_response(),
@@ -71,18 +89,11 @@ async fn import(State(s): State<AppState>, body: Body) -> Response {
             return api_error(StatusCode::BAD_REQUEST, "UPLOAD_FAILED", format!("{error}"))
         }
     };
-    let root = s.dataset_dir.clone();
+    let store = s.jobs.artifacts();
     let added = blocking(
         "INVALID_MODEL",
         StatusCode::UNPROCESSABLE_ENTITY,
-        move || {
-            let added = model_store::add(&root, &bytes)?;
-            // A file brought in from outside is taken to be a trained model.
-            if let Added::Stored(id) = &added {
-                model_store::mark_trained(&root, id)?;
-            }
-            Ok(added)
-        },
+        move || model_store::add(store.as_ref(), &bytes),
     );
     match added.await {
         Ok(Added::Stored(id)) => {
@@ -90,28 +101,6 @@ async fn import(State(s): State<AppState>, body: Body) -> Response {
         }
         Ok(Added::Taken) => taken(),
         Ok(Added::Busy(claim)) => cards::busy_response(claim),
-        Err(response) => response,
-    }
-}
-
-async fn export(State(s): State<AppState>, Path(id): Path<String>) -> Response {
-    let root = s.dataset_dir.clone();
-    let name = id.clone();
-    let read = blocking("MODEL_NOT_FOUND", StatusCode::NOT_FOUND, move || {
-        let path = model_store::file(&root, &name)?;
-        // Only a model is handed out.
-        model_store::inspect(&path)?;
-        Ok(std::fs::read(path)?)
-    });
-    match read.await {
-        Ok(bytes) => (
-            [
-                (header::CONTENT_TYPE, "application/octet-stream"),
-                (header::CACHE_CONTROL, "no-store"),
-            ],
-            bytes,
-        )
-            .into_response(),
         Err(response) => response,
     }
 }
@@ -132,10 +121,10 @@ async fn copy(
             return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}"))
         }
     };
-    let root = s.dataset_dir.clone();
+    let store = s.jobs.artifacts();
     let to = request.model_id.clone();
     let copied = blocking("MODEL_COPY_FAILED", StatusCode::BAD_REQUEST, move || {
-        model_store::copy(&root, &id, &to)
+        model_store::copy(store.as_ref(), &id, &to)
     });
     match copied.await {
         Ok(Added::Stored(_)) => (
@@ -149,21 +138,70 @@ async fn copy(
     }
 }
 
-async fn remove(State(s): State<AppState>, Path(id): Path<String>) -> Response {
-    // A running job writes into its model's folder.
-    let root = s.dataset_dir.clone();
-    let mut claims = vec![Claim::EveryCard];
-    // A name that is not allowed has no folder; deleting it fails below.
-    claims.extend(model_store::folder(&root, &id).ok().map(Claim::Model));
-    let _lease = match Lease::acquire(claims) {
-        Ok(lease) => lease,
-        Err(taken) => return cards::busy_response(taken),
-    };
-    let deleted = blocking("MODEL_NOT_FOUND", StatusCode::NOT_FOUND, move || {
-        model_store::delete(&root, &id)
-    });
-    match deleted.await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(response) => response,
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{http::protected, jobs::test_jobs};
+    use async_trait::async_trait;
+    use hmmly_ml_server::{Authenticator, Principal, PrincipalKind};
+    use std::{io::Write, sync::Arc};
+    use tower::ServiceExt;
+
+    struct Is(PrincipalKind);
+
+    #[async_trait]
+    impl Authenticator for Is {
+        async fn authenticate(&self, _: &str) -> Option<Principal> {
+            Some(Principal {
+                subject: crate::http::SUBJECT.to_owned(),
+                kind: self.0,
+            })
+        }
+    }
+
+    #[test]
+    fn artifact_routes_answer_users_only_and_keep_a_claimed_model() {
+        let _serial = cards::GPU_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!("artifact-routes-{}", std::process::id()));
+        let jobs = test_jobs(&root);
+        let store = jobs.artifacts();
+        let id = model_store::model_id("kept").unwrap();
+        model_store::put(store.as_ref(), &id, 1, |sink| Ok(sink.write_all(b"x")?)).unwrap();
+        let call = |kind, method: Method, path: &str| {
+            let auth: Arc<dyn Authenticator> = Arc::new(Is(kind));
+            let routes = protected(claimed(jobs.artifact_routes(auth.clone()).unwrap()), auth);
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("authorization", "Bearer token")
+                .body(Body::empty())
+                .unwrap();
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            runtime.block_on(routes.oneshot(request)).unwrap().status()
+        };
+        let user = PrincipalKind::User;
+        for path in [
+            "/v1/artifacts",
+            "/v1/artifacts/kept",
+            "/v1/artifacts/kept/1",
+        ] {
+            assert_eq!(call(user, Method::GET, path), StatusCode::OK);
+            let service = call(PrincipalKind::Service, Method::GET, path);
+            assert_eq!(service, StatusCode::FORBIDDEN, "{path}");
+        }
+        // Nothing is written through them.
+        assert_eq!(
+            call(user, Method::PUT, "/v1/artifacts/new/1"),
+            StatusCode::METHOD_NOT_ALLOWED
+        );
+        let path = "/v1/artifacts/kept";
+        let writing = Lease::acquire([Claim::Model("kept".to_owned())]).unwrap();
+        assert_eq!(call(user, Method::DELETE, path), StatusCode::CONFLICT);
+        drop(writing);
+        let training = Lease::acquire([Claim::Card(0)]).unwrap();
+        assert_eq!(call(user, Method::DELETE, path), StatusCode::CONFLICT);
+        drop(training);
+        assert_eq!(call(user, Method::DELETE, path), StatusCode::NO_CONTENT);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
