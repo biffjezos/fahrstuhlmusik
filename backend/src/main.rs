@@ -29,7 +29,12 @@ use crate::{
 use anyhow::{anyhow, Result};
 use axum::{extract::State, routing::get, Json, Router};
 use hmmly_ml_server::Authenticator;
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::HashMap,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    path::PathBuf,
+    sync::Arc,
+};
 use tokio::sync::RwLock;
 use tower_http::{cors::CorsLayer, limit::RequestBodyLimitLayer};
 
@@ -138,11 +143,17 @@ async fn main() -> Result<()> {
 
     let port = std::env::var("PORT").unwrap_or_else(|_| "8080".into());
 
-    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}"))
-        .await
-        .map_err(|e| anyhow!("Could not bind HTTP listener on port {port}: {e}"))?;
+    let address = bind_address(std::env::var("BIND_ADDRESS").ok().as_deref())?;
 
-    println!("CUDA-only Fahrstuhlmusik Lab backend listening on {port}");
+    let listener = tokio::net::TcpListener::bind(SocketAddr::new(
+        address,
+        port.parse()
+            .map_err(|_| anyhow!("PORT must be a number from 1 to 65535."))?,
+    ))
+    .await
+    .map_err(|e| anyhow!("Could not bind HTTP listener on port {port}: {e}"))?;
+
+    println!("CUDA-only Fahrstuhlmusik Lab backend listening on {address} port {port}");
 
     axum::serve(listener, app)
         .await
@@ -151,8 +162,33 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
+/// Where to listen: this machine only, unless `BIND_ADDRESS` says otherwise.
+/// The server speaks plain HTTP, so anything public has to sit behind
+/// something that terminates TLS.
+fn bind_address(value: Option<&str>) -> Result<IpAddr> {
+    match value.map(str::trim).filter(|value| !value.is_empty()) {
+        None => Ok(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        Some(value) => value
+            .parse()
+            .map_err(|_| anyhow!("BIND_ADDRESS must be an IP address, not '{value}'.")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn listens_on_this_machine_only_unless_told() {
+        let local = "127.0.0.1".parse::<std::net::IpAddr>().unwrap();
+        for unset in [None, Some(""), Some("  ")] {
+            assert_eq!(super::bind_address(unset).unwrap(), local);
+        }
+        assert_eq!(
+            super::bind_address(Some("0.0.0.0")).unwrap(),
+            "0.0.0.0".parse::<std::net::IpAddr>().unwrap()
+        );
+        assert!(super::bind_address(Some("localhost:80")).is_err());
+    }
+
     #[test]
     fn every_route_path_is_accepted() {
         let auth = super::ApiToken::new(Some("x".repeat(32))).unwrap();
