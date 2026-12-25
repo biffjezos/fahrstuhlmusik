@@ -53,5 +53,6 @@ RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
 ARG BUILD_NUMBER=dev
 ENV BUILD_NUMBER=$BUILD_NUMBER
 
+# Reachable through this port only with BIND_ADDRESS=0.0.0.0, behind TLS.
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
