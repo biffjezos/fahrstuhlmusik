@@ -28,6 +28,8 @@ const SHAPE_FIELDS = {
 const report = (message, bad = false) => status("transformerStatus", message, bad);
 const job = () => JSON.parse(localStorage.getItem(JOB_KEY) || "null");
 const jobPath = () => `/models/transformer/training-jobs/${encodeURIComponent(job().jobId)}`;
+// A job's checkpoint is stored as `ckpt.<job>`, one version for each step.
+const checkpointPath = (jobId, step) => `/v1/artifacts/ckpt.${encodeURIComponent(jobId)}/${step}`;
 
 let timer = null;
 let watch = 0;
@@ -77,7 +79,7 @@ async function downloadDueCheckpoint(current) {
   checkpoints += 1;
   const every = Number($("downloadEvery").value);
   if (every > 0 && checkpoints % every === 0) {
-    save(await blobRequest(`${jobPath()}/checkpoint`), `${current.model_id}-${current.job_id}-step${step}.safetensors`);
+    save(await blobRequest(checkpointPath(current.job_id, step)), `${current.model_id}-${current.job_id}-step${step}.safetensors`);
   }
 }
 
@@ -233,13 +235,16 @@ $("cancelTraining").addEventListener("click", () => attempt(async () => {
 
 $("downloadModel").addEventListener("click", () => attempt(async () => {
   const { modelId, jobId } = job();
-  const blob = await blobRequest(`/models/transformer/${encodeURIComponent(modelId)}/revisions/${encodeURIComponent(jobId)}/artifact`);
+  const version = latest?.model_version;
+  if (!version) throw new Error("This job has not finished a model.");
+  const blob = await blobRequest(`/v1/artifacts/${encodeURIComponent(modelId)}/${version}`);
   save(blob, `${modelId}-${jobId}.safetensors`);
 }));
 
 $("downloadCheckpoint").addEventListener("click", () => attempt(async () => {
   const { modelId, jobId } = job();
-  save(await blobRequest(`${jobPath()}/checkpoint`), `${modelId}-${jobId}-checkpoint.safetensors`);
+  const step = latest?.checkpoint_step;
+  save(await blobRequest(checkpointPath(jobId, step)), `${modelId}-${jobId}-checkpoint.safetensors`);
 }));
 
 // A running job takes changed settings at its next step.

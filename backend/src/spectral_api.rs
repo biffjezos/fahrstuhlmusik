@@ -17,6 +17,7 @@ use axum::{
     routing::post,
     Json, Router,
 };
+use hmmly_ml_session::SessionError;
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
@@ -36,11 +37,23 @@ pub(crate) struct TrainingSession {
 
 /// The stored Spectral model `id`, or `None` if there is no model of that name.
 fn stored(state: &AppState, id: &str) -> Result<Option<Model>> {
-    match std::fs::read(model_store::file(&state.dataset_dir, id)?) {
-        Ok(bytes) => Ok(Some(Model::load(&bytes)?.1)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
+    model_store::read(state.jobs.artifacts().as_ref(), id)?
+        .map(|bytes| Ok(Model::load(&bytes)?.1))
+        .transpose()
+}
+
+/// Store the model as its next version and drop the one before: a batch is
+/// no revision to keep.
+fn keep(state: &AppState, name: &str, bytes: &[u8]) -> Result<()> {
+    let store = state.jobs.artifacts();
+    let version = model_store::add_version(store.as_ref(), name, bytes)?;
+    if version > 1 {
+        match store.delete_version(&model_store::model_id(name)?, version - 1) {
+            Ok(()) | Err(SessionError::NotFound) => {}
+            Err(error) => return Err(error.into()),
+        }
     }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -136,13 +149,14 @@ async fn train(State(s): State<AppState>, Path(session_id): Path<String>, body: 
         }
     };
 
-    let folder = match model_store::folder(&s.dataset_dir, &session.model_id) {
-        Ok(folder) => folder,
-        Err(error) => {
-            return api_error(StatusCode::BAD_REQUEST, "INVALID_ID", format!("{error:#}"))
-        }
-    };
-    let _lease = match Lease::acquire([Claim::Card(session.card), Claim::Model(folder)]) {
+    if let Err(error) = model_store::model_id(&session.model_id) {
+        return api_error(StatusCode::BAD_REQUEST, "INVALID_ID", format!("{error:#}"));
+    }
+    let claims = [
+        Claim::Card(session.card),
+        Claim::Model(session.model_id.clone()),
+    ];
+    let _lease = match Lease::acquire(claims) {
         Ok(lease) => lease,
         Err(taken) => return cards::busy_response(taken),
     };
@@ -165,7 +179,7 @@ async fn train(State(s): State<AppState>, Path(session_id): Path<String>, body: 
     }
     if let Err(error) = model
         .save(&session.model_id)
-        .and_then(|bytes| model_store::write(&s.dataset_dir, &session.model_id, &bytes))
+        .and_then(|bytes| keep(&s, &session.model_id, &bytes))
     {
         return api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -294,8 +308,8 @@ mod tests {
             .blocking_write()
             .insert("s".to_owned(), session);
         // Another batch writes the model on card 0; card 1 is free.
-        let folder = model_store::folder(&root, "busy").unwrap();
-        let _other = Lease::acquire([Claim::Card(0), Claim::Model(folder)]).unwrap();
+        let claims = [Claim::Card(0), Claim::Model("busy".to_owned())];
+        let _other = Lease::acquire(claims).unwrap();
         let frames = Body::from(vec![0u8; 2 * 129 * 4]);
         let answer = tokio::runtime::Runtime::new().unwrap().block_on(train(
             State(state),

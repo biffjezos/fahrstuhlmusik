@@ -12,6 +12,7 @@ use crate::{
     jobs::{Kind, Run},
     model_store,
     neural_artifact::{self, safe_id},
+    training,
     training::replace,
     transformer, AppState,
 };
@@ -27,7 +28,6 @@ use fahrstuhlmusik_song::{render, stereo, wav_bytes, Report, DEFAULT_TOP_K};
 use hmmly_audio::Planar;
 use hmmly_compute_cuda::CudaRuntime;
 use hmmly_ml_audio::{
-    artifact::{self, MusicTransformer},
     codec::EncodecDecoder,
     generate::{Engine, GenerateOptions, MAX_SECONDS, MAX_TEMPERATURE, MIN_TEMPERATURE},
     model::Frame,
@@ -40,7 +40,7 @@ use std::{
     fs,
     io::{BufReader, Write},
     ops::ControlFlow,
-    path::{Path as FsPath, PathBuf},
+    path::PathBuf,
     time::{Duration, Instant},
 };
 
@@ -200,18 +200,8 @@ fn encodec_weights() -> PathBuf {
         .map_or_else(|_| "/app/encodec_48khz.safetensors".into(), PathBuf::from)
 }
 
-fn load_model(path: &FsPath) -> Result<MusicTransformer> {
-    let file = fs::File::open(path).context("Cannot open the model weights.")?;
-    Ok(artifact::load(BufReader::new(file))?)
-}
-
-fn run(
-    model_path: &FsPath,
-    card: u32,
-    options: GenerateOptions,
-    output: &mut Output,
-) -> Result<()> {
-    let model = load_model(model_path)?;
+fn run(weights: &[u8], card: u32, options: GenerateOptions, output: &mut Output) -> Result<()> {
+    let model = training::load_model(weights)?;
     let decoder = EncodecDecoder::load(BufReader::new(
         fs::File::open(encodec_weights()).context("Cannot open the EnCodec weights.")?,
     ))?;
@@ -297,20 +287,21 @@ async fn start(
         Ok(chosen) => chosen,
         Err(message) => return cards::invalid(message),
     };
-    let model_path = match model_store::file(&s.dataset_dir, &request.model_id) {
-        Ok(path) => path,
-        Err(_) => return transformer::invalid_id(),
-    };
-    let artifact = model_path.clone();
+    if model_store::model_id(&request.model_id).is_err() {
+        return transformer::invalid_id();
+    }
+    let (store, name) = (s.jobs.artifacts(), request.model_id.clone());
     let checked = tokio::task::spawn_blocking(move || {
-        let manifest = neural_artifact::validate(&artifact, None)?;
-        chosen
-            .iter()
-            .try_for_each(|card| capabilities::check_fits(card, &manifest.config, Work::Generate))
+        let weights = model_store::read(store.as_ref(), &name)?.context("No such model.")?;
+        let manifest = neural_artifact::validate(&weights, None)?;
+        chosen.iter().try_for_each(|card| {
+            capabilities::check_fits(card, &manifest.config, Work::Generate)
+        })?;
+        Ok::<_, anyhow::Error>(weights)
     })
     .await;
-    match checked {
-        Ok(Ok(())) => {}
+    let weights = match checked {
+        Ok(Ok(weights)) => weights,
         Ok(Err(error)) => {
             return api_error(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -325,7 +316,7 @@ async fn start(
                 format!("{error:#}"),
             )
         }
-    }
+    };
     let lease = match Lease::acquire([Claim::Card(card), Claim::Song]) {
         Ok(lease) => lease,
         Err(taken) => return cards::busy_response(taken),
@@ -373,7 +364,7 @@ async fn start(
     };
     tokio::task::spawn_blocking(move || {
         let _lease = lease;
-        let result = run(&model_path, card, options, &mut output);
+        let result = run(&weights, card, options, &mut output);
         let recorded = output.finish(options.seed, result);
         if let Err(error) = recorded {
             eprintln!("Cannot record the generation result: {error:#}");
@@ -456,8 +447,8 @@ mod tests {
             memory_tokens: 8,
             ..GeneratorConfig::example()
         };
-        let receipt = neural_artifact::initialize(&root, "tiny", config, 3).unwrap();
-        let model = load_model(FsPath::new(&receipt.artifact_path)).unwrap();
+        let weights = neural_artifact::initialize("tiny", config, 3).unwrap().1;
+        let model = training::load_model(weights.as_slice()).unwrap();
         let options = GenerateOptions {
             seconds: 2,
             temperature: 1.0,

@@ -41,7 +41,9 @@ Training and generation can use different machines. **Settings → Training serv
 
 Every route but `GET /health` needs `Authorization: Bearer <API_TOKEN>`. `/health` also reports the build.
 
-Training and generation runs are jobs of `hmmly-ml`'s session store, in `DATA_DIR/jobs.db`. Besides the app's own routes, `GET /v1/jobs/<job>` and `GET /v1/sessions/<session>/events` show a job and its progress; the session is `train.<job id>` or `song.<job id>`, a job `<session>.<run number>`. These two routes only read. A job that a server restart cut off shows as interrupted once the app has asked for its status.
+Training and generation runs are jobs of `hmmly-ml`'s session store, in `DATA_DIR/jobs.db`. Besides the app's own routes, `GET /v1/jobs/<job>` and `GET /v1/sessions/<session>/events` show a job and its progress; the session is `train.<job id>` or `song.<job id>`, a job `<session>.<run number>`. These two routes only read.
+
+Models, checkpoints and optimizer states are artifacts of the same store (`DATA_DIR/artifacts`), one version for each time they were written: a model under its name, a job's under `ckpt.<job id>` and `opt.<job id>` with the step as version. `GET /v1/artifacts`, `GET /v1/artifacts/<name>` (the newest version), `GET /v1/artifacts/<name>/<version>` (the file) and `DELETE /v1/artifacts/<name>` are the store's own routes. A model is written only by the app, which checks it first: `POST /models` (import), `POST /models/<name>/copy` and its jobs. A job that a server restart cut off shows as interrupted once the app has asked for its status.
 
 ## Code layout
 

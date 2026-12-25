@@ -10,7 +10,8 @@ use crate::{
     jobs::{self, Run},
     model_store,
     neural_artifact::{self, safe_id},
-    training, AppState,
+    training::{self, Checkpoints},
+    AppState,
 };
 use anyhow::{anyhow, Context, Result};
 use axum::{
@@ -24,10 +25,12 @@ use axum::{
 use hmmly_compute_cuda::CudaRuntime;
 use hmmly_ml_audio::train::{self, Data, RunEnd, TrainEngine};
 use hmmly_ml_audio_cuda::{CudaTrainer, Matmul};
+use hmmly_ml_session::ArtifactStore;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     fs,
+    io::Write,
     path::{Path as FsPath, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -50,10 +53,6 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/models/transformer/training-jobs/{job_id}/settings",
             post(update_training_settings),
-        )
-        .route(
-            "/models/transformer/training-jobs/{job_id}/checkpoint",
-            get(download_checkpoint),
         )
 }
 
@@ -141,31 +140,40 @@ async fn initialize(
     payload: std::result::Result<Json<InitializeRequest>, JsonRejection>,
 ) -> Response {
     let request = json_body!(payload);
-    match model_store::folder(&s.dataset_dir, &request.model_id) {
-        Ok(folder) if folder.exists() => {
+    let Ok(id) = model_store::model_id(&request.model_id) else {
+        return invalid_id();
+    };
+    let config = GeneratorConfig::new(request.shape);
+    let store = s.jobs.artifacts();
+    let lease = match Lease::acquire([Claim::Model(request.model_id.clone())]) {
+        Ok(lease) => lease,
+        Err(taken) => return cards::busy_response(taken),
+    };
+    match model_store::latest(store.as_ref(), &id) {
+        Ok(None) => {}
+        Ok(Some(_)) => {
             return api_error(
                 StatusCode::CONFLICT,
                 "MODEL_EXISTS",
                 "A model with this name already exists. Delete it first or choose another name.",
             )
         }
-        Ok(_) => {}
-        Err(_) => return invalid_id(),
+        Err(error) => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "TRANSFORMER_INITIALIZATION_FAILED",
+                format!("{error:#}"),
+            )
+        }
     }
-    let config = GeneratorConfig::new(request.shape);
-    let root = s.dataset_dir.clone();
-    let lease = match model_store::folder(&root, &request.model_id) {
-        Ok(folder) => match Lease::acquire([Claim::Model(folder)]) {
-            Ok(lease) => lease,
-            Err(taken) => return cards::busy_response(taken),
-        },
-        Err(_) => return invalid_id(),
-    };
     let result = tokio::task::spawn_blocking(move || {
         let _lease = lease;
         config.validate()?;
         capabilities::check_fits_any(&cards::listed(cards::detected()), &config, Work::Train)?;
-        neural_artifact::initialize(&root, &request.model_id, config, request.seed)
+        let (manifest, bytes) =
+            neural_artifact::initialize(&request.model_id, config, request.seed)?;
+        model_store::put(store.as_ref(), &id, 1, |sink| Ok(sink.write_all(&bytes)?))?;
+        Ok::<_, anyhow::Error>(json!({"manifest": manifest, "artifact_bytes": bytes.len()}))
     })
     .await;
     match result {
@@ -238,18 +246,11 @@ struct TrainingJob {
     settings: TrainingSettings,
     cards: Vec<u32>,
     dataset_lock: Arc<RwLock<()>>,
+    store: Arc<dyn ArtifactStore>,
     run: Run,
 }
 
 impl TrainingJob {
-    fn model_dir(&self) -> Result<PathBuf> {
-        model_store::folder(&self.root, &self.model_id)
-    }
-
-    fn model_file(&self) -> Result<PathBuf> {
-        model_store::file(&self.root, &self.model_id)
-    }
-
     /// Everything a status says, as of now.
     fn record(&self, state: &str, extra: Value) -> Value {
         let mut status = json!({
@@ -300,12 +301,17 @@ impl TrainingJob {
     fn train(&self, prepared: &[codec_training_data::TrainingExample]) -> Result<()> {
         let train_split = training::examples(prepared, "train")?;
         let validation = training::examples(prepared, "validation")?;
-        let (mut model, optimizer) = training::starting_point(
-            &self.model_file()?,
-            &self.directory,
-            self.resume,
-            |model, source| Ok(train::load_optimizer(model, source)?),
-        )?;
+        let checkpoints = Checkpoints {
+            store: self.store.as_ref(),
+            job: &self.job_id,
+        };
+        let weights = model_store::read(self.store.as_ref(), &self.model_id)?
+            .context("The model is no longer stored.")?;
+        let (mut model, optimizer) =
+            training::starting_point(&weights, &checkpoints, self.resume, |model, source| {
+                Ok(train::load_optimizer(model, source)?)
+            })?;
+        drop(weights);
         if model.model_id() != self.model_id {
             return Err(anyhow!(
                 "The checkpoint of this job belongs to the model '{}'.",
@@ -326,7 +332,7 @@ impl TrainingJob {
                 train: &train_split,
                 validation: &validation,
             },
-            &self.directory,
+            &checkpoints,
             || self.settings_now(),
             || self.run.cancelled(),
             |state, mut progress| {
@@ -346,22 +352,17 @@ impl TrainingJob {
         }
     }
 
-    /// Publish the finished weights as a revision and as the model's latest.
+    /// Publish the finished weights as the model's next version.
     fn publish(
         &self,
         model: &hmmly_ml_audio::artifact::MusicTransformer,
         mut outcome: Value,
     ) -> Result<()> {
-        let revision = self.model_dir()?.join("revisions").join(&self.job_id);
-        fs::create_dir_all(&revision)?;
-        let destination = revision.join("model.safetensors");
-        let latest = self.model_file()?;
-        let pending = latest.with_extension("safetensors.pending");
-        training::save_model(model, &destination)?;
-        neural_artifact::validate(&destination, Some(&self.model_id))?;
-        fs::copy(&destination, &pending)?;
-        fs::rename(&pending, &latest)?;
-        model_store::mark_trained(&self.root, &self.model_id)?;
+        let mut bytes = Vec::new();
+        model.save(&mut bytes)?;
+        neural_artifact::validate(&bytes, Some(&self.model_id))?;
+        let version = model_store::add_version(self.store.as_ref(), &self.model_id, &bytes)?;
+        training::set_field(&mut outcome, "model_version", json!(version));
         let cleanup = match remove_trained_sources(&self.dataset_lock, &self.root, &self.manifest) {
             Ok(removed) => json!({"completed": true, "removed_objects": removed}),
             Err(error) => json!({"completed": false, "error": format!("{error:#}")}),
@@ -452,17 +453,13 @@ async fn start_training(
         );
     }
     let directory = s.dataset_dir.join("training-jobs").join(&job_id);
-    let (model, artifact) = match (
-        model_store::folder(&s.dataset_dir, &request.model_id),
-        model_store::file(&s.dataset_dir, &request.model_id),
-    ) {
-        (Ok(folder), Ok(file)) => (folder, file),
-        _ => return invalid_id(),
-    };
+    if model_store::model_id(&request.model_id).is_err() {
+        return invalid_id();
+    }
     // Held to the end of the job: it writes the model, its own folder and the
     // dataset's tokens, and removes the dataset's source audio.
     let claims = request.cards.iter().copied().map(Claim::Card).chain([
-        Claim::Model(model),
+        Claim::Model(request.model_id.clone()),
         Claim::Job(directory.clone()),
         Claim::Dataset(manifest.dataset_id.clone()),
     ]);
@@ -470,8 +467,11 @@ async fn start_training(
         Ok(lease) => lease,
         Err(taken) => return cards::busy_response(taken),
     };
+    let store = s.jobs.artifacts();
+    let (models, name) = (store.clone(), request.model_id.clone());
     let checked = tokio::task::spawn_blocking(move || {
-        let manifest = neural_artifact::validate(&artifact, None)?;
+        let weights = model_store::read(models.as_ref(), &name)?.context("No such model.")?;
+        let manifest = neural_artifact::validate(&weights, None)?;
         // Examples are whole chunks with their start token.
         let chunk = codec_training_data::FRAMES_PER_CHUNK as u64;
         if u64::from(manifest.config.chunk_frames) < chunk || u64::from(manifest.config.context_frames) <= chunk {
@@ -505,7 +505,11 @@ async fn start_training(
             "Tick resume to continue this job, or leave the job ID empty.",
         );
     }
-    if request.resume && !training::can_resume(&directory) {
+    let checkpoints = Checkpoints {
+        store: store.as_ref(),
+        job: &job_id,
+    };
+    if request.resume && !matches!(checkpoints.can_resume(), Ok(true)) {
         return api_error(
             StatusCode::CONFLICT,
             "TRAINING_CHECKPOINT_NOT_FOUND",
@@ -543,6 +547,7 @@ async fn start_training(
         settings: request.settings,
         cards: request.cards,
         dataset_lock: s.dataset_lock.clone(),
+        store,
         run,
     };
     tokio::task::spawn_blocking(move || {
@@ -669,20 +674,6 @@ async fn update_training_settings(
             format!("{error:#}"),
         ),
     }
-}
-
-async fn download_checkpoint(State(s): State<AppState>, Path(job_id): Path<String>) -> Response {
-    let Some(directory) = training_dir(&s, &job_id) else {
-        return invalid_id();
-    };
-    let Some(path) = training::checkpoint_path(&directory) else {
-        return api_error(
-            StatusCode::NOT_FOUND,
-            "CHECKPOINT_NOT_FOUND",
-            "This job has no checkpoint yet.",
-        );
-    };
-    file_response(path, "application/octet-stream").await
 }
 
 #[cfg(test)]

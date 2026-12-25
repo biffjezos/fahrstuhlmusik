@@ -49,6 +49,13 @@ export async function blobRequest(path, options) {
   return (await request(path, options)).blob();
 }
 
+// The newest file of a model.
+export async function modelBlob(name, options) {
+  const path = `/v1/artifacts/${encodeURIComponent(name)}`;
+  const { version } = await request(path, options);
+  return blobRequest(`${path}/${version}`, options);
+}
+
 export function save(blob, name) {
   const url = URL.createObjectURL(blob);
   const link = Object.assign(document.createElement("a"), { href: url, download: name });

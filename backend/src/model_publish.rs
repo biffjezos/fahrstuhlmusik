@@ -20,7 +20,8 @@ pub fn run(arguments: &[String]) -> Result<String> {
 
 fn add(source: &Path, folder: &Path, part_bytes: usize) -> Result<String> {
     // The same validation as an import: a file the server would refuse is not published.
-    let id = model_store::inspect(source)?.model_id;
+    let bytes = fs::read(source).with_context(|| format!("Cannot read {}", source.display()))?;
+    let id = model_store::inspect(&bytes)?.model_id;
     let whole = format!("{id}.safetensors");
     let prefix = format!("{whole}.part");
     for entry in
@@ -78,9 +79,11 @@ mod tests {
             memory_tokens: 8,
             ..GeneratorConfig::example()
         };
-        let receipt =
-            neural_artifact::initialize(&root.join("data"), "published", config, 7).unwrap();
-        let source = Path::new(&receipt.artifact_path);
+        let bytes = neural_artifact::initialize("published", config, 7)
+            .unwrap()
+            .1;
+        let source = &root.join("model.safetensors");
+        fs::write(source, &bytes).unwrap();
 
         // Parts first, then whole: a re-publication leaves nothing of the old one.
         let third = fs::metadata(source).unwrap().len() as usize / 3;
