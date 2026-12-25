@@ -1,8 +1,8 @@
-//! EnCodec-specific, split-isolated Transformer training-example packing.
-//!
-//! FSCODEC1 stores segment-major codebook indices. This module validates the
-//! container before producing frame-major, four-codebook 2-second examples.
+//! The Transformer's training examples: a dataset's token files, cut into
+//! chunks by `hmmly-codec-tokens` and labelled with their split.
 use anyhow::{anyhow, Context, Result};
+use hmmly_codec_tokens::{chunks, Frame, SpecialTokens, TokenFile};
+use hmmly_ml_audio::model::{BOS, EOS};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -15,38 +15,18 @@ use std::{
 };
 
 pub const SCHEMA_VERSION: u32 = 1;
-pub const FRAMES_PER_CHUNK: usize = 300;
-pub const CODEBOOKS: usize = 4;
-pub const CODEBOOK_SIZE: u16 = 1024;
-pub const BOS_TOKEN: u16 = 1024;
-pub const EOS_TOKEN: u16 = 1025;
-pub const PAD_TOKEN: u16 = 1026;
-pub const MAX_HEADER_BYTES: usize = 16 * 1024 * 1024;
+/// Fills a batch; chunks contain none.
+const PAD: u16 = 1026;
+/// The model's ids for what is not audio.
+fn special_tokens() -> SpecialTokens {
+    SpecialTokens {
+        bos: BOS,
+        eos: EOS,
+        pad: PAD,
+        vocabulary_size: u32::from(PAD) + 1,
+    }
+}
 static WRITE_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-#[derive(Debug, Deserialize)]
-struct ContainerHeader {
-    format_version: u32,
-    codec_id: String,
-    codec_package: String,
-    sample_rate: u32,
-    channels: u16,
-    bandwidth_kbps: f32,
-    codebook_size: u32,
-    codebook_count: u16,
-    frame_rate: u32,
-    segment_seconds: f32,
-    overlap_fraction: f32,
-    normalization: String,
-    original_sample_count: u64,
-    segments: Vec<Segment>,
-    token_frame_count: u64,
-}
-#[derive(Debug, Deserialize)]
-struct Segment {
-    frame_count: usize,
-    scale: f64,
-}
 
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(Default))]
@@ -64,10 +44,10 @@ pub struct TrainingExample {
     pub chunk_index: u64,
     pub start_frame: u64,
     pub frame_count: usize,
-    /// [frame][codebook], including one BOS/EOS frame.
-    pub input_ids: Vec<[u16; CODEBOOKS]>,
+    /// [frame][codebook], including one BOS frame.
+    pub input_ids: Vec<Frame>,
     /// Predict next-frame codebook IDs; terminal positions are masked.
-    pub labels: Vec<[u16; CODEBOOKS]>,
+    pub labels: Vec<Frame>,
     /// 1 for real next-frame targets; 0 for terminal/padding positions.
     pub loss_mask: Vec<u8>,
     pub attention_mask: Vec<u8>,
@@ -104,101 +84,6 @@ pub struct TokenizedItemRef {
 #[derive(Debug)]
 pub struct PrepareRequest {
     pub items: Vec<TokenizedItemRef>,
-}
-
-fn parse_container(path: &Path) -> Result<(ContainerHeader, Vec<Vec<[u16; CODEBOOKS]>>)> {
-    let file = File::open(path)
-        .with_context(|| format!("Cannot open token artifact {}", path.display()))?;
-    let mut reader = BufReader::new(file);
-    let mut magic = [0u8; 8];
-    reader.read_exact(&mut magic)?;
-    if &magic != b"FSCODEC1" {
-        return Err(anyhow!("Invalid FSCODEC1 magic."));
-    }
-    let mut len = [0u8; 4];
-    reader.read_exact(&mut len)?;
-    let header_len = u32::from_le_bytes(len) as usize;
-    if header_len == 0 || header_len > MAX_HEADER_BYTES {
-        return Err(anyhow!("Invalid FSCODEC1 header length."));
-    }
-    let mut bytes = vec![0; header_len];
-    reader.read_exact(&mut bytes)?;
-    let header: ContainerHeader = serde_json::from_slice(&bytes)?;
-    if header.format_version != 1
-        || header.codec_id != "facebook/encodec_48khz"
-        || header.codec_package != crate::codec_runtime::CODEC_PACKAGE
-        || header.sample_rate != 48_000
-        || header.channels != 2
-        || header.bandwidth_kbps != 6.0
-        || header.codebook_size != u32::from(CODEBOOK_SIZE)
-        || header.codebook_count as usize != CODEBOOKS
-        || header.frame_rate != 150
-        || header.segment_seconds != 1.0
-        || header.overlap_fraction != 0.01
-        || header.normalization != "per-segment-rms-scale"
-        || header.original_sample_count == 0
-        || header.segments.is_empty()
-    {
-        return Err(anyhow!(
-            "FSCODEC1 header does not match the supported EnCodec v1 contract."
-        ));
-    }
-    let total: usize = header
-        .segments
-        .iter()
-        .try_fold(0usize, |sum, s| {
-            if s.frame_count == 0
-                || s.frame_count > u32::MAX as usize
-                || !s.scale.is_finite()
-                || s.scale <= 0.0
-            {
-                return None;
-            }
-            sum.checked_add(s.frame_count)
-        })
-        .ok_or_else(|| anyhow!("Invalid or overflowing segment metadata."))?;
-    if total as u64 != header.token_frame_count {
-        return Err(anyhow!("FSCODEC1 frame count does not match its segments."));
-    }
-    let mut segments = Vec::with_capacity(header.segments.len());
-    for segment in &header.segments {
-        let count = segment
-            .frame_count
-            .checked_mul(CODEBOOKS)
-            .and_then(|v| v.checked_mul(2))
-            .ok_or_else(|| anyhow!("Token payload size overflow."))?;
-        let mut payload = vec![0u8; count];
-        reader.read_exact(&mut payload)?;
-        let mut frames = Vec::with_capacity(segment.frame_count);
-        // FSCODEC1 payloads are serialized as [codebook, frame] C-order arrays.
-        for frame_index in 0..segment.frame_count {
-            let mut frame = [0u16; CODEBOOKS];
-            for (book, value) in frame.iter_mut().enumerate() {
-                let cursor = (book * segment.frame_count + frame_index) * 2;
-                let bytes = payload
-                    .get(cursor..cursor + 2)
-                    .and_then(|bytes| bytes.try_into().ok())
-                    .ok_or_else(|| anyhow!("Token payload is truncated."))?;
-                *value = u16::from_le_bytes(bytes);
-                if *value >= CODEBOOK_SIZE {
-                    return Err(anyhow!("Codebook index exceeds vocabulary."));
-                }
-            }
-            frames.push(frame);
-        }
-        segments.push(frames);
-    }
-    let mut trailing = [0u8; 1];
-    if reader.read(&mut trailing)? != 0 {
-        return Err(anyhow!("Unexpected trailing bytes in FSCODEC1 artifact."));
-    }
-    Ok((header, segments))
-}
-
-/// The codebook ids of a token container, segment by segment.
-#[cfg(test)]
-pub(crate) fn read_tokens(path: &Path) -> Result<Vec<Vec<[u16; CODEBOOKS]>>> {
-    Ok(parse_container(path)?.1)
 }
 
 fn conditioning(item: &crate::dataset_manifest::DatasetItem) -> Result<BTreeMap<String, Value>> {
@@ -283,87 +168,40 @@ pub fn prepare(
                 item.item_id
             ));
         }
-        let (header, segments) = parse_container(&token_path)?;
-        let mut flat = Vec::with_capacity(header.token_frame_count as usize);
-        let mut boundaries = Vec::with_capacity(segments.len());
-        let mut scales = Vec::with_capacity(segments.len());
-        let mut offset = 0u32;
-        for (segment, metadata) in segments.iter().zip(header.segments.iter()) {
-            boundaries.push(offset);
-            scales.push(metadata.scale);
-            offset = offset
-                .checked_add(segment.len() as u32)
-                .ok_or_else(|| anyhow!("Frame offset overflow."))?;
-            flat.extend_from_slice(segment);
-        }
+        let file = File::open(&token_path)
+            .with_context(|| format!("Cannot open token file {}", token_path.display()))?;
+        let file = TokenFile::read(BufReader::new(file))?;
         let condition = conditioning(item)?;
-        let total_frames = flat.len();
-        for (chunk_index, chunk) in flat.chunks(FRAMES_PER_CHUNK).enumerate() {
-            let start = chunk_index * FRAMES_PER_CHUNK;
-            let final_chunk = start + chunk.len() == total_frames;
-            let mut input_ids = Vec::with_capacity(chunk.len() + 1);
-            let mut labels = Vec::with_capacity(chunk.len() + 1);
-            // Next-frame prediction within the chunk only; the final frame's
-            // next target is EOS, retained as an explicit supervised target.
-            let mut loss_mask = vec![1u8; chunk.len()];
-            loss_mask.push(0);
-            let attention_mask = vec![1u8; chunk.len() + 1];
-            input_ids.push([BOS_TOKEN; CODEBOOKS]);
-            input_ids.extend_from_slice(chunk);
-            labels.extend_from_slice(chunk);
-            labels.push([EOS_TOKEN; CODEBOOKS]);
-            let chunk_end = start + chunk.len();
-            let overlapping: Vec<_> = segments
-                .iter()
-                .zip(&boundaries)
-                .zip(&scales)
-                .filter(|((segment, &first), _)| {
-                    let first = first as usize;
-                    first + segment.len() > start && first < chunk_end
-                })
-                .collect();
-            let local_boundaries = overlapping
-                .iter()
-                .map(|((_, &first), _)| (first as usize).saturating_sub(start) as u32)
-                .collect();
-            let segment_start_frames = overlapping
-                .iter()
-                .map(|((_, &first), _)| u64::from(first))
-                .collect();
-            let segment_frame_counts = overlapping
-                .iter()
-                .map(|((segment, _), _)| segment.len() as u32)
-                .collect();
-            let local_scales = overlapping.iter().map(|(_, &scale)| scale).collect();
+        for chunk in chunks(&file, special_tokens())? {
+            frame_total = frame_total.saturating_add(chunk.frame_count as u64);
             examples.push(TrainingExample {
                 schema_version: SCHEMA_VERSION,
                 architecture_id: hmmly_ml_audio::config::ARCHITECTURE_ID,
                 codec_id: "facebook/encodec_48khz",
                 codec_format_version: 1,
-                pad_token_id: PAD_TOKEN,
+                pad_token_id: PAD,
                 dataset_id: manifest.dataset_id.clone(),
                 item_id: item.item_id.clone(),
                 split: split.clone(),
                 source_sha256: item.audio_sha256.clone(),
                 token_sha256: reference.token_sha256.clone(),
-                chunk_index: chunk_index as u64,
-                start_frame: start as u64,
-                frame_count: chunk.len(),
-                input_ids,
-                labels,
-                loss_mask,
-                attention_mask,
-                segment_boundaries: local_boundaries,
-                segment_start_frames,
-                segment_frame_counts,
-                segment_scales: local_scales,
+                chunk_index: chunk.index,
+                start_frame: chunk.start_frame,
+                frame_count: chunk.frame_count,
+                input_ids: chunk.input_ids,
+                labels: chunk.labels,
+                loss_mask: chunk.loss_mask,
+                attention_mask: chunk.attention_mask,
+                segment_boundaries: chunk.segment_boundaries,
+                segment_start_frames: chunk.segment_start_frames,
+                segment_frame_counts: chunk.segment_frame_counts,
+                segment_scales: chunk.segment_scales,
                 conditioning: condition.clone(),
-                memory_update_before: chunk_index > 0,
-                memory_update_after: !final_chunk,
-                is_final_chunk: final_chunk,
+                memory_update_before: chunk.index > 0,
+                memory_update_after: !chunk.is_final,
+                is_final_chunk: chunk.is_final,
             });
         }
-        frame_total = frame_total.saturating_add(total_frames as u64);
     }
     if !refs.is_empty() {
         return Err(anyhow!(
@@ -446,37 +284,13 @@ fn hex_digest(path: &Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn special_tokens_are_outside_codec_vocabulary() {
-        assert_eq!(BOS_TOKEN, 1024);
-        assert_eq!(EOS_TOKEN, 1025);
-        assert_eq!(PAD_TOKEN, 1026);
-    }
 
     #[test]
-    fn parses_fscodec_codebook_major_payload_into_frame_major_tokens() {
-        let path = std::env::temp_dir().join(format!("fscodec-order-{}.fsc", std::process::id()));
-        let header = serde_json::json!({
-            "format_version":1,"codec_id":"facebook/encodec_48khz","codec_package":"hmmly-ml",
-            "sample_rate":48000,"channels":2,"bandwidth_kbps":6.0,"codebook_size":1024,
-            "codebook_count":4,"frame_rate":150,"segment_seconds":1.0,"overlap_fraction":0.01,
-            "normalization":"per-segment-rms-scale","original_sample_count":640,
-            "segments":[{"frame_count":2,"scale":1.0}],"token_frame_count":2
-        });
-        let encoded = serde_json::to_vec(&header).unwrap();
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(b"FSCODEC1");
-        bytes.extend_from_slice(&(encoded.len() as u32).to_le_bytes());
-        bytes.extend_from_slice(&encoded);
-        // Codebook-major values: book0=[0,1], book1=[10,11], ...
-        for book in 0..4u16 {
-            for frame in 0..2u16 {
-                bytes.extend_from_slice(&(book * 10 + frame).to_le_bytes());
-            }
+    fn special_tokens_are_outside_codec_vocabulary() {
+        let tokens = special_tokens();
+        for id in [tokens.bos, tokens.eos, tokens.pad] {
+            assert!(id >= hmmly_codec_tokens::CODEBOOK_SIZE);
+            assert!(u32::from(id) < tokens.vocabulary_size);
         }
-        fs::write(&path, bytes).unwrap();
-        let (_, segments) = parse_container(&path).unwrap();
-        assert_eq!(segments[0], vec![[0, 10, 20, 30], [1, 11, 21, 31]]);
-        let _ = fs::remove_file(path);
     }
 }

@@ -531,7 +531,7 @@ async fn start_training(
         let weights = model_store::read(models.as_ref(), &name)?.context("No such model.")?;
         let config = model_store::transformer(&weights)?.1;
         // Examples are whole chunks with their start token.
-        let chunk = codec_training_data::FRAMES_PER_CHUNK as u64;
+        let chunk = hmmly_codec_tokens::FRAMES_PER_CHUNK as u64;
         if (config.chunk_frames as u64) < chunk || config.context_frames as u64 <= chunk {
             return Err(anyhow!("Training needs chunk_frames of at least {chunk} and more context_frames than that."));
         }

@@ -1,6 +1,6 @@
 //! EnCodec 48 kHz stereo tokenization: `hmmly-audio` cuts the audio into
 //! segments, `hmmly-ml`'s encoder turns each into codebook ids, and they are
-//! stored in the app's FSCODEC1 token container.
+//! stored as `hmmly-codec-tokens` files.
 use crate::{
     audio_decode::decode_to_float_wav,
     audio_preprocess,
@@ -10,86 +10,21 @@ use crate::{
 };
 use anyhow::{anyhow, Context, Result};
 use hmmly_audio::{
-    encodec::{Frame as Segment, Framer},
+    encodec::{self, Framer},
     Planar,
 };
+use hmmly_codec_tokens::{Segment, TokenFile};
 use hmmly_ml_audio::{codec::EncodecEncoder, model::Frame};
 use serde::Serialize;
 use std::cell::OnceCell;
 use std::{
     fs,
-    io::{BufReader, Write},
+    io::{BufReader, BufWriter},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
 
 static WORKER_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-pub const CODEC_ID: &str = "facebook/encodec_48khz";
-pub const CODEC_FORMAT_VERSION: u32 = 1;
-pub const TARGET_BANDWIDTH_KBPS: f32 = 6.0;
-pub const CODEC_SAMPLE_RATE: u32 = 48_000;
-pub const CODEC_CHANNELS: u16 = 2;
-pub const CODEBOOK_SIZE: u32 = 1_024;
-pub const CODEBOOK_COUNT: u16 = 4;
-pub const CODE_FRAME_RATE: u32 = 150;
-pub const CODEC_PACKAGE: &str = "hmmly-ml";
-
-#[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct CodecSpec {
-    pub codec_id: &'static str,
-    pub format_version: u32,
-    pub package: &'static str,
-    pub sample_rate: u32,
-    pub channels: u16,
-    pub target_bandwidth_kbps: f32,
-    pub codebook_size: u32,
-    pub codebook_count: u16,
-    pub frame_rate: u32,
-    pub segment_seconds: f32,
-    pub overlap_fraction: f32,
-    pub normalization: &'static str,
-}
-
-impl Default for CodecSpec {
-    fn default() -> Self {
-        Self {
-            codec_id: CODEC_ID,
-            format_version: CODEC_FORMAT_VERSION,
-            package: CODEC_PACKAGE,
-            sample_rate: CODEC_SAMPLE_RATE,
-            channels: CODEC_CHANNELS,
-            target_bandwidth_kbps: TARGET_BANDWIDTH_KBPS,
-            codebook_size: CODEBOOK_SIZE,
-            codebook_count: CODEBOOK_COUNT,
-            frame_rate: CODE_FRAME_RATE,
-            segment_seconds: 1.0,
-            overlap_fraction: 0.01,
-            normalization: "per-segment-rms-scale",
-        }
-    }
-}
-
-impl CodecSpec {
-    pub fn validate(&self) -> Result<()> {
-        if self.codec_id != CODEC_ID
-            || self.format_version != CODEC_FORMAT_VERSION
-            || self.package != CODEC_PACKAGE
-            || self.sample_rate != CODEC_SAMPLE_RATE
-            || self.channels != CODEC_CHANNELS
-            || self.target_bandwidth_kbps != TARGET_BANDWIDTH_KBPS
-            || self.codebook_size != CODEBOOK_SIZE
-            || self.codebook_count != CODEBOOK_COUNT
-            || self.frame_rate != CODE_FRAME_RATE
-            || self.segment_seconds != 1.0
-            || self.overlap_fraction != 0.01
-            || self.normalization != "per-segment-rms-scale"
-        {
-            return Err(anyhow!("Unsupported EnCodec configuration; token artifacts require the pinned 48 kHz stereo 6 kbps format."));
-        }
-        Ok(())
-    }
-}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TokenizedAudioReceipt {
@@ -97,7 +32,6 @@ pub struct TokenizedAudioReceipt {
     pub source_sha256: String,
     pub codec_input_sha256: String,
     pub preprocessing_version: String,
-    pub codec: CodecSpec,
     pub segment_count: usize,
     pub token_frame_count: u64,
     pub audio_sample_count: u64,
@@ -112,45 +46,38 @@ struct Encoded {
     audio_sample_count: u64,
 }
 
-/// Write the token container for a 48 kHz stereo float WAV. The audio is read
-/// a second at a time.
+/// Write the token file for a 48 kHz stereo float WAV. The audio is read a
+/// second at a time.
 fn write_container(
     input: &Path,
     output: &Path,
-    spec: &CodecSpec,
     encode: &impl Fn(&Planar) -> Result<Vec<Frame>>,
 ) -> Result<Encoded> {
     let mut reader = hound::WavReader::new(BufReader::new(fs::File::open(input)?))?;
     let wav = reader.spec();
-    if wav.sample_rate != CODEC_SAMPLE_RATE
-        || wav.channels != CODEC_CHANNELS
+    if wav.sample_rate != encodec::SAMPLE_RATE
+        || wav.channels != 2
         || wav.sample_format != hound::SampleFormat::Float
     {
         return Err(anyhow!("Codec input must be 48 kHz stereo float."));
     }
-    let mut segments = Vec::new();
-    let mut payload = Vec::new();
-    let mut samples = 0u64;
-    let mut frames = 0u64;
-    let mut add = |segment: Segment| -> Result<()> {
-        let codes = encode(&segment.samples)?;
-        // FSCODEC1 stores each segment as a [codebook, frame] array.
-        for book in 0..usize::from(CODEBOOK_COUNT) {
-            payload.extend(
-                codes
-                    .iter()
-                    .flat_map(|frame| frame.get(book).copied().unwrap_or_default().to_le_bytes()),
-            );
-        }
-        frames += codes.len() as u64;
-        segments.push(serde_json::json!({"frame_count": codes.len(), "scale": segment.scale}));
+    let mut tokens = TokenFile {
+        sample_count: 0,
+        segments: Vec::new(),
+    };
+    let mut add = |segment: encodec::Frame| -> Result<()> {
+        tokens.segments.push(Segment {
+            scale: f64::from(segment.scale),
+            frames: encode(&segment.samples)?,
+        });
         Ok(())
     };
     let mut framer = Framer::new();
     let mut source = reader.samples::<f32>();
+    let mut samples = 0u64;
     loop {
         let mut channels = [Vec::new(), Vec::new()];
-        while channels[0].len() < CODEC_SAMPLE_RATE as usize {
+        while channels[0].len() < encodec::SEGMENT {
             let Some(left) = source.next() else { break };
             let right = source
                 .next()
@@ -169,27 +96,13 @@ fn write_container(
     for segment in framer.finish() {
         add(segment)?;
     }
-    if segments.is_empty() {
-        return Err(anyhow!("Codec input is empty."));
-    }
-    let segment_count = segments.len();
-    let header = serde_json::to_vec(&serde_json::json!({
-        "format_version": spec.format_version, "codec_id": spec.codec_id, "codec_package": spec.package,
-        "sample_rate": spec.sample_rate, "channels": spec.channels, "bandwidth_kbps": spec.target_bandwidth_kbps,
-        "codebook_size": spec.codebook_size, "codebook_count": spec.codebook_count, "frame_rate": spec.frame_rate,
-        "segment_seconds": spec.segment_seconds, "overlap_fraction": spec.overlap_fraction,
-        "normalization": spec.normalization, "original_sample_count": samples,
-        "segments": segments, "token_frame_count": frames,
-    }))?;
-    let mut file = fs::File::create_new(output)?;
-    file.write_all(b"FSCODEC1")?;
-    file.write_all(&u32::try_from(header.len())?.to_le_bytes())?;
-    file.write_all(&header)?;
-    file.write_all(&payload)?;
-    file.sync_all()?;
+    tokens.sample_count = samples;
+    let mut file = BufWriter::new(fs::File::create_new(output)?);
+    tokens.write(&mut file)?;
+    file.into_inner()?.sync_all()?;
     Ok(Encoded {
-        segment_count,
-        token_frame_count: frames,
+        segment_count: tokens.segments.len(),
+        token_frame_count: tokens.segments.iter().map(|s| s.frames.len() as u64).sum(),
         audio_sample_count: samples,
     })
 }
@@ -214,14 +127,12 @@ fn tokenize_item(
     codec_input_path: &Path,
     encoder: &Encoder<'_>,
 ) -> Result<TokenizedAudioReceipt> {
-    let spec = CodecSpec::default();
-    spec.validate()?;
     let staging = root.join("codec-staging");
     fs::create_dir_all(&staging)?;
     let nonce = WORKER_COUNTER.fetch_add(1, Ordering::Relaxed);
     let temporary = staging.join(format!("encodec-{}-{nonce}.fsc", std::process::id()));
 
-    let encoded = write_container(codec_input_path, &temporary, &spec, &|audio| {
+    let encoded = write_container(codec_input_path, &temporary, &|audio| {
         encoder.encode_segment(audio)
     });
     let encoded = match encoded {
@@ -240,9 +151,8 @@ fn tokenize_item(
         }
     };
     let object_key = format!(
-        "codec-tokens/{}/encodec-48khz-6kbps-v{}/{}/{}.fsc",
+        "codec-tokens/{}/encodec-48khz-6kbps-v1/{}/{}.fsc",
         dataset_id,
-        CODEC_FORMAT_VERSION,
         &token_digest[..2],
         token_digest
     );
@@ -263,7 +173,6 @@ fn tokenize_item(
         source_sha256: source_digest.to_owned(),
         codec_input_sha256: codec_input_digest.to_owned(),
         preprocessing_version: audio_preprocess::CODEC_INPUT_VERSION.to_owned(),
-        codec: spec,
         segment_count: encoded.segment_count,
         token_frame_count: encoded.token_frame_count,
         audio_sample_count: encoded.audio_sample_count,
@@ -411,7 +320,7 @@ mod tests {
         }
         writer.finalize().unwrap();
         let output = root.join("tokens.fsc");
-        let encoded = write_container(&input, &output, &CodecSpec::default(), &|audio| {
+        let encoded = write_container(&input, &output, &|audio| {
             Ok((0..audio.frames().div_ceil(320))
                 .map(|i| [i as u16, 1, 2, 3])
                 .collect())
@@ -423,7 +332,8 @@ mod tests {
             (2, 50_000)
         );
         assert_eq!(encoded.token_frame_count, 150 + 8);
-        let segments = crate::codec_training_data::read_tokens(&output).unwrap();
+        let tokens = TokenFile::read(fs::File::open(&output).unwrap()).unwrap();
+        let segments: Vec<_> = tokens.segments.into_iter().map(|s| s.frames).collect();
         assert_eq!(segments.iter().map(Vec::len).collect::<Vec<_>>(), [150, 8]);
         assert_eq!(segments[1][7], [7, 1, 2, 3]);
         fs::remove_dir_all(root).unwrap();
@@ -451,23 +361,5 @@ mod tests {
             assert!(stored_tokens(&root, &receipt, "a").is_none());
         }
         fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn selected_encodec_spec_is_versioned_and_consistent() {
-        let spec = CodecSpec::default();
-        assert!(spec.validate().is_ok());
-        assert_eq!(spec.codebook_count, 4);
-        assert_eq!(spec.codebook_size, 1_024);
-        assert_eq!(spec.frame_rate, 150);
-    }
-
-    #[test]
-    fn codec_spec_rejects_unversioned_or_modified_layouts() {
-        let spec = CodecSpec {
-            codebook_count: 8,
-            ..CodecSpec::default()
-        };
-        assert!(spec.validate().is_err());
     }
 }
