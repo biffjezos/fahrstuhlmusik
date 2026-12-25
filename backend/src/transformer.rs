@@ -6,7 +6,6 @@ use crate::{
     codec_runtime, codec_training_data,
     compute::{self, Backend, Device},
     dataset_ingest,
-    dataset_manifest::DatasetManifest,
     http::api_error,
     jobs::{self, Run},
     model_store,
@@ -24,6 +23,7 @@ use axum::{
     Json, Router,
 };
 use hmmly_compute_cuda::CudaRuntime;
+use hmmly_dataset::DatasetManifest;
 use hmmly_ml_audio::train::{self, CpuTrainer, Data, RunEnd, TrainEngine};
 use hmmly_ml_audio::{
     artifact::MusicTransformer,

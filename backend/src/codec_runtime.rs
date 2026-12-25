@@ -6,7 +6,6 @@ use crate::{
     audio_preprocess,
     codec_training_data::TokenizedItemRef,
     compute::{Backend, Device, Encoder},
-    dataset_manifest::DatasetManifest,
 };
 use anyhow::{anyhow, Context, Result};
 use hmmly_audio::{
@@ -14,6 +13,7 @@ use hmmly_audio::{
     Planar,
 };
 use hmmly_codec_tokens::{Segment, TokenFile};
+use hmmly_dataset::DatasetManifest;
 use hmmly_ml_audio::{codec::EncodecEncoder, model::Frame};
 use serde::Serialize;
 use std::cell::OnceCell;

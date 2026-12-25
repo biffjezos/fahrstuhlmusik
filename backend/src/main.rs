@@ -7,7 +7,6 @@ mod codec_runtime;
 mod codec_training_data;
 mod compute;
 mod dataset_ingest;
-mod dataset_manifest;
 mod generation;
 mod gpu_check;
 mod model_publish;

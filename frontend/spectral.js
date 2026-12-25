@@ -1,5 +1,5 @@
 // The Spectral model: read recordings in the browser, train and generate.
-import init, { spectrogram } from "./pkg/audio_preprocessor.js";
+import init, { spectral_frames as spectralInput } from "./pkg/audio_preprocessor.js";
 import { request } from "./http.js?v=dev";
 import { $, emit, on, status } from "./ui.js?v=dev";
 import { getSettings } from "./settings.js?v=dev";
@@ -12,16 +12,10 @@ let training = false;
 
 async function spectralFrames(file, context, { sampleRate, fftSize }) {
   const decoded = await context.decodeAudioData(await file.arrayBuffer());
-  const mono = new Float32Array(decoded.length);
-  for (let c = 0; c < decoded.numberOfChannels; c++) {
-    const channel = decoded.getChannelData(c);
-    for (let i = 0; i < channel.length; i++) mono[i] += channel[i] / decoded.numberOfChannels;
-  }
-  // The context resamples while decoding; only the step down is left.
-  const ratio = context.sampleRate / sampleRate;
-  const resampled = new Float32Array(Math.floor(mono.length / ratio));
-  for (let i = 0; i < resampled.length; i++) resampled[i] = mono[Math.floor(i * ratio)] || 0;
-  return spectrogram(resampled, fftSize, fftSize / 4, MAX_FRAMES_PER_FILE).map((value) => Math.log1p(value));
+  const planar = new Float32Array(decoded.length * decoded.numberOfChannels);
+  for (let c = 0; c < decoded.numberOfChannels; c++) planar.set(decoded.getChannelData(c), c * decoded.length);
+  // The context resamples while decoding; the library takes the step down.
+  return spectralInput(planar, decoded.numberOfChannels, context.sampleRate, sampleRate, fftSize, fftSize / 4, MAX_FRAMES_PER_FILE);
 }
 
 // All recordings' frames in one array.

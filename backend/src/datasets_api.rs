@@ -1,10 +1,5 @@
 //! Dataset routes.
-use crate::{
-    claims, dataset_ingest,
-    dataset_manifest::{self, DatasetManifest},
-    http::api_error,
-    AppState,
-};
+use crate::{claims, dataset_ingest, http::api_error, AppState};
 use axum::{
     body::{to_bytes, Body},
     extract::{rejection::JsonRejection, Path, State},
@@ -13,6 +8,7 @@ use axum::{
     routing::{delete, get, post, put},
     Json, Router,
 };
+use hmmly_dataset::DatasetManifest;
 use serde::Deserialize;
 use std::sync::Arc;
 
@@ -59,7 +55,7 @@ pub(crate) struct ParseFilenameMetadataRequest {
 pub(crate) struct ParseFilenameMetadataItem {
     item_id: String,
     filename: String,
-    kind: dataset_manifest::FilenameKind,
+    kind: hmmly_dataset::FilenameKind,
 }
 #[derive(Deserialize)]
 pub(crate) struct AssignDatasetSplitsRequest {
@@ -83,11 +79,19 @@ async fn validate_dataset_manifest(
     // Submitting more tracks for an existing dataset adds them to it.
     if let Ok(stored) = dataset_ingest::load_manifest(&s.dataset_dir, &manifest.dataset_id).await {
         if let Err(error) = manifest.add_stored_items(stored) {
-            return api_error(StatusCode::CONFLICT, "DATASET_ITEM_CONFLICT", error);
+            return api_error(
+                StatusCode::CONFLICT,
+                "DATASET_ITEM_CONFLICT",
+                error.to_string(),
+            );
         }
     }
     if let Err(error) = manifest.validate() {
-        return api_error(StatusCode::BAD_REQUEST, "INVALID_DATASET_MANIFEST", error);
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_DATASET_MANIFEST",
+            error.to_string(),
+        );
     }
     if let Err(error) = dataset_ingest::save_manifest(&s.dataset_dir, &manifest).await {
         return api_error(
@@ -104,9 +108,9 @@ async fn validate_dataset_manifest(
     for item in &manifest.items {
         total_duration_ms = total_duration_ms.saturating_add(item.duration_ms);
         match item.split {
-            dataset_manifest::DatasetSplit::Train => train_items += 1,
-            dataset_manifest::DatasetSplit::Validation => validation_items += 1,
-            dataset_manifest::DatasetSplit::Test => test_items += 1,
+            hmmly_dataset::DatasetSplit::Train => train_items += 1,
+            hmmly_dataset::DatasetSplit::Validation => validation_items += 1,
+            hmmly_dataset::DatasetSplit::Test => test_items += 1,
         }
     }
 
@@ -179,7 +183,7 @@ async fn parse_dataset_filenames(
                 )
             }
         };
-        let parsed = match dataset_manifest::parse_filename_metadata(&entry.filename, entry.kind) {
+        let parsed = match hmmly_dataset::parse_filename_metadata(&entry.filename, entry.kind) {
             Ok(value) => value,
             Err(error) => {
                 return api_error(
@@ -198,7 +202,7 @@ async fn parse_dataset_filenames(
         return api_error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "UPDATED_MANIFEST_INVALID",
-            error,
+            error.to_string(),
         );
     }
     if let Err(error) = dataset_ingest::save_manifest(&s.dataset_dir, &manifest).await {
@@ -248,7 +252,7 @@ async fn assign_dataset_splits(
     let test_ratio = request.test_ratio;
     let assignment = tokio::task::spawn_blocking(move || {
         let _guard = guard;
-        dataset_manifest::assign_splits(
+        hmmly_dataset::assign_splits(
             &mut manifest.items,
             &seed,
             train_ratio,
@@ -261,9 +265,9 @@ async fn assign_dataset_splits(
         let mut counts = [0usize; 3];
         for item in &manifest.items {
             match item.split {
-                dataset_manifest::DatasetSplit::Train => counts[0] += 1,
-                dataset_manifest::DatasetSplit::Validation => counts[1] += 1,
-                dataset_manifest::DatasetSplit::Test => counts[2] += 1,
+                hmmly_dataset::DatasetSplit::Train => counts[0] += 1,
+                hmmly_dataset::DatasetSplit::Validation => counts[1] += 1,
+                hmmly_dataset::DatasetSplit::Test => counts[2] += 1,
             }
         }
         Ok::<_, String>((manifest, counts))
