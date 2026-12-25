@@ -1,6 +1,6 @@
 //! What this machine can run: its cards, their memory and load, and whether a
 //! model fits.
-use crate::cards::{self, Card};
+use crate::compute::{self, Backend, Card, Offer};
 use anyhow::{anyhow, Result};
 use hmmly_ml_audio::{config::GeneratorConfig, memory};
 use serde::Serialize;
@@ -17,8 +17,17 @@ pub struct ReportedCard {
 }
 
 #[derive(Debug, Serialize)]
+pub struct ReportedBackend {
+    backend: Backend,
+    name: &'static str,
+    /// Why it cannot be used.
+    reason: Option<String>,
+    cards: Vec<ReportedCard>,
+}
+
+#[derive(Debug, Serialize)]
 pub struct Capabilities {
-    pub cards: Vec<ReportedCard>,
+    pub backends: Vec<ReportedBackend>,
     pub note: &'static str,
 }
 
@@ -111,15 +120,25 @@ pub(crate) fn check_fits_any(cards: &[Card], config: &GeneratorConfig, work: Wor
     refusal
 }
 
-pub fn report() -> Capabilities {
-    Capabilities {
-        cards: cards::listed(cards::detected())
-            .into_iter()
+fn reported(offer: &Offer) -> ReportedBackend {
+    ReportedBackend {
+        backend: offer.backend,
+        name: offer.name,
+        reason: offer.reason.clone(),
+        cards: offer
+            .cards
+            .iter()
             .map(|card| ReportedCard {
                 usable_memory_bytes: card.memory_total_bytes.map(usable),
-                card,
+                card: card.clone(),
             })
             .collect(),
+    }
+}
+
+pub fn report() -> Capabilities {
+    Capabilities {
+        backends: compute::offers().iter().map(reported).collect(),
         note: "Memory figures are estimates and have not been measured on this hardware.",
     }
 }

@@ -2,8 +2,8 @@
 //! little-endian `f32`, one frame after the other.
 
 use crate::{
-    cards,
     claims::{self, Claim, Lease},
+    compute::{self, Backend},
     http::{api_error, MAX_BODY_BYTES},
     model_store, AppState,
 };
@@ -16,37 +16,13 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use hmmly_compute_cuda::CudaRuntime;
-use hmmly_ml_audio::spectral::{Engine as _, Frames, Model, Preprocessing, SAMPLE_RATE};
-use hmmly_ml_audio_cuda::SpectralEngine;
+use hmmly_ml_audio::spectral::{Frames, Model, Preprocessing, SAMPLE_RATE};
 use hmmly_ml_session::SessionError;
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::HashMap,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
-    },
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
 };
-
-/// One engine for each card a request has chosen, built on first use.
-#[derive(Default)]
-pub(crate) struct GpuEngines(Mutex<HashMap<u32, Arc<SpectralEngine>>>);
-
-impl GpuEngines {
-    fn on(&self, card: u32) -> Result<Arc<SpectralEngine>> {
-        let mut engines = self
-            .0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(engine) = engines.get(&card) {
-            return Ok(engine.clone());
-        }
-        let engine = Arc::new(SpectralEngine::new(&CudaRuntime::new(card)?)?);
-        engines.insert(card, engine.clone());
-        Ok(engine)
-    }
-}
 
 /// Sets the flag when the request is dropped, which is when its client has
 /// gone: the card stops at its next launch.
@@ -75,6 +51,7 @@ async fn blocking(work: impl FnOnce() -> Response + Send + 'static) -> Response 
 struct CreateTrainingSessionRequest {
     model_id: String,
     /// The card that trains.
+    backend: Backend,
     card: u32,
     preprocessing: serde_json::Value,
 }
@@ -83,6 +60,7 @@ struct CreateTrainingSessionRequest {
 pub(crate) struct TrainingSession {
     preprocessing: Preprocessing,
     model_id: String,
+    backend: Backend,
     card: u32,
 }
 
@@ -111,6 +89,7 @@ fn keep(state: &AppState, name: &str, bytes: &[u8]) -> Result<()> {
 struct GenerateRequest {
     model_id: String,
     /// The card that generates.
+    backend: Backend,
     card: u32,
     seconds: Option<f32>,
     temperature: Option<f32>,
@@ -133,8 +112,8 @@ async fn create_training_session(
             return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}"))
         }
     };
-    if let Err(message) = cards::chosen(cards::detected(), &[request.card]) {
-        return cards::invalid(message);
+    if let Err(message) = compute::chosen(compute::offers(), request.backend, &[request.card]) {
+        return compute::invalid(message);
     }
     let invalid =
         |error: String| api_error(StatusCode::BAD_REQUEST, "INVALID_PREPROCESSING", error);
@@ -160,6 +139,7 @@ async fn create_training_session(
     let session = TrainingSession {
         preprocessing,
         model_id: request.model_id,
+        backend: request.backend,
         card: request.card,
     };
     s.training_sessions
@@ -206,7 +186,7 @@ async fn train(State(s): State<AppState>, Path(session_id): Path<String>, body: 
         return api_error(StatusCode::BAD_REQUEST, "INVALID_ID", format!("{error:#}"));
     }
     let claims = [
-        Claim::Card(session.card),
+        Claim::on(session.backend, session.card),
         Claim::Model(session.model_id.clone()),
     ];
     let lease = match Lease::acquire(claims) {
@@ -222,7 +202,7 @@ async fn train(State(s): State<AppState>, Path(session_id): Path<String>, body: 
 
 /// Learn one batch and store the model. The caller holds the claims.
 fn train_batch(s: &AppState, session: &TrainingSession, frames: &Frames) -> Response {
-    let engine = match s.spectral_engines.on(session.card) {
+    let engine = match s.spectral_engines.on(session.backend, session.card) {
         Ok(engine) => engine,
         Err(error) => return engine_failed(error),
     };
@@ -236,7 +216,7 @@ fn train_batch(s: &AppState, session: &TrainingSession, frames: &Frames) -> Resp
             return api_error(StatusCode::CONFLICT, "MODEL_UNUSABLE", format!("{error:#}"))
         }
     };
-    if let Err(error) = pollster::block_on(engine.train(&mut model, frames)) {
+    if let Err(error) = engine.train(&mut model, frames) {
         return api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "MODEL_TRAINING_FAILED",
@@ -293,8 +273,8 @@ async fn generate(
         }
     };
 
-    if let Err(message) = cards::chosen(cards::detected(), &[req.card]) {
-        return cards::invalid(message);
+    if let Err(message) = compute::chosen(compute::offers(), req.backend, &[req.card]) {
+        return compute::invalid(message);
     }
 
     let model = match stored(&s, &req.model_id) {
@@ -314,7 +294,7 @@ async fn generate(
     let seconds = req.seconds.unwrap_or(12.0).clamp(2.0, 600.0);
     let temperature = req.temperature.unwrap_or(0.8).clamp(0.1, 2.0);
 
-    let lease = match Lease::acquire([Claim::Card(req.card)]) {
+    let lease = match Lease::acquire([Claim::on(req.backend, req.card)]) {
         Ok(lease) => lease,
         Err(taken) => return claims::busy_response(taken),
     };
@@ -322,11 +302,11 @@ async fn generate(
     let cancelled = cancel.0.clone();
     blocking(move || {
         let _lease = lease;
-        let engine = match s.spectral_engines.on(req.card) {
+        let engine = match s.spectral_engines.on(req.backend, req.card) {
             Ok(engine) => engine,
             Err(error) => return engine_failed(error),
         };
-        match pollster::block_on(engine.generate(&model, seconds, temperature, &cancelled)) {
+        match engine.generate(&model, seconds, temperature, &cancelled) {
             Ok(audio) => wav_response(&audio),
             Err(error) => api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -387,6 +367,7 @@ mod tests {
                 hop_size: 64,
             },
             model_id: "busy".to_owned(),
+            backend: Backend::Cuda,
             card: 1,
         };
         state

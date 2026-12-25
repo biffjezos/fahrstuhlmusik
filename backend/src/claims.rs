@@ -1,6 +1,6 @@
 //! Who is using what. A [`Lease`] holds cards together with what their user
 //! writes, so that no two users write the same files.
-use crate::http::api_error;
+use crate::{compute::Backend, http::api_error};
 use axum::{http::StatusCode, response::Response};
 use std::{
     collections::HashSet,
@@ -11,8 +11,12 @@ use std::{
 /// What one holder at a time may use or write.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Claim {
+    /// A CUDA card.
     Card(u32),
-    /// Excludes every single card: the GPU check and deleting a model.
+    /// Vulkan's card, which may be any of the CUDA ones.
+    Wgpu,
+    Cpu,
+    /// Excludes all of the above: the GPU check and deleting a model.
     EveryCard,
     /// A model's folder.
     Model(String),
@@ -25,11 +29,26 @@ pub(crate) enum Claim {
 }
 
 impl Claim {
+    /// The claim that using `card` of `backend` takes.
+    pub(crate) fn on(backend: Backend, card: u32) -> Self {
+        match backend {
+            Backend::Cuda => Self::Card(card),
+            Backend::Wgpu => Self::Wgpu,
+            Backend::Cpu => Self::Cpu,
+        }
+    }
+
+    fn computes(&self) -> bool {
+        matches!(self, Self::Card(_) | Self::Wgpu | Self::Cpu)
+    }
+
     fn clashes(&self, held: &HashSet<Self>) -> bool {
         let card = |claim: &Self| matches!(claim, Self::Card(_));
         held.contains(self)
-            || (card(self) && held.contains(&Self::EveryCard))
-            || (*self == Self::EveryCard && held.iter().any(card))
+            || (self.computes() && held.contains(&Self::EveryCard))
+            || (*self == Self::EveryCard && held.iter().any(Self::computes))
+            || (card(self) && held.contains(&Self::Wgpu))
+            || (*self == Self::Wgpu && held.iter().any(card))
     }
 
     fn describe(&self) -> String {
@@ -41,6 +60,8 @@ impl Claim {
         };
         match self {
             Self::Card(number) => format!("Card {number} is busy with another job or check."),
+            Self::Wgpu => "The Vulkan card is busy with another job or check.".to_owned(),
+            Self::Cpu => "The CPU is busy with another job.".to_owned(),
             Self::EveryCard => "Wait until the running jobs and checks have finished.".to_owned(),
             Self::Model(model) => format!("The model '{model}' is being written."),
             Self::Job(path) => format!("The job '{}' is running.", name(path)),
@@ -85,12 +106,12 @@ impl Drop for Lease {
 pub(crate) fn any_card_in_use() -> bool {
     held()
         .iter()
-        .any(|claim| matches!(claim, Claim::Card(_) | Claim::EveryCard))
+        .any(|claim| claim.computes() || *claim == Claim::EveryCard)
 }
 
 pub(crate) fn busy_response(taken: Claim) -> Response {
     let code = match taken {
-        Claim::Card(_) | Claim::EveryCard => "GPU_BUSY",
+        Claim::Card(_) | Claim::Wgpu | Claim::EveryCard => "GPU_BUSY",
         _ => "BUSY",
     };
     api_error(StatusCode::CONFLICT, code, taken.describe())
@@ -120,6 +141,22 @@ mod tests {
         let all = Lease::acquire([Claim::EveryCard]).unwrap();
         assert!(Lease::acquire([Claim::Card(3)]).is_err());
         drop(all);
+    }
+
+    #[test]
+    fn vulkan_may_be_any_cuda_card_and_the_cpu_is_apart() {
+        let _serial = GPU_TESTS.lock().unwrap();
+        let card = Lease::acquire([Claim::on(Backend::Cuda, 1)]).unwrap();
+        assert!(Lease::acquire([Claim::on(Backend::Wgpu, 0)]).is_err());
+        let cpu = Lease::acquire([Claim::on(Backend::Cpu, 0)]).unwrap();
+        assert!(Lease::acquire([Claim::Cpu]).is_err());
+        drop(card);
+        let vulkan = Lease::acquire([Claim::Wgpu]).unwrap();
+        assert!(Lease::acquire([Claim::Card(0)]).is_err());
+        drop(vulkan);
+        assert!(Lease::acquire([Claim::EveryCard]).is_err());
+        drop(cpu);
+        drop(Lease::acquire([Claim::EveryCard]).unwrap());
     }
 
     #[test]

@@ -7,7 +7,7 @@ This guide covers **training a model only**. Music generation is not part of thi
 1. Build and publish the backend image from the repository's backend Dockerfile. Use the tag `build-<short commit ID>` of the successful "Build and publish" run; the app and `/health` show the same ID.
 2. Create a Vast.ai template using that image.
 3. Attach persistent storage and mount it at `/app/data`. This is where datasets, model artifacts, tokenized audio, jobs and checkpoints are stored.
-4. Select an NVIDIA CUDA-capable GPU. The server and codec/training workers are GPU-only; a CPU-only instance is not supported.
+4. Select an NVIDIA GPU. The server offers CUDA and, where the host passes its driver into the container, Vulkan; `ENABLE_CPU=1` also offers the CPU (slow). Choose what trains and generates under **Settings**.
 5. Copy the variables from `vast/template.env` into the Vast template:
    - `PORT=8080`
    - `DATA_DIR=/app/data`

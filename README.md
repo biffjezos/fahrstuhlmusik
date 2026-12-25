@@ -1,6 +1,6 @@
 # fahrstuhlmusik
 
-Fahrstuhlmusik is an experimental music-model workspace: a web page, and a server that trains and generates on an NVIDIA GPU. The page can also generate on your own CPU.
+Fahrstuhlmusik is an experimental music-model workspace: a web page, and a server that trains and generates with CUDA, Vulkan or, when switched on, its CPU. The page can also generate on your own CPU.
 
 ## User guide
 
@@ -13,7 +13,7 @@ Fahrstuhlmusik is an experimental music-model workspace: a web page, and a serve
 2. Build and publish the backend image from `backend/Dockerfile`. Use the tag `build-<short commit ID>` of the successful "Build and publish" run; the app and `/health` show the same ID.
 3. Create a Vast.ai template using that image. Copy the variables from `vast/template.env`.
 4. Attach persistent storage mounted at `/app/data`.
-5. Select an NVIDIA CUDA-capable GPU. The server requires CUDA and does not start without it.
+5. Select an NVIDIA GPU. The server offers CUDA and, where the host passes its driver into the container, Vulkan; `ENABLE_CPU=1` also offers the CPU. It does not start with none of them.
 6. Start the instance. With `CLOUDFLARE_TUNNEL=quick`, copy the temporary HTTPS URL printed in the instance log.
 7. Open the frontend and, under **Settings**, enter that URL and the configured `API_TOKEN`. The app saves them and tests the connection by itself.
 
@@ -29,11 +29,11 @@ Training and generation can use different machines. **Settings → Training serv
 
 ## Graphics cards
 
-**Settings** lists the server's cards as `hmmly-ml` detects them. Choose the cards that train (several for the Transformer, each taking one chunk of a step; one for the Spectral model) and the card that generates. Nothing is chosen for you unless a server has a single usable card. Each card does one thing at a time, so training and generation can run together on different cards. One song is generated at a time, and two jobs never write the same model, job or dataset: the second is refused with 409 at once. The GPU check and deleting a model wait until every card is free. A model must fit on every card that trains it. API: `GET /capabilities` lists the cards; training takes `cards` (numbers), generation and Spectral training take `card`. There is no default.
+**Settings** lists what each server computes on: CUDA, Vulkan and CPU, with their cards, or why a backend is not available. Choose what trains (several CUDA cards for the Transformer, each taking one chunk of a step; otherwise one card) and what generates. Nothing is chosen for you unless a server has a single usable card, and no backend stands in for another. Each card does one thing at a time, so training and generation can run together on different cards; Vulkan's card may be any of the CUDA ones, so it is not used while one of them is. One song is generated at a time, and two jobs never write the same model, job or dataset: the second is refused with 409 at once. The GPU check and deleting a model wait until nothing computes. A model must fit on every card that trains it. API: `GET /capabilities` lists the backends and cards; training takes `backend` and `cards` (numbers), generation and Spectral training `backend` and `card`. There is no default.
 
 ## GPU check
 
-**Settings → Check GPUs** tests every NVIDIA card in the training server with `hmmly-ml`'s CUDA check and shows a log to copy. Where cuBLAS is installed (the server image has it), the log lists the result and speed of each way to compute the matrix products; tokenizing, training and generation use the one `hmmly-ml` expects to be fastest on the card (`Matmul::best`), cuBLAS included. It holds every card while it runs, so training and generation are refused until it ends or is cancelled. The API is `POST`/`GET /diagnostics/gpu-check` and `POST /diagnostics/gpu-check/cancel`, with the same bearer token as every other call.
+**Settings → Check GPUs** runs `hmmly-ml`'s CUDA and Vulkan checks on the training server's cards and shows a log to copy. Where cuBLAS is installed (the server image has it), the log lists the result and speed of each way to compute the matrix products; tokenizing, training and generation use the one `hmmly-ml` expects to be fastest on the card (`Matmul::best`), cuBLAS included. It holds every card while it runs, so training and generation are refused until it ends or is cancelled. The API is `POST`/`GET /diagnostics/gpu-check` and `POST /diagnostics/gpu-check/cancel`, with the same bearer token as every other call.
 
 ## Transformer generation
 
@@ -70,8 +70,8 @@ You do not need to create a manifest file manually. The app generates it from th
 
 ## Current implementation status
 
-- The backend starts only when its CUDA runtime initializes successfully.
-- Tokenizing (EnCodec), Transformer training and generation run on the server's GPU with `hmmly-ml`.
+- The backend starts only with a usable CUDA or Vulkan card, or with `ENABLE_CPU=1`.
+- Tokenizing (EnCodec), training and generation run on the chosen backend of the server with `hmmly-ml`. Vulkan has not been run on a real card, and whether the image reaches the host's Vulkan driver is not verified.
 - Transformer training has not been run on a real card yet; validate with **Settings → Check GPUs** and a short run before a long experiment.
 - Browser support for MP3/M4A/MP4/M4V decoding depends on the browser's media decoder and the codecs inside the container. Unsupported media will fail during local conversion.
 - Published models live in `models/`. The app lists none until you enter a library address (an `index.json`) in **Settings → Published models**.

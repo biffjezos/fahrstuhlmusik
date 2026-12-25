@@ -2,9 +2,10 @@
 //! with hmmly-ml; one job owns the GPU at a time.
 use crate::{
     capabilities::{self, Work},
-    cards,
     claims::{self, Claim, Lease},
-    codec_runtime, codec_training_data, dataset_ingest,
+    codec_runtime, codec_training_data,
+    compute::{self, Backend, Device},
+    dataset_ingest,
     dataset_manifest::DatasetManifest,
     http::api_error,
     jobs::{self, Run},
@@ -23,12 +24,13 @@ use axum::{
     Json, Router,
 };
 use hmmly_compute_cuda::CudaRuntime;
-use hmmly_ml_audio::train::{self, Data, RunEnd, TrainEngine};
+use hmmly_ml_audio::train::{self, CpuTrainer, Data, RunEnd, TrainEngine};
 use hmmly_ml_audio::{
     artifact::MusicTransformer,
     config::{GeneratorConfig, Precision, Shape},
 };
 use hmmly_ml_audio_cuda::{CudaTrainer, Matmul};
+use hmmly_ml_audio_wgpu::WgpuTrainer;
 use hmmly_ml_session::ArtifactStore;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -173,7 +175,11 @@ async fn initialize(
     let result = tokio::task::spawn_blocking(move || {
         let _lease = lease;
         let parameter_count = config.parameter_count()?;
-        capabilities::check_fits_any(&cards::listed(cards::detected()), &config, Work::Train)?;
+        let cards: Vec<_> = compute::offers()
+            .iter()
+            .flat_map(|offer| offer.cards.clone())
+            .collect();
+        capabilities::check_fits_any(&cards, &config, Work::Train)?;
         let mut bytes = Vec::new();
         MusicTransformer::initialize(&request.model_id, config.clone(), request.seed)?
             .save(&mut bytes)?;
@@ -236,7 +242,8 @@ impl TrainingSettings {
 struct TrainingRequest {
     model_id: String,
     dataset_id: String,
-    /// The cards to train on, each computing one chunk of a step.
+    /// What trains. Several CUDA cards each compute one chunk of a step.
+    backend: Backend,
     cards: Vec<u32>,
     #[serde(default)]
     resume: bool,
@@ -254,6 +261,7 @@ struct TrainingJob {
     manifest: DatasetManifest,
     resume: bool,
     settings: TrainingSettings,
+    backend: Backend,
     cards: Vec<u32>,
     dataset_lock: Arc<RwLock<()>>,
     store: Arc<dyn ArtifactStore>,
@@ -266,7 +274,7 @@ impl TrainingJob {
         let mut status = json!({
             "state": state, "job_id": self.job_id, "model_id": self.model_id,
             "dataset_id": self.manifest.dataset_id, "settings": self.settings,
-            "cards": self.cards,
+            "backend": self.backend, "cards": self.cards,
         });
         if let (Some(target), Value::Object(extra)) = (status.as_object_mut(), extra) {
             target.extend(extra);
@@ -286,13 +294,18 @@ impl TrainingJob {
     fn prepare(&self) -> Result<Vec<codec_training_data::TrainingExample>> {
         let total = self.manifest.items.len();
         let card = *self.cards.first().context("No card was chosen.")?;
-        let items = codec_runtime::tokenize_dataset(&self.root, &self.manifest, card, |done| {
-            self.status(
-                "preparing",
-                json!({"items_done": done, "items_total": total}),
-            );
-            !self.run.cancelled()
-        })?;
+        let items = codec_runtime::tokenize_dataset(
+            &self.root,
+            &self.manifest,
+            (self.backend, card),
+            |done| {
+                self.status(
+                    "preparing",
+                    json!({"items_done": done, "items_total": total}),
+                );
+                !self.run.cancelled()
+            },
+        )?;
         let request = codec_training_data::PrepareRequest { items };
         Ok(codec_training_data::prepare(&self.root, &self.manifest, request)?.examples)
     }
@@ -329,24 +342,55 @@ impl TrainingJob {
             ));
         }
         model.set_decode_scale(training::decode_scale(prepared))?;
-        let runtimes = self
-            .cards
-            .iter()
-            .map(|&card| CudaRuntime::new(card).with_context(|| format!("Cannot use card {card}.")))
-            .collect::<Result<Vec<_>>>()?;
-        let matmul = Matmul::best(&runtimes)?;
-        let mut engine = CudaTrainer::with_matmul(&runtimes, model, optimizer, matmul)?;
+        let data = Data {
+            train: &train_split,
+            validation: &validation,
+        };
+        match self.backend {
+            Backend::Cpu => {
+                let mut engine = CpuTrainer::new(model, optimizer)?;
+                self.run_on(&mut engine, data, &checkpoints, None)
+            }
+            Backend::Cuda => {
+                let runtimes = self
+                    .cards
+                    .iter()
+                    .map(|&card| {
+                        CudaRuntime::new(card)
+                            .with_context(|| format!("Cannot use CUDA card {card}."))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let matmul = Matmul::best(&runtimes)?;
+                let mut engine = CudaTrainer::with_matmul(&runtimes, model, optimizer, matmul)?;
+                self.run_on(&mut engine, data, &checkpoints, Some(matmul.name()))
+            }
+            Backend::Wgpu => {
+                let card = *self.cards.first().context("No card was chosen.")?;
+                let Device::Wgpu(device) = Device::open(Backend::Wgpu, card)? else {
+                    return Err(anyhow!("No Vulkan card."));
+                };
+                let mut engine = pollster::block_on(WgpuTrainer::new(&device, model, optimizer))?;
+                self.run_on(&mut engine, data, &checkpoints, None)
+            }
+        }
+    }
+
+    /// Train on `engine` to the end and publish what it learned.
+    fn run_on(
+        &self,
+        engine: &mut impl TrainEngine,
+        data: Data<'_>,
+        checkpoints: &Checkpoints<'_>,
+        matmul: Option<&'static str>,
+    ) -> Result<()> {
         let end = training::run(
-            &mut engine,
-            Data {
-                train: &train_split,
-                validation: &validation,
-            },
-            &checkpoints,
+            engine,
+            data,
+            checkpoints,
             || self.settings_now(),
             || self.run.cancelled(),
             |state, mut progress| {
-                training::set_field(&mut progress, "matmul", json!(matmul.name()));
+                training::set_field(&mut progress, "matmul", json!(matmul));
                 self.status(state, progress)
             },
         )?;
@@ -420,9 +464,9 @@ async fn start_training(
     payload: std::result::Result<Json<TrainingRequest>, JsonRejection>,
 ) -> Response {
     let request = json_body!(payload);
-    let chosen = match cards::chosen(cards::detected(), &request.cards) {
+    let chosen = match compute::chosen(compute::offers(), request.backend, &request.cards) {
         Ok(chosen) => chosen,
-        Err(message) => return cards::invalid(message),
+        Err(message) => return compute::invalid(message),
     };
     // Until the job holds its claims, which from then on keep the dataset.
     let _guard = s.dataset_lock.clone().read_owned().await;
@@ -470,7 +514,9 @@ async fn start_training(
     }
     // Held to the end of the job: it writes the model, its own folder and the
     // dataset's tokens, and removes the dataset's source audio.
-    let claims = request.cards.iter().copied().map(Claim::Card).chain([
+    let backend = request.backend;
+    let cards = request.cards.iter();
+    let claims = cards.map(|&card| Claim::on(backend, card)).chain([
         Claim::Model(request.model_id.clone()),
         Claim::Job(directory.clone()),
         Claim::Dataset(manifest.dataset_id.clone()),
@@ -535,7 +581,7 @@ async fn start_training(
             let queued = json!({
                 "job_id": job_id, "model_id": request.model_id,
                 "dataset_id": manifest.dataset_id, "settings": request.settings,
-                "cards": request.cards,
+                "backend": request.backend, "cards": request.cards,
             });
             s.jobs.start(jobs::Kind::Training, &job_id, queued)
         });
@@ -557,6 +603,7 @@ async fn start_training(
         manifest,
         resume: request.resume,
         settings: request.settings,
+        backend: request.backend,
         cards: request.cards,
         dataset_lock: s.dataset_lock.clone(),
         store,
@@ -710,13 +757,19 @@ mod tests {
         assert!(settings.validate().is_err());
         assert!(serde_json::from_value::<SettingsUpdate>(json!({"hidden_size": 2})).is_err());
         let request: TrainingRequest = serde_json::from_value(
-            json!({"model_id": "m", "dataset_id": "d", "cards": [0], "checkpoint_every": 5}),
+            json!({"model_id": "m", "dataset_id": "d", "backend": "cuda", "cards": [0],
+                "checkpoint_every": 5}),
         )
         .unwrap();
         assert_eq!(
             (request.settings.checkpoint_every, request.settings.epochs),
             (5, 1)
         );
+        // No backend is assumed.
+        assert!(serde_json::from_value::<TrainingRequest>(
+            json!({"model_id": "m", "dataset_id": "d", "cards": [0]})
+        )
+        .is_err());
     }
 
     #[test]

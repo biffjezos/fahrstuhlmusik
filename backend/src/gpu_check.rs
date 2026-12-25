@@ -1,8 +1,10 @@
-//! The installed-GPU check: runs hmmly-ml's CUDA check on every card and keeps
-//! its result lines, unchanged, as one log entry. The client sends no input.
+//! The installed-GPU check: runs hmmly-ml's checks of the backends that have a
+//! card and keeps their result lines, unchanged, as one log entry. The client
+//! sends no input.
 use crate::{
     capabilities,
     claims::{self, Claim, Lease},
+    compute::{self, Backend},
     http::api_error,
     AppState,
 };
@@ -81,14 +83,33 @@ fn run(
     thread
 }
 
+/// Checks every backend that has a usable card; passed if each of them did.
+fn check_cards(cancel: &AtomicBool, log: &mut dyn FnMut(&str)) -> bool {
+    let has = |backend| {
+        compute::offers()
+            .iter()
+            .any(|offer| offer.backend == backend && offer.cards.iter().any(|card| card.usable))
+    };
+    let (cuda, vulkan) = (has(Backend::Cuda), has(Backend::Wgpu));
+    let mut passed = cuda || vulkan;
+    if !passed {
+        log("No graphics card to check.");
+    }
+    if cuda {
+        passed &= pollster::block_on(hmmly_ml_audio_cuda::check::check_all(cancel, log)).passed();
+    }
+    if vulkan {
+        passed &= pollster::block_on(hmmly_ml_audio_wgpu::check::check_all(cancel, log)).passed();
+    }
+    passed
+}
+
 async fn start(State(state): State<AppState>) -> Response {
     let lease = match Lease::acquire([Claim::EveryCard]) {
         Ok(lease) => lease,
         Err(taken) => return claims::busy_response(taken),
     };
-    let started = run(lease, log_path(&state.dataset_dir), |cancel, log| {
-        pollster::block_on(hmmly_ml_audio_cuda::check::check_all(cancel, log)).passed()
-    });
+    let started = run(lease, log_path(&state.dataset_dir), check_cards);
     match started {
         Ok(_) => (StatusCode::ACCEPTED, Json(json!({"running": true}))).into_response(),
         Err(error) => api_error(

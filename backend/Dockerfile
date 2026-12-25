@@ -22,11 +22,13 @@ FROM --platform=$PLATFORM nvidia/cuda:12.9.2-devel-ubuntu22.04
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        bash curl ca-certificates libvulkan1 \
+        bash curl ca-certificates libvulkan1 libegl1 libxext6 \
     && rm -rf /var/lib/apt/lists/*
 
-# Card numbers as nvidia-smi counts them.
-ENV CUDA_DEVICE_ORDER=PCI_BUS_ID
+# Card numbers as nvidia-smi counts them. "graphics" brings the host's Vulkan
+# driver into the container.
+ENV CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics
 
 ENV PORT=8080 \
     DATA_DIR=/app/data \

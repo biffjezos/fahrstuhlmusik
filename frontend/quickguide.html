@@ -20,7 +20,7 @@
     <ol>
       <li>Build and publish the backend image from <code>backend/Dockerfile</code>. Use the tag from the successful image-build workflow.</li>
       <li>Create a Vast.ai template using that image and attach persistent storage mounted at <code>/app/data</code>.</li>
-      <li>Select an NVIDIA CUDA-capable GPU. The backend and training workers are GPU-only; CPU-only deployment is unsupported.</li>
+      <li>Select an NVIDIA GPU. The server offers CUDA and possibly Vulkan; <code>ENABLE_CPU=1</code> also offers its CPU (slow). Choose what trains and generates under Settings.</li>
       <li>Copy <code>vast/template.env</code> into the template. Replace the API token and GitHub Pages origin placeholders.</li>
       <li>Start the instance and copy the temporary HTTPS URL printed by the Cloudflare tunnel.</li>
     </ol>
