@@ -364,9 +364,9 @@ impl TrainingJob {
                 let mut engine = CudaTrainer::with_matmul(&runtimes, model, optimizer, matmul)?;
                 self.run_on(&mut engine, data, &checkpoints, Some(matmul.name()))
             }
-            Backend::Vulkan => {
+            Backend::Wgpu => {
                 let card = *self.cards.first().context("No card was chosen.")?;
-                let Device::Vulkan(device) = Device::open(Backend::Vulkan, card)? else {
+                let Device::Wgpu(device) = Device::open(Backend::Wgpu, card)? else {
                     return Err(anyhow!("No Vulkan card."));
                 };
                 let mut engine = pollster::block_on(WgpuTrainer::new(&device, model, optimizer))?;

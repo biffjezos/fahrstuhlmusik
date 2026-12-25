@@ -14,7 +14,7 @@ pub(crate) enum Claim {
     /// A CUDA card.
     Card(u32),
     /// Vulkan's card, which may be any of the CUDA ones.
-    Vulkan,
+    Wgpu,
     Cpu,
     /// Excludes all of the above: the GPU check and deleting a model.
     EveryCard,
@@ -33,13 +33,13 @@ impl Claim {
     pub(crate) fn on(backend: Backend, card: u32) -> Self {
         match backend {
             Backend::Cuda => Self::Card(card),
-            Backend::Vulkan => Self::Vulkan,
+            Backend::Wgpu => Self::Wgpu,
             Backend::Cpu => Self::Cpu,
         }
     }
 
     fn computes(&self) -> bool {
-        matches!(self, Self::Card(_) | Self::Vulkan | Self::Cpu)
+        matches!(self, Self::Card(_) | Self::Wgpu | Self::Cpu)
     }
 
     fn clashes(&self, held: &HashSet<Self>) -> bool {
@@ -47,8 +47,8 @@ impl Claim {
         held.contains(self)
             || (self.computes() && held.contains(&Self::EveryCard))
             || (*self == Self::EveryCard && held.iter().any(Self::computes))
-            || (card(self) && held.contains(&Self::Vulkan))
-            || (*self == Self::Vulkan && held.iter().any(card))
+            || (card(self) && held.contains(&Self::Wgpu))
+            || (*self == Self::Wgpu && held.iter().any(card))
     }
 
     fn describe(&self) -> String {
@@ -60,7 +60,7 @@ impl Claim {
         };
         match self {
             Self::Card(number) => format!("Card {number} is busy with another job or check."),
-            Self::Vulkan => "The Vulkan card is busy with another job or check.".to_owned(),
+            Self::Wgpu => "The Vulkan card is busy with another job or check.".to_owned(),
             Self::Cpu => "The CPU is busy with another job.".to_owned(),
             Self::EveryCard => "Wait until the running jobs and checks have finished.".to_owned(),
             Self::Model(model) => format!("The model '{model}' is being written."),
@@ -111,7 +111,7 @@ pub(crate) fn any_card_in_use() -> bool {
 
 pub(crate) fn busy_response(taken: Claim) -> Response {
     let code = match taken {
-        Claim::Card(_) | Claim::Vulkan | Claim::EveryCard => "GPU_BUSY",
+        Claim::Card(_) | Claim::Wgpu | Claim::EveryCard => "GPU_BUSY",
         _ => "BUSY",
     };
     api_error(StatusCode::CONFLICT, code, taken.describe())
@@ -147,11 +147,11 @@ mod tests {
     fn vulkan_may_be_any_cuda_card_and_the_cpu_is_apart() {
         let _serial = GPU_TESTS.lock().unwrap();
         let card = Lease::acquire([Claim::on(Backend::Cuda, 1)]).unwrap();
-        assert!(Lease::acquire([Claim::on(Backend::Vulkan, 0)]).is_err());
+        assert!(Lease::acquire([Claim::on(Backend::Wgpu, 0)]).is_err());
         let cpu = Lease::acquire([Claim::on(Backend::Cpu, 0)]).unwrap();
         assert!(Lease::acquire([Claim::Cpu]).is_err());
         drop(card);
-        let vulkan = Lease::acquire([Claim::Vulkan]).unwrap();
+        let vulkan = Lease::acquire([Claim::Wgpu]).unwrap();
         assert!(Lease::acquire([Claim::Card(0)]).is_err());
         drop(vulkan);
         assert!(Lease::acquire([Claim::EveryCard]).is_err());

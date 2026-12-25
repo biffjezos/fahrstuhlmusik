@@ -5,7 +5,8 @@ use crate::http::api_error;
 use anyhow::{Context, Result};
 use axum::{http::StatusCode, response::Response};
 use hmmly_audio::Planar;
-use hmmly_compute::{BackendCaps, ComputeBackend, Role};
+pub(crate) use hmmly_compute::ComputeBackend as Backend;
+use hmmly_compute::{BackendCaps, Role};
 use hmmly_compute_cuda::CudaRuntime;
 use hmmly_compute_wgpu::WgpuDevice;
 use hmmly_ml_audio::{
@@ -15,27 +16,15 @@ use hmmly_ml_audio::{
 };
 use hmmly_ml_audio_cuda::{CudaEncodecDecoder, CudaEncodecEncoder, Matmul};
 use hmmly_ml_audio_wgpu::{WgpuEncodecDecoder, WgpuEncodecEncoder};
-use serde::{Deserialize, Serialize};
-use std::{
-    collections::HashMap,
-    sync::{atomic::AtomicBool, Arc, Mutex, OnceLock},
-};
+use serde::Serialize;
+use std::sync::{atomic::AtomicBool, Arc, Mutex, OnceLock};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Backend {
-    Cpu,
-    Cuda,
-    Vulkan,
-}
-
-impl Backend {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Cpu => "CPU",
-            Self::Cuda => "CUDA",
-            Self::Vulkan => "Vulkan",
-        }
+/// What a backend is called on screen; the server's wgpu is Vulkan.
+pub(crate) fn label(backend: Backend) -> &'static str {
+    match backend {
+        Backend::Cpu => "CPU",
+        Backend::Cuda => "CUDA",
+        Backend::Wgpu => "Vulkan",
     }
 }
 
@@ -59,14 +48,13 @@ pub(crate) struct Offer {
 
 /// What a library's report says about `backend`.
 fn offer(backend: Backend, caps: &BackendCaps) -> Offer {
-    debug_assert_ne!(caps.backend, ComputeBackend::Cpu);
     let reason = match &caps.train {
         Role::Unsupported { reason } => Some(reason.text.clone()),
         Role::Supported { .. } => None,
     };
     Offer {
         backend,
-        name: backend.label(),
+        name: label(backend),
         reason,
         cards: caps
             .devices
@@ -96,7 +84,7 @@ fn cpu(enabled: bool) -> Offer {
     };
     Offer {
         backend: Backend::Cpu,
-        name: Backend::Cpu.label(),
+        name: label(Backend::Cpu),
         reason: (!enabled).then(|| "Not switched on: the server sets ENABLE_CPU=1.".to_owned()),
         cards,
     }
@@ -109,7 +97,7 @@ pub(crate) fn offers() -> &'static [Offer] {
         vec![
             offer(Backend::Cuda, &hmmly_compute_cuda::detect()),
             offer(
-                Backend::Vulkan,
+                Backend::Wgpu,
                 &pollster::block_on(hmmly_compute_wgpu::detect()),
             ),
             cpu(std::env::var("ENABLE_CPU").is_ok_and(|value| value == "1")),
@@ -124,7 +112,7 @@ pub(crate) fn chosen(
     backend: Backend,
     numbers: &[u32],
 ) -> Result<Vec<Card>, String> {
-    let name = backend.label();
+    let name = label(backend);
     let offer = offers
         .iter()
         .find(|offer| offer.backend == backend)
@@ -163,12 +151,12 @@ pub(crate) enum Device {
         runtime: CudaRuntime,
         matmul: Matmul,
     },
-    Vulkan(Box<WgpuDevice>),
+    Wgpu(Box<WgpuDevice>),
 }
 
 impl Device {
     pub(crate) fn open(backend: Backend, card: u32) -> Result<Self> {
-        let unusable = || format!("Cannot use {} card {card}.", backend.label());
+        let unusable = || format!("Cannot use {} card {card}.", label(backend));
         Ok(match backend {
             Backend::Cpu => Self::Cpu,
             Backend::Cuda => {
@@ -176,7 +164,7 @@ impl Device {
                 let matmul = Matmul::best(std::slice::from_ref(&runtime))?;
                 Self::Cuda { runtime, matmul }
             }
-            Backend::Vulkan => Self::Vulkan(Box::new(
+            Backend::Wgpu => Self::Wgpu(Box::new(
                 pollster::block_on(WgpuDevice::request(card)).with_context(unusable)?,
             )),
         })
@@ -186,7 +174,7 @@ impl Device {
     pub(crate) fn matmul(&self) -> Option<&'static str> {
         match self {
             Self::Cuda { matmul, .. } => Some(matmul.name()),
-            Self::Cpu | Self::Vulkan(_) => None,
+            Self::Cpu | Self::Wgpu(_) => None,
         }
     }
 
@@ -196,7 +184,7 @@ impl Device {
             Self::Cuda { runtime, matmul } => Encoder::Cuda(Box::new(
                 CudaEncodecEncoder::with_matmul(runtime, host, *matmul)?,
             )),
-            Self::Vulkan(device) => Encoder::Vulkan(Box::new(pollster::block_on(
+            Self::Wgpu(device) => Encoder::Wgpu(Box::new(pollster::block_on(
                 WgpuEncodecEncoder::new(device, host),
             )?)),
         })
@@ -208,7 +196,7 @@ impl Device {
             Self::Cuda { runtime, matmul } => Decoder::Cuda(Box::new(
                 CudaEncodecDecoder::with_matmul(runtime, host, *matmul)?,
             )),
-            Self::Vulkan(device) => Decoder::Vulkan(Box::new(pollster::block_on(
+            Self::Wgpu(device) => Decoder::Wgpu(Box::new(pollster::block_on(
                 WgpuEncodecDecoder::new(device, host),
             )?)),
         })
@@ -218,7 +206,7 @@ impl Device {
 pub(crate) enum Encoder<'a> {
     Cpu(&'a EncodecEncoder),
     Cuda(Box<CudaEncodecEncoder<'a>>),
-    Vulkan(Box<WgpuEncodecEncoder<'a>>),
+    Wgpu(Box<WgpuEncodecEncoder<'a>>),
 }
 
 impl Encoder<'_> {
@@ -226,7 +214,7 @@ impl Encoder<'_> {
         Ok(match self {
             Self::Cpu(host) => host.encode_segment(audio)?,
             Self::Cuda(encoder) => pollster::block_on(encoder.encode_segment(audio))?,
-            Self::Vulkan(encoder) => pollster::block_on(encoder.encode_segment(audio))?,
+            Self::Wgpu(encoder) => pollster::block_on(encoder.encode_segment(audio))?,
         })
     }
 }
@@ -234,7 +222,7 @@ impl Encoder<'_> {
 pub(crate) enum Decoder<'a> {
     Cpu(&'a EncodecDecoder),
     Cuda(Box<CudaEncodecDecoder<'a>>),
-    Vulkan(Box<WgpuEncodecDecoder<'a>>),
+    Wgpu(Box<WgpuEncodecDecoder<'a>>),
 }
 
 impl Decoder<'_> {
@@ -242,7 +230,7 @@ impl Decoder<'_> {
         Ok(match self {
             Self::Cpu(host) => host.decode_segment(frames)?,
             Self::Cuda(decoder) => pollster::block_on(decoder.decode_segment(frames))?,
-            Self::Vulkan(decoder) => pollster::block_on(decoder.decode_segment(frames))?,
+            Self::Wgpu(decoder) => pollster::block_on(decoder.decode_segment(frames))?,
         })
     }
 }
@@ -251,7 +239,7 @@ impl Decoder<'_> {
 pub(crate) enum Spectral {
     Cpu,
     Cuda(hmmly_ml_audio_cuda::SpectralEngine),
-    Vulkan(hmmly_ml_audio_wgpu::SpectralEngine),
+    Wgpu(hmmly_ml_audio_wgpu::SpectralEngine),
 }
 
 impl Spectral {
@@ -259,7 +247,7 @@ impl Spectral {
         match self {
             Self::Cpu => spectral::cpu::train(model, frames)?,
             Self::Cuda(engine) => pollster::block_on(engine.train(model, frames))?,
-            Self::Vulkan(engine) => pollster::block_on(engine.train(model, frames))?,
+            Self::Wgpu(engine) => pollster::block_on(engine.train(model, frames))?,
         }
         Ok(())
     }
@@ -276,7 +264,7 @@ impl Spectral {
             Self::Cuda(engine) => {
                 pollster::block_on(engine.generate(model, seconds, temperature, cancel))?
             }
-            Self::Vulkan(engine) => {
+            Self::Wgpu(engine) => {
                 pollster::block_on(engine.generate(model, seconds, temperature, cancel))?
             }
         })
@@ -285,7 +273,7 @@ impl Spectral {
 
 /// One Spectral engine for each card a request has chosen, built on first use.
 #[derive(Default)]
-pub(crate) struct SpectralEngines(Mutex<HashMap<(Backend, u32), Arc<Spectral>>>);
+pub(crate) struct SpectralEngines(Mutex<Vec<(Backend, u32, Arc<Spectral>)>>);
 
 impl SpectralEngines {
     pub(crate) fn on(&self, backend: Backend, card: u32) -> Result<Arc<Spectral>> {
@@ -293,7 +281,7 @@ impl SpectralEngines {
             .0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(engine) = engines.get(&(backend, card)) {
+        if let Some((.., engine)) = engines.iter().find(|e| (e.0, e.1) == (backend, card)) {
             return Ok(engine.clone());
         }
         let engine = Arc::new(match Device::open(backend, card)? {
@@ -301,11 +289,11 @@ impl SpectralEngines {
             Device::Cuda { runtime, .. } => {
                 Spectral::Cuda(hmmly_ml_audio_cuda::SpectralEngine::new(&runtime)?)
             }
-            Device::Vulkan(device) => Spectral::Vulkan(pollster::block_on(
+            Device::Wgpu(device) => Spectral::Wgpu(pollster::block_on(
                 hmmly_ml_audio_wgpu::SpectralEngine::new(&device),
             )?),
         });
-        engines.insert((backend, card), engine.clone());
+        engines.push((backend, card, engine.clone()));
         Ok(engine)
     }
 }
@@ -317,7 +305,7 @@ mod tests {
     fn offers_of(backend: Backend, usable: &[bool]) -> Vec<Offer> {
         vec![Offer {
             backend,
-            name: backend.label(),
+            name: label(backend),
             reason: None,
             cards: usable
                 .iter()
@@ -348,15 +336,15 @@ mod tests {
             );
         }
         // No other backend stands in.
-        assert!(chosen(&offers, Backend::Vulkan, &[0]).is_err());
+        assert!(chosen(&offers, Backend::Wgpu, &[0]).is_err());
         assert!(chosen(&offers, Backend::Cpu, &[0]).is_err());
     }
 
     #[test]
     fn only_cuda_takes_several_cards() {
-        let offers = offers_of(Backend::Vulkan, &[true, true]);
-        assert!(chosen(&offers, Backend::Vulkan, &[0]).is_ok());
-        assert!(chosen(&offers, Backend::Vulkan, &[0, 1]).is_err());
+        let offers = offers_of(Backend::Wgpu, &[true, true]);
+        assert!(chosen(&offers, Backend::Wgpu, &[0]).is_ok());
+        assert!(chosen(&offers, Backend::Wgpu, &[0, 1]).is_err());
     }
 
     #[test]

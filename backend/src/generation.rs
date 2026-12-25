@@ -217,7 +217,7 @@ fn run(weights: &[u8], options: GenerateOptions, output: &mut Output) -> Result<
             let mut engine = CudaEngine::with_matmul(runtime, &model, *matmul)?;
             produce(&mut engine, decode, options, output)
         }
-        Device::Vulkan(device) => {
+        Device::Wgpu(device) => {
             let mut engine = pollster::block_on(WgpuEngine::new(device, &model))?;
             produce(&mut engine, decode, options, output)
         }

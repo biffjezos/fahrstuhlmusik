@@ -90,7 +90,7 @@ fn check_cards(cancel: &AtomicBool, log: &mut dyn FnMut(&str)) -> bool {
             .iter()
             .any(|offer| offer.backend == backend && offer.cards.iter().any(|card| card.usable))
     };
-    let (cuda, vulkan) = (has(Backend::Cuda), has(Backend::Vulkan));
+    let (cuda, vulkan) = (has(Backend::Cuda), has(Backend::Wgpu));
     let mut passed = cuda || vulkan;
     if !passed {
         log("No graphics card to check.");
