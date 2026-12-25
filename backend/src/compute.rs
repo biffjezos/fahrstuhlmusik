@@ -10,7 +10,7 @@ use hmmly_compute::{BackendCaps, Role};
 use hmmly_compute_cuda::CudaRuntime;
 use hmmly_compute_wgpu::WgpuDevice;
 use hmmly_ml_audio::{
-    codec::{EncodecDecoder, EncodecEncoder},
+    codec::{EncodecDecoder, EncodecEncoder, SegmentDecoder as _, SegmentEncoder as _},
     model::Frame,
     spectral::{self, Engine as _, Frames, Model},
 };
