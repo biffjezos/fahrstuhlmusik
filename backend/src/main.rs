@@ -2,6 +2,7 @@ mod audio_decode;
 mod audio_preprocess;
 mod capabilities;
 mod cards;
+mod claims;
 mod codec_evaluation;
 mod codec_runtime;
 mod codec_training_data;

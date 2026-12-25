@@ -7,7 +7,8 @@
 //! runs. If nobody fetches it any more, it stops and frees the GPU.
 use crate::{
     capabilities::{self, Work},
-    cards::{self, Claim, Lease},
+    cards,
+    claims::{self, Claim, Lease},
     http::api_error,
     jobs::{Kind, Run},
     model_store,
@@ -171,7 +172,7 @@ fn produce(
 ) -> Result<()> {
     output.started = Instant::now();
     let watched = output.run.watch();
-    render(
+    pollster::block_on(render(
         engine,
         decode,
         options,
@@ -192,7 +193,7 @@ fn produce(
                 ControlFlow::Continue(())
             })
         },
-    )
+    ))
 }
 
 fn encodec_weights() -> PathBuf {
@@ -212,7 +213,7 @@ fn run(weights: &[u8], card: u32, options: GenerateOptions, output: &mut Output)
     let mut engine = CudaEngine::with_matmul(&runtime, &model, matmul)?;
     produce(
         &mut engine,
-        |frames| stereo(decoder.decode_segment(frames)?),
+        |frames| stereo(pollster::block_on(decoder.decode_segment(frames))?),
         options,
         output,
     )
@@ -319,7 +320,7 @@ async fn start(
     };
     let lease = match Lease::acquire([Claim::Card(card), Claim::Song]) {
         Ok(lease) => lease,
-        Err(taken) => return cards::busy_response(taken),
+        Err(taken) => return claims::busy_response(taken),
     };
     let jobs = jobs_dir(&s);
     let job_id = transformer::new_id("song");

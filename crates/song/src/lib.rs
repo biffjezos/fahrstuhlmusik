@@ -66,7 +66,7 @@ pub fn wav_bytes(audio: &Planar) -> Result<Vec<u8>> {
 /// Run the model on `engine` and hand each decoded piece to `play`, with the
 /// number of frames made so far. Stops early once `stop` says so or `play`
 /// breaks.
-pub fn render(
+pub async fn render(
     engine: &mut impl Engine,
     decode: impl Fn(&[Frame]) -> Result<Planar>,
     options: GenerateOptions,
@@ -99,7 +99,8 @@ pub fn render(
             failure = Some(error);
             ControlFlow::Break(())
         })
-    })?;
+    })
+    .await?;
     if let Some(error) = failure {
         return Err(error);
     }

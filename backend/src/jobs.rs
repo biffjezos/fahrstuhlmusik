@@ -4,7 +4,6 @@
 use crate::http::SUBJECT;
 use anyhow::{anyhow, Context, Result};
 use axum::Router;
-use futures_executor::block_on;
 use hmmly_ml_server::{
     artifact_router, read_router, scope, Authenticator, Config, Services, SystemClock,
 };
@@ -13,6 +12,7 @@ use hmmly_ml_session::{
     SessionStore, WorkerId, MAX_DETAIL_BYTES, MAX_LEASE_TTL_MS,
 };
 use hmmly_ml_store_sqlite::{Limits, SqliteStore};
+use pollster::block_on;
 use serde_json::{json, Value};
 use std::{
     fs,

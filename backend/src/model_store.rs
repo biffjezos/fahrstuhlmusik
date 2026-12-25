@@ -2,7 +2,7 @@
 //! name, one version for each time it was written. A training job's checkpoint
 //! and optimizer state are artifacts too. Only `inspect` looks at what type a
 //! model file holds.
-use crate::cards::{Claim, Lease};
+use crate::claims::{Claim, Lease};
 use crate::http::SUBJECT;
 use anyhow::{anyhow, Context, Result};
 use hmmly_ml_audio::{
@@ -67,6 +67,11 @@ pub(crate) fn model_id(name: &str) -> Result<ArtifactId> {
     scoped("", name)
 }
 
+/// The name a job's checkpoints are stored under, which the page downloads.
+pub(crate) fn checkpoint_name(job: &str) -> String {
+    format!("ckpt.{job}")
+}
+
 pub(crate) fn checkpoint_id(job: &str) -> Result<ArtifactId> {
     scoped("ckpt.", job)
 }
@@ -95,12 +100,52 @@ pub(crate) fn open(
 /// The newest file of the model `name`, if it is stored.
 pub(crate) fn read(store: &dyn ArtifactStore, name: &str) -> Result<Option<Vec<u8>>> {
     let id = model_id(name)?;
-    let Some(version) = latest(store, &id)? else {
+    let reader = newest(
+        || latest(store, &id),
+        |version| match store.open(&id, version) {
+            Ok(artifact) => Ok(Some(artifact.reader)),
+            Err(SessionError::NotFound) => Ok(None),
+            Err(error) => Err(error.into()),
+        },
+    )?;
+    let Some(mut reader) = reader else {
         return Ok(None);
     };
     let mut bytes = Vec::new();
-    open(store, &id, version)?.read_to_end(&mut bytes)?;
+    reader.read_to_end(&mut bytes)?;
     Ok(Some(bytes))
+}
+
+/// Opens the newest version. A writer may store a newer one and drop it
+/// between the two looks; then the newer one is opened.
+fn newest<T>(
+    mut latest: impl FnMut() -> Result<Option<u32>>,
+    mut open: impl FnMut(u32) -> Result<Option<T>>,
+) -> Result<Option<T>> {
+    let mut version = latest()?;
+    while let Some(current) = version {
+        if let Some(found) = open(current)? {
+            return Ok(Some(found));
+        }
+        version = latest()?;
+        if version == Some(current) {
+            return Err(anyhow!("A stored version cannot be opened."));
+        }
+    }
+    Ok(None)
+}
+
+/// Removes every version of `id` but `version`.
+pub(crate) fn keep_only(store: &dyn ArtifactStore, id: &ArtifactId, version: u32) -> Result<()> {
+    for entry in store.list(id.as_str())? {
+        if entry.reference.id == *id && entry.reference.version != version {
+            match store.delete_version(id, entry.reference.version) {
+                Ok(()) | Err(SessionError::NotFound) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The store's writer, for code that writes to a sink.
@@ -367,6 +412,52 @@ pub(crate) mod tests {
         store.delete(&model_id("transformer-b").unwrap()).unwrap();
         assert!(read(store, "transformer-b").unwrap().is_none());
         assert_eq!(add(store, &exported).unwrap(), stored("transformer-b"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_version_dropped_while_opening_it_gives_the_newer_one() {
+        let versions = std::cell::Cell::new(1);
+        let opened = newest(
+            || Ok(Some(versions.get())),
+            |version| {
+                // A writer replaces the first version before it is opened.
+                versions.set(2);
+                Ok((version == 2).then_some(version))
+            },
+        );
+        assert_eq!(opened.unwrap(), Some(2));
+        let gone = newest::<u32>(|| Ok(None), |_| Ok(None));
+        assert_eq!(gone.unwrap(), None);
+        assert!(newest::<u32>(|| Ok(Some(1)), |_| Ok(None)).is_err());
+    }
+
+    #[test]
+    fn only_the_kept_version_stays() {
+        let (root, _jobs, store) = store("keep-only");
+        let store = store.as_ref();
+        for name in ["job", "job2"] {
+            for version in [1, 3, 4] {
+                put(store, &optimizer_id(name).unwrap(), version, |sink| {
+                    Ok(sink.write_all(b"state")?)
+                })
+                .unwrap();
+            }
+        }
+        keep_only(store, &optimizer_id("job").unwrap(), 3).unwrap();
+        let left = |name| {
+            store
+                .list(optimizer_id(name).unwrap().as_str())
+                .unwrap()
+                .into_iter()
+                .filter(|e| e.reference.id == optimizer_id(name).unwrap())
+                .map(|e| e.reference.version)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(left("job"), [3]);
+        assert_eq!(left("job2"), [1, 3, 4]);
+        let id = checkpoint_id("job").unwrap();
+        assert!(id.as_str().ends_with(&checkpoint_name("job")));
         std::fs::remove_dir_all(root).unwrap();
     }
 

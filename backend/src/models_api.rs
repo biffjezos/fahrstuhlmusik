@@ -1,6 +1,6 @@
 //! The server's model routes. None of them knows a model type.
 use crate::{
-    cards::{self, Claim, Lease},
+    claims::{self, Claim, Lease},
     http::{api_error, MAX_BODY_BYTES},
     model_store::{self, Added},
     AppState,
@@ -38,7 +38,7 @@ async fn claim_delete(params: RawPathParams, request: Request, next: Next) -> Re
     let id = id.map(|(_, id)| id.to_owned()).unwrap_or_default();
     let _lease = match Lease::acquire([Claim::EveryCard, Claim::Model(id)]) {
         Ok(lease) => lease,
-        Err(taken) => return cards::busy_response(taken),
+        Err(taken) => return claims::busy_response(taken),
     };
     next.run(request).await
 }
@@ -100,7 +100,7 @@ async fn import(State(s): State<AppState>, body: Body) -> Response {
             (StatusCode::CREATED, Json(json!({"model_id": id}))).into_response()
         }
         Ok(Added::Taken) => taken(),
-        Ok(Added::Busy(claim)) => cards::busy_response(claim),
+        Ok(Added::Busy(claim)) => claims::busy_response(claim),
         Err(response) => response,
     }
 }
@@ -133,7 +133,7 @@ async fn copy(
         )
             .into_response(),
         Ok(Added::Taken) => taken(),
-        Ok(Added::Busy(claim)) => cards::busy_response(claim),
+        Ok(Added::Busy(claim)) => claims::busy_response(claim),
         Err(response) => response,
     }
 }
@@ -161,7 +161,7 @@ mod tests {
 
     #[test]
     fn artifact_routes_answer_users_only_and_keep_a_claimed_model() {
-        let _serial = cards::GPU_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = claims::GPU_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let root = std::env::temp_dir().join(format!("artifact-routes-{}", std::process::id()));
         let jobs = test_jobs(&root);
         let store = jobs.artifacts();

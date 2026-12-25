@@ -45,7 +45,8 @@ impl Checkpoints<'_> {
         Ok(self.store.open(&optimizer, step).is_ok())
     }
 
-    /// Writes both files of a step, then removes the ones before.
+    /// Writes both files of a step, then removes every other version, also
+    /// what a save that was cut off left behind.
     fn save(
         &self,
         step: u64,
@@ -53,29 +54,19 @@ impl Checkpoints<'_> {
         optimizer: impl FnOnce(&mut BufWriter<Sink>) -> Result<()>,
     ) -> Result<()> {
         let step = u32::try_from(step).context("Too many steps for a checkpoint.")?;
-        let previous = self.latest_step()?;
         let weights = model_store::checkpoint_id(self.job)?;
         let state = model_store::optimizer_id(self.job)?;
         // Versions are immutable; a run that was cut off may have left one.
-        self.remove(step)?;
-        model_store::put(self.store, &state, step, optimizer)?;
-        model_store::put(self.store, &weights, step, |sink| Ok(model.save(sink)?))?;
-        if let Some(old) = previous.filter(|&old| old != step) {
-            self.remove(old)?;
-        }
-        Ok(())
-    }
-
-    /// Removes what is stored of one step.
-    fn remove(&self, step: u32) -> Result<()> {
-        for id in [
-            model_store::checkpoint_id(self.job)?,
-            model_store::optimizer_id(self.job)?,
-        ] {
-            match self.store.delete_version(&id, step) {
+        for id in [&weights, &state] {
+            match self.store.delete_version(id, step) {
                 Ok(()) | Err(SessionError::NotFound) => {}
                 Err(error) => return Err(error.into()),
             }
+        }
+        model_store::put(self.store, &state, step, optimizer)?;
+        model_store::put(self.store, &weights, step, |sink| Ok(model.save(sink)?))?;
+        for id in [&weights, &state] {
+            model_store::keep_only(self.store, id, step)?;
         }
         Ok(())
     }
@@ -152,7 +143,7 @@ pub(crate) fn decode_scale(prepared: &[TrainingExample]) -> f32 {
 /// Runs `engine` until its epochs are done or `cancelled` says so.
 /// `settings` is read before every step; `report` gets every status.
 pub(crate) fn run(
-    engine: &mut dyn TrainEngine,
+    engine: &mut impl TrainEngine,
     data: Data<'_>,
     checkpoints: &Checkpoints<'_>,
     settings: impl Fn() -> Option<Settings>,
@@ -173,7 +164,7 @@ pub(crate) fn run(
     let current = Cell::new(Settings::default().updated(settings().unwrap_or_default()));
     let progress = RefCell::new(json!({
         "device": "cuda", "step": null, "completed_chunks": 0, "total_chunks": null,
-        "checkpoint_step": null, "loss": null, "validation_loss": null,
+        "checkpoint_step": null, "checkpoint_artifact": null, "loss": null, "validation_loss": null,
         "chunks_per_epoch": total,
     }));
     let send = |state: &str| {
@@ -208,7 +199,7 @@ pub(crate) fn run(
             }
         });
         let watcher_done = Finished(&finished);
-        let end = train::train(
+        let end = pollster::block_on(train::train(
             engine,
             data,
             &mut || {
@@ -271,6 +262,11 @@ pub(crate) fn run(
                             "checkpoint_step",
                             json!(optimizer.step),
                         );
+                        set_field(
+                            &mut progress.borrow_mut(),
+                            "checkpoint_artifact",
+                            json!(model_store::checkpoint_name(checkpoints.job)),
+                        );
                         send(if last_in_epoch {
                             "validating"
                         } else {
@@ -285,7 +281,7 @@ pub(crate) fn run(
                 }
                 Ok(())
             },
-        );
+        ));
         drop(watcher_done);
         end
     })?;

@@ -2,7 +2,7 @@
 //! its result lines, unchanged, as one log entry. The client sends no input.
 use crate::{
     capabilities,
-    cards::{self, Claim, Lease},
+    claims::{self, Claim, Lease},
     http::api_error,
     AppState,
 };
@@ -84,10 +84,10 @@ fn run(
 async fn start(State(state): State<AppState>) -> Response {
     let lease = match Lease::acquire([Claim::EveryCard]) {
         Ok(lease) => lease,
-        Err(taken) => return cards::busy_response(taken),
+        Err(taken) => return claims::busy_response(taken),
     };
     let started = run(lease, log_path(&state.dataset_dir), |cancel, log| {
-        hmmly_ml_audio_cuda::check::check_all(cancel, log).passed()
+        pollster::block_on(hmmly_ml_audio_cuda::check::check_all(cancel, log)).passed()
     });
     match started {
         Ok(_) => (StatusCode::ACCEPTED, Json(json!({"running": true}))).into_response(),
@@ -132,7 +132,7 @@ mod tests {
 
     #[test]
     fn keeps_lines_unchanged_and_holds_the_gpu_while_running() {
-        let _serial = crate::cards::GPU_TESTS.lock().unwrap();
+        let _serial = crate::claims::GPU_TESTS.lock().unwrap();
         let root = std::env::temp_dir().join(format!("gpu-check-{}", std::process::id()));
         let path = log_path(&root);
         let (go, wait) = std::sync::mpsc::channel::<()>();

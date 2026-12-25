@@ -1,6 +1,6 @@
 //! Dataset routes.
 use crate::{
-    cards, codec_evaluation, dataset_ingest,
+    claims, codec_evaluation, dataset_ingest,
     dataset_manifest::{self, DatasetManifest},
     http::api_error,
     AppState,
@@ -374,7 +374,7 @@ async fn delete_dataset(State(s): State<AppState>, Path(dataset_id): Path<String
             "Dataset work is in progress. Try again when it has finished.",
         );
     };
-    if cards::any_card_in_use() {
+    if claims::any_card_in_use() {
         return api_error(
             StatusCode::CONFLICT,
             "DATASET_BUSY",
