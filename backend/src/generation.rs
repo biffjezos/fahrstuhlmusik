@@ -7,8 +7,8 @@
 //! runs. If nobody fetches it any more, it stops and frees the GPU.
 use crate::{
     capabilities::{self, Work},
-    cards,
     claims::{self, Claim, Lease},
+    compute::{self, Backend, Device},
     http::api_error,
     jobs::{Kind, Run},
     model_store,
@@ -27,14 +27,13 @@ use axum::{
 };
 use fahrstuhlmusik_song::{render, stereo, wav_bytes, Report, DEFAULT_TOP_K};
 use hmmly_audio::Planar;
-use hmmly_compute_cuda::CudaRuntime;
 use hmmly_ml_audio::{
     codec::EncodecDecoder,
-    generate::{Engine, GenerateOptions, MAX_SECONDS, MAX_TEMPERATURE, MIN_TEMPERATURE},
+    generate::{CpuEngine, Engine, GenerateOptions, MAX_SECONDS, MAX_TEMPERATURE, MIN_TEMPERATURE},
     model::Frame,
 };
-use hmmly_ml_audio_cuda::CudaEncodecDecoder;
-use hmmly_ml_audio_cuda::{CudaEngine, Matmul};
+use hmmly_ml_audio_cuda::CudaEngine;
+use hmmly_ml_audio_wgpu::WgpuEngine;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -76,7 +75,8 @@ struct Output {
     /// listener; the speed leaves the waiting out.
     started: Instant,
     waited: Duration,
-    matmul: &'static str,
+    matmul: Option<&'static str>,
+    backend: Backend,
     card: u32,
     run: Run,
 }
@@ -107,6 +107,7 @@ impl Output {
             "tokens_per_second": report.tokens_per_second,
             "realtime_factor": report.realtime_factor,
             "matmul": self.matmul,
+            "backend": self.backend,
             "card": self.card,
         })
     }
@@ -201,29 +202,34 @@ fn encodec_weights() -> PathBuf {
         .map_or_else(|_| "/app/encodec_48khz.safetensors".into(), PathBuf::from)
 }
 
-fn run(weights: &[u8], card: u32, options: GenerateOptions, output: &mut Output) -> Result<()> {
+fn run(weights: &[u8], options: GenerateOptions, output: &mut Output) -> Result<()> {
     let model = training::load_model(weights)?;
     let decoder = EncodecDecoder::load(BufReader::new(
         fs::File::open(encodec_weights()).context("Cannot open the EnCodec weights.")?,
     ))?;
-    let runtime = CudaRuntime::new(card)?;
-    let matmul = Matmul::best(std::slice::from_ref(&runtime))?;
-    let decoder = CudaEncodecDecoder::with_matmul(&runtime, &decoder, matmul)?;
-    output.matmul = matmul.name();
-    let mut engine = CudaEngine::with_matmul(&runtime, &model, matmul)?;
-    produce(
-        &mut engine,
-        |frames| stereo(pollster::block_on(decoder.decode_segment(frames))?),
-        options,
-        output,
-    )
+    let device = Device::open(output.backend, output.card)?;
+    let decoder = device.decoder(&decoder)?;
+    let decode = |frames: &[Frame]| stereo(decoder.decode_segment(frames)?);
+    output.matmul = device.matmul();
+    match &device {
+        Device::Cpu => produce(&mut CpuEngine::new(&model), decode, options, output),
+        Device::Cuda { runtime, matmul } => {
+            let mut engine = CudaEngine::with_matmul(runtime, &model, *matmul)?;
+            produce(&mut engine, decode, options, output)
+        }
+        Device::Vulkan(device) => {
+            let mut engine = pollster::block_on(WgpuEngine::new(device, &model))?;
+            produce(&mut engine, decode, options, output)
+        }
+    }
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GenerateRequest {
     model_id: String,
-    /// The card that generates.
+    /// What generates.
+    backend: Backend,
     card: u32,
     /// 0 generates until cancelled.
     seconds: u32,
@@ -283,10 +289,10 @@ async fn start(
     if !safe_id(&request.model_id) {
         return transformer::invalid_id();
     }
-    let card = request.card;
-    let chosen = match cards::chosen(cards::detected(), &[card]) {
+    let (backend, card) = (request.backend, request.card);
+    let chosen = match compute::chosen(compute::offers(), backend, &[card]) {
         Ok(chosen) => chosen,
-        Err(message) => return cards::invalid(message),
+        Err(message) => return compute::invalid(message),
     };
     if model_store::model_id(&request.model_id).is_err() {
         return transformer::invalid_id();
@@ -318,7 +324,7 @@ async fn start(
             )
         }
     };
-    let lease = match Lease::acquire([Claim::Card(card), Claim::Song]) {
+    let lease = match Lease::acquire([Claim::on(backend, card), Claim::Song]) {
         Ok(lease) => lease,
         Err(taken) => return claims::busy_response(taken),
     };
@@ -334,7 +340,7 @@ async fn start(
         let run = s.jobs.start(
             Kind::Song,
             &job_id,
-            json!({"seed": options.seed, "card": card}),
+            json!({"seed": options.seed, "backend": backend, "card": card}),
         )?;
         let output = Output {
             directory,
@@ -345,7 +351,8 @@ async fn start(
             frames: 0,
             started: Instant::now(),
             waited: Duration::ZERO,
-            matmul: "",
+            matmul: None,
+            backend,
             card,
             run,
         };
@@ -365,7 +372,7 @@ async fn start(
     };
     tokio::task::spawn_blocking(move || {
         let _lease = lease;
-        let result = run(&weights, card, options, &mut output);
+        let result = run(&weights, options, &mut output);
         let recorded = output.finish(options.seed, result);
         if let Err(error) = recorded {
             eprintln!("Cannot record the generation result: {error:#}");
@@ -466,8 +473,9 @@ mod tests {
             frames: 0,
             started: Instant::now(),
             waited: Duration::ZERO,
+            backend: Backend::Cpu,
             card: 0,
-            matmul: "",
+            matmul: None,
             run: jobs.start(Kind::Song, "s", json!({})).unwrap(),
         };
         output.run.begin().unwrap();

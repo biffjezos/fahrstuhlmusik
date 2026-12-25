@@ -2,7 +2,10 @@
 //! segments, `hmmly-ml`'s encoder turns each into codebook ids, and they are
 //! stored in the app's FSCODEC1 token container.
 use crate::{
-    audio_decode::decode_to_float_wav, audio_preprocess, codec_training_data::TokenizedItemRef,
+    audio_decode::decode_to_float_wav,
+    audio_preprocess,
+    codec_training_data::TokenizedItemRef,
+    compute::{Backend, Device, Encoder},
     dataset_manifest::DatasetManifest,
 };
 use anyhow::{anyhow, Context, Result};
@@ -10,9 +13,7 @@ use hmmly_audio::{
     encodec::{Frame as Segment, Framer},
     Planar,
 };
-use hmmly_compute_cuda::CudaRuntime;
 use hmmly_ml_audio::{codec::EncodecEncoder, model::Frame};
-use hmmly_ml_audio_cuda::{CudaEncodecEncoder, Matmul};
 use serde::Serialize;
 use std::cell::OnceCell;
 use std::{
@@ -211,7 +212,7 @@ fn tokenize_item(
     source_digest: &str,
     codec_input_digest: &str,
     codec_input_path: &Path,
-    encoder: &CudaEncodecEncoder,
+    encoder: &Encoder<'_>,
 ) -> Result<TokenizedAudioReceipt> {
     let spec = CodecSpec::default();
     spec.validate()?;
@@ -221,7 +222,7 @@ fn tokenize_item(
     let temporary = staging.join(format!("encodec-{}-{nonce}.fsc", std::process::id()));
 
     let encoded = write_container(codec_input_path, &temporary, &spec, &|audio| {
-        Ok(pollster::block_on(encoder.encode_segment(audio))?)
+        encoder.encode_segment(audio)
     });
     let encoded = match encoded {
         Ok(value) => value,
@@ -279,7 +280,7 @@ fn tokenize_item(
 pub fn tokenize_dataset(
     root: &Path,
     manifest: &DatasetManifest,
-    card: u32,
+    (backend, card): (Backend, u32),
     mut progress: impl FnMut(usize) -> bool,
 ) -> Result<Vec<TokenizedItemRef>> {
     manifest
@@ -292,7 +293,7 @@ pub fn tokenize_dataset(
     fs::create_dir_all(&receipts)?;
     let mut items = Vec::with_capacity(manifest.items.len());
     // Loaded for the first item that has no stored tokens.
-    let (host, runtime) = (OnceCell::new(), OnceCell::new());
+    let (host, device) = (OnceCell::new(), OnceCell::new());
     let mut encoder = None;
 
     for item in &manifest.items {
@@ -317,16 +318,13 @@ pub fn tokenize_dataset(
             if host.get().is_none() {
                 let _ = host.set(load_encoder()?);
             }
-            if runtime.get().is_none() {
-                let _ = runtime.set(
-                    CudaRuntime::new(card).with_context(|| format!("Cannot use card {card}."))?,
-                );
+            if device.get().is_none() {
+                let _ = device.set(Device::open(backend, card)?);
             }
-            let (Some(runtime), Some(host)) = (runtime.get(), host.get()) else {
+            let (Some(device), Some(host)) = (device.get(), host.get()) else {
                 return Err(anyhow!("No encoder."));
             };
-            let matmul = Matmul::best(std::slice::from_ref(runtime))?;
-            encoder = Some(CudaEncodecEncoder::with_matmul(runtime, host, matmul)?);
+            encoder = Some(device.encoder(host)?);
         }
         let encoder = encoder.as_ref().ok_or_else(|| anyhow!("No encoder."))?;
         let staging = root.join("codec-input-staging");

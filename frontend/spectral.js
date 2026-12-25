@@ -3,7 +3,7 @@ import init, { spectrogram } from "./pkg/audio_preprocessor.js";
 import { request } from "./http.js?v=dev";
 import { $, emit, on, status } from "./ui.js?v=dev";
 import { getSettings } from "./settings.js?v=dev";
-import { cardsMissing, chosenCards } from "./cards.js?v=dev";
+import { cardsMissing, chosen } from "./cards.js?v=dev";
 
 // A long recording contributes at most this many frames, spread over its length.
 const MAX_FRAMES_PER_FILE = 4000;
@@ -61,9 +61,10 @@ $("train").addEventListener("click", async () => {
     const frames = await prepare(files, settings);
     const total = frames.length / bins;
     if (total < 2) throw new Error("The recordings are too short: at least two spectral frames are needed.");
+    const { backend, cards: [card] } = chosen("train");
     const session = await request("/training-sessions", { method: "POST", json: {
       model_id: $("spectralModelId").value.trim(),
-      card: chosenCards("train")[0],
+      backend, card,
       preprocessing: { sample_rate: settings.sampleRate, fft_size: settings.fftSize, hop_size: settings.fftSize / 4 },
     } });
     // Split evenly, so that no request is left with a single frame.

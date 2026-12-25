@@ -1,11 +1,11 @@
 mod audio_decode;
 mod audio_preprocess;
 mod capabilities;
-mod cards;
 mod claims;
 mod codec_evaluation;
 mod codec_runtime;
 mod codec_training_data;
+mod compute;
 mod dataset_ingest;
 mod dataset_manifest;
 mod generation;
@@ -24,7 +24,7 @@ mod spectral_api;
 
 use crate::{
     http::{origins_of, protected, ApiToken},
-    spectral_api::{GpuEngines, TrainingSession},
+    spectral_api::TrainingSession,
 };
 use anyhow::{anyhow, Result};
 use axum::{extract::State, routing::get, Json, Router};
@@ -40,7 +40,7 @@ use tower_http::{cors::CorsLayer, limit::RequestBodyLimitLayer};
 
 #[derive(Clone)]
 struct AppState {
-    pub(crate) spectral_engines: Arc<GpuEngines>,
+    pub(crate) spectral_engines: Arc<compute::SpectralEngines>,
     pub(crate) dataset_dir: PathBuf,
     pub(crate) jobs: jobs::Jobs,
     pub(crate) training_sessions: Arc<RwLock<HashMap<String, TrainingSession>>>,
@@ -53,9 +53,7 @@ async fn health(State(_s): State<AppState>) -> Json<serde_json::Value> {
     Json(serde_json::json!({
         "ok": true,
         "status": "ok",
-        "build": std::env::var("BUILD_NUMBER").unwrap_or_else(|_| "dev".to_owned()),
-        "cuda_device": "CUDA device 0",
-        "cuda_required": true
+        "build": std::env::var("BUILD_NUMBER").unwrap_or_else(|_| "dev".to_owned())
     }))
 }
 
@@ -92,16 +90,29 @@ async fn main() -> Result<()> {
 
     let token = ApiToken::new(std::env::var("API_TOKEN").ok())?;
 
-    // The cards are detected before HTTP starts. No CPU fallback is permitted.
-    let cards = cards::listed(cards::detected());
-    if !cards.iter().any(|card| card.usable) {
-        return Err(anyhow!("No usable NVIDIA card was found."));
+    // Detected before HTTP starts.
+    let offers = compute::offers();
+    for offer in offers {
+        match &offer.reason {
+            Some(reason) => println!("{}: not available ({reason})", offer.name),
+            None => {
+                for card in &offer.cards {
+                    println!(
+                        "{} card {}: {} (usable: {})",
+                        offer.name, card.card, card.name, card.usable
+                    );
+                }
+            }
+        }
     }
-    for card in &cards {
-        println!(
-            "Card {}: {} (usable: {})",
-            card.card, card.name, card.usable
-        );
+    if !offers
+        .iter()
+        .flat_map(|offer| &offer.cards)
+        .any(|c| c.usable)
+    {
+        return Err(anyhow!(
+            "Nothing to compute on: no usable CUDA or Vulkan card, and the CPU is not switched on (ENABLE_CPU=1)."
+        ));
     }
 
     let data_dir = std::env::var("DATA_DIR").unwrap_or_else(|_| "/app/data".into());
@@ -153,7 +164,7 @@ async fn main() -> Result<()> {
     .await
     .map_err(|e| anyhow!("Could not bind HTTP listener on port {port}: {e}"))?;
 
-    println!("CUDA-only Fahrstuhlmusik Lab backend listening on {address} port {port}");
+    println!("Fahrstuhlmusik backend listening on {address} port {port}");
 
     axum::serve(listener, app)
         .await

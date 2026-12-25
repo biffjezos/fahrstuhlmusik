@@ -93,7 +93,7 @@ function serverFields(server) {
       const capabilities = await request("/capabilities", { server });
       if (current !== attempt) return;
       show(`Connected. Server build ${health.build}.`, "Connected");
-      setCards(server, capabilities.cards);
+      setCards(server, capabilities.backends);
       emit(panel.event, { capabilities });
     } catch (error) {
       if (current !== attempt) return;

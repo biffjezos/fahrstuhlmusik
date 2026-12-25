@@ -3,7 +3,7 @@
 import { blobRequest, request, save } from "./http.js?v=dev";
 import { $, emit, invalid, on, status } from "./ui.js?v=dev";
 import { ensureDataset } from "./datasets.js?v=dev";
-import { cardsMissing, chosenCards } from "./cards.js?v=dev";
+import { cardsMissing, chosen } from "./cards.js?v=dev";
 import { duration, gpuTiles, number, tiles } from "./metrics.js?v=dev";
 import { lossChart } from "./chart.js?v=dev";
 
@@ -144,7 +144,7 @@ async function follow() {
   if (!job()) return show(null);
   try {
     const result = await request(jobPath());
-    const load = await gpuTiles("train", result.cards);
+    const load = await gpuTiles("train", result.backend === "cuda" ? result.cards : []);
     if (current !== watch) return;
     // The load is the job's only while it runs.
     show(result, ACTIVE.includes(result.state) ? load : []);
@@ -164,7 +164,7 @@ async function follow() {
 async function begin(modelId, datasetId, resume) {
   const previous = job();
   const started = await request("/models/transformer/train", { method: "POST", json: {
-    ...settings(), model_id: modelId, dataset_id: datasetId, resume, cards: chosenCards("train"),
+    ...settings(), model_id: modelId, dataset_id: datasetId, resume, ...chosen("train"),
     ...(resume ? { job_id: previous.jobId } : {}),
   } });
   localStorage.setItem(JOB_KEY, JSON.stringify({ jobId: started.job_id, modelId, datasetId }));
@@ -256,9 +256,10 @@ for (const id of LIVE_FIELDS) {
   }));
 }
 
-function showMachine({ cards, note }) {
-  const size = (card) => (card.memory_total_bytes ? ` · ${(card.memory_total_bytes / 1e9).toFixed(1)} GB` : "");
-  $("machineStatus").textContent = `${cards.map((card) => `${card.name}${size(card)}`).join(", ")} · ${note}`;
+function showMachine({ backends, note }) {
+  const size = (card) => (card.memory_total_bytes ? ` ${(card.memory_total_bytes / 1e9).toFixed(1)} GB` : "");
+  const found = backends.flatMap((backend) => backend.cards.map((card) => `${backend.name} ${card.name}${size(card)}`));
+  $("machineStatus").textContent = `${found.join(", ")} · ${note}`;
 }
 
 on("connected", ({ capabilities }) => {

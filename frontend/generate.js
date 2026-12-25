@@ -4,7 +4,7 @@ import { blobRequest, modelBlob, request, save } from "./http.js?v=dev";
 import { $, fill, invalid, keepOnChange, on, status } from "./ui.js?v=dev";
 import { duration, gpuTiles, number, tiles } from "./metrics.js?v=dev";
 import { browserSong } from "./browser-song.js?v=dev";
-import { cardsMissing, chosenCards } from "./cards.js?v=dev";
+import { cardsMissing, chosen } from "./cards.js?v=dev";
 
 // Where a song can be made, and on what. `missing` says why one cannot.
 const here = () => $("generateLocation").value === "browser";
@@ -187,7 +187,7 @@ async function follow(id) {
       buttons();
       await play(blob);
     }
-    const load = report.state === "running" ? await gpuTiles("generate", [report.card]) : [];
+    const load = report.state === "running" ? await gpuTiles("generate", report.backend === "cuda" ? [report.card] : []) : [];
     if (id !== job) return;
     showReport(report, load);
     const made = duration(report.seconds);
@@ -213,8 +213,9 @@ async function generateSong(model, seconds, temperature) {
   try {
     await newSong();
     const seed = $("generateSeed").value.trim();
+    const { backend, cards: [card] } = chosen("generate");
     const started = await api("/models/transformer/generate", { method: "POST", json: {
-      model_id: model, card: chosenCards("generate")[0], seconds: continuous ? 0 : seconds, temperature, ...(seed ? { seed: Number(seed) } : {}),
+      model_id: model, backend, card, seconds: continuous ? 0 : seconds, temperature, ...(seed ? { seed: Number(seed) } : {}),
     } });
     job = started.job_id;
     songName = job;
@@ -264,7 +265,8 @@ async function generateFile(model, seconds, temperature) {
   status("spectralGenerateStatus", "Generating…");
   try {
     const began = performance.now();
-    spectralAudio = await blobRequest("/generate", { server: "generate", method: "POST", json: { model_id: model, card: chosenCards("generate")[0], seconds, temperature } });
+    const { backend, cards: [card] } = chosen("generate");
+    spectralAudio = await blobRequest("/generate", { server: "generate", method: "POST", json: { model_id: model, backend, card, seconds, temperature } });
     const took = (performance.now() - began) / 1000;
     URL.revokeObjectURL($("player").src);
     $("player").src = URL.createObjectURL(spectralAudio);

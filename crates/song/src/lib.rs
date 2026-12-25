@@ -78,7 +78,7 @@ pub async fn render(
     let mut made = 0;
     let mut failure: Option<Error> = None;
     let cancel = AtomicBool::new(false);
-    generate(engine, options, &cancel, |frames| {
+    generate(engine, options, &cancel, async |frames| {
         waiting.extend_from_slice(frames);
         let step = (|| -> Result<ControlFlow<()>> {
             while waiting.len() >= SEGMENT_FRAMES && !stop() {
