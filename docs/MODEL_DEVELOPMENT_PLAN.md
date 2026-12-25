@@ -55,10 +55,9 @@ The Transformer model, its training and generation, and EnCodec run on `hmmly-ml
 - [x] Encode with the Rust EnCodec encoder of `hmmly-ml`.
 - [x] Add the Rust runtime adapter and authenticated `POST /datasets/:dataset_id/codec-tokens/prepare` endpoint.
 - [x] Make device selection deployment-configurable through `CODEC_DEVICE=auto|cpu|cuda` and Python selection configurable through `CODEC_PYTHON`.
-- [x] Keep PCM8/μ-law8 as optional scalar reference baselines only; they do not gate codec selection.
 - [x] Preserve source stereo for EnCodec tokenization by decoding the verified source object directly; stereo left/right channels remain distinct, mono is duplicated, and multichannel inputs above stereo are rejected for explicit conversion.
 
-Task 1 is complete: the selected codec, versioned token layout, decoder input policy, Rust/Python runtime adapter, device selection, and live job telemetry are implemented. The separate canonical dataset-example pipeline remains mono by design; EnCodec tokenization uses the verified source directly to preserve stereo. No comparative pre-run hardware benchmark is required; runtime telemetry is collected during ordinary jobs.
+Task 1 is complete: the selected codec, versioned token layout, decoder input policy, Rust/Python runtime adapter, device selection, and live job telemetry are implemented. EnCodec tokenization uses the verified source directly to preserve stereo. No comparative pre-run hardware benchmark is required; runtime telemetry is collected during ordinary jobs.
 
 ### Milestone 1, Task 2 progress — architecture specified
 
@@ -118,14 +117,12 @@ The current PyTorch implementation is a working prototype, not the target archit
 
 ## Implemented foundation
 
-- Versioned dataset manifests, authenticated validation/persistence, WAV/FLAC/MP3/Ogg-Vorbis streaming ingestion, integrity verification, resumable uploads, and canonical mono 22.05 kHz preprocessing v2.
+- Versioned dataset manifests, authenticated validation/persistence, WAV/FLAC/MP3/Ogg-Vorbis streaming ingestion, integrity verification, resumable uploads.
 - Leakage checks and deterministic group-aware split assignment; filename-derived descriptive artist/track/album metadata.
-- A bounded order-preserving token sequence packer.
 - EnCodec 48 kHz discrete tokenization worker and Rust API adapter, with content-addressed FSCODEC1 token artifacts, source-stereo preservation, CPU/CUDA device selection, and live encode/decode runtime/resource telemetry.
 - Versioned Transformer causal frame-Transformer architecture contract, configuration validation, parameter/resource estimates, and read-only architecture report API.
 - Safetensors Transformer float32 artifact format (single flat parameter tensor in this migration slice), deterministic seeded initialization, SHA-256/compatibility validation, and authenticated initialize/import/validate APIs.
 - EnCodec-specific FSCODEC1 validation and persisted 2-second, four-codebook training examples with BOS/EOS, masks, split isolation, conditioning, segment metadata, and recurrent-memory boundary markers.
-- Optional authenticated PCM8/μ-law8 reference evaluation.
 - Spectral model remains the only model registered in the generic runtime/library UI. Transformer still has a transitional experimental PyTorch training worker; its artifact format has begun migrating to Safetensors. The target is a Rust-native training/autodiff/optimizer stack and a Rust EnCodec port. It is not integrated into the generic model registry or frontend, and neural inference/decoding is not implemented.
 
 ## Explicitly on hold

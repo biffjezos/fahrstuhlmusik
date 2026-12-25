@@ -3,7 +3,6 @@ mod audio_preprocess;
 mod auth;
 mod capabilities;
 mod claims;
-mod codec_evaluation;
 mod codec_runtime;
 mod codec_training_data;
 mod compute;
@@ -13,7 +12,6 @@ mod generation;
 mod gpu_check;
 mod model_publish;
 mod model_store;
-mod sequence_packing;
 mod training;
 mod transformer;
 
