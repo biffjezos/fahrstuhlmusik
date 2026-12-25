@@ -452,11 +452,6 @@ pub async fn reuse_existing_object(
     Ok(Some(receipt))
 }
 
-/// Objects shared with another dataset are retained; token objects and packed examples are untouched.
-pub fn cleanup_trained_dataset_sources(root: &Path, dataset_id: &str) -> Result<usize> {
-    remove_unshared_sources(root, &read_manifest_file(root, dataset_id)?)
-}
-
 fn read_manifest_file(root: &Path, dataset_id: &str) -> Result<DatasetManifest> {
     if !valid_id(dataset_id) {
         return Err(anyhow!("Invalid dataset identifier."));
@@ -472,17 +467,28 @@ fn read_manifest_file(root: &Path, dataset_id: &str) -> Result<DatasetManifest> 
     Ok(manifest)
 }
 
-/// Remove the source audio of `manifest` that no other dataset declares.
-fn remove_unshared_sources(root: &Path, manifest: &DatasetManifest) -> Result<usize> {
+/// Remove the source audio of the items of `manifest`, which may be older than
+/// the stored one of its dataset. Audio that another dataset declares is kept,
+/// and so is that of items added to this one since. Nothing may be storing or
+/// reusing audio meanwhile: the caller holds the dataset lock for writing.
+/// Token objects and packed examples are untouched.
+pub fn remove_unshared_sources(root: &Path, manifest: &DatasetManifest) -> Result<usize> {
+    let digest = |item: &DatasetItem| item.audio_sha256.to_ascii_lowercase();
+    let covered: std::collections::HashSet<_> = manifest
+        .items
+        .iter()
+        .map(|item| (item.item_id.as_str(), digest(item)))
+        .collect();
     let own_file = format!("{}.json", manifest.dataset_id);
-    let mut shared = std::collections::HashSet::new();
+    let mut kept = std::collections::HashSet::new();
     for entry in std::fs::read_dir(root.join("manifests"))? {
         let entry = entry?;
-        if !entry.file_type()?.is_file() || entry.file_name().to_string_lossy() == own_file {
+        if !entry.file_type()?.is_file() {
             continue;
         }
+        let own = entry.file_name().to_string_lossy() == own_file;
         // A manifest that cannot be read may share audio, so nothing is removed.
-        let other: DatasetManifest = std::fs::read(entry.path())
+        let stored: DatasetManifest = std::fs::read(entry.path())
             .map_err(anyhow::Error::from)
             .and_then(|bytes| Ok(serde_json::from_slice(&bytes)?))
             .map_err(|error| {
@@ -491,14 +497,16 @@ fn remove_unshared_sources(root: &Path, manifest: &DatasetManifest) -> Result<us
                     entry.path().display()
                 )
             })?;
-        for item in other.items {
-            shared.insert(item.audio_sha256.to_ascii_lowercase());
+        for item in &stored.items {
+            if !(own && covered.contains(&(item.item_id.as_str(), digest(item)))) {
+                kept.insert(digest(item));
+            }
         }
     }
     let mut removed = 0usize;
     for item in &manifest.items {
-        let digest = item.audio_sha256.to_ascii_lowercase();
-        if shared.contains(&digest) {
+        let digest = digest(item);
+        if kept.contains(&digest) {
             continue;
         }
         match std::fs::remove_file(root.join("objects").join(&digest[..2]).join(&digest)) {
@@ -1196,6 +1204,32 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_job_removes_only_the_audio_it_trained_on() {
+        let root = std::env::temp_dir().join(format!("trained-sources-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let [trained, shared, twice, added] = ["a", "b", "c", "d"].map(|c| c.repeat(64));
+        let job = test_manifest("first", &[&trained, &shared, &twice]);
+        // Since the job began a track was added, and one it trains on again.
+        let now = test_manifest("first", &[&trained, &shared, &twice, &added, &twice]);
+        let other = test_manifest("second", &[&shared]);
+        write_file(&root, "manifests/first.json", now.to_string().as_bytes());
+        write_file(&root, "manifests/second.json", other.to_string().as_bytes());
+        let object = |digest: &str| format!("objects/{}/{digest}", &digest[..2]);
+        for digest in [&trained, &shared, &twice, &added] {
+            write_file(&root, &object(digest), b"x");
+        }
+
+        let job = serde_json::from_value(job).unwrap();
+        assert_eq!(remove_unshared_sources(&root, &job).unwrap(), 1);
+
+        assert!(!root.join(object(&trained)).exists());
+        for digest in [&shared, &twice, &added] {
+            assert!(root.join(object(digest)).exists(), "{digest}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn an_unreadable_manifest_stops_deletion() {
         let root = std::env::temp_dir().join(format!("delete-unreadable-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -1210,7 +1244,8 @@ mod tests {
         write_file(&root, "manifests/damaged.json", b"{");
         write_file(&root, &format!("objects/aa/{digest}"), b"x");
         assert!(delete_dataset(&root, "first").is_err());
-        assert!(cleanup_trained_dataset_sources(&root, "first").is_err());
+        let first = serde_json::from_value(test_manifest("first", &[digest.as_str()])).unwrap();
+        assert!(remove_unshared_sources(&root, &first).is_err());
         assert!(root.join(format!("objects/aa/{digest}")).exists());
         assert!(root.join("manifests/first.json").exists());
         std::fs::remove_dir_all(root).unwrap();
