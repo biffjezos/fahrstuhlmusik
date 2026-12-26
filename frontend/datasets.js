@@ -426,6 +426,7 @@ async function upload() {
   report("Checking the manifest…");
   await request("/datasets/validate", { method: "POST", json: manifest });
   const backend = $("datasetTokenizer").value;
+  if (!backend) throw new Error("Choose on the Recordings tab where the recordings are tokenized.");
   if (backend === "server") {
     report("Uploading…");
     await transfer(manifest);
@@ -537,7 +538,7 @@ webgpuUnavailable().then((reason) => {
   const option = $("datasetTokenizer").querySelector('[value="webgpu"]');
   option.disabled = true;
   option.textContent += ` (${reason})`;
-  if (option.selected) $("datasetTokenizer").value = "server";
+  if (option.selected) $("datasetTokenizer").value = "";
 });
 
 on("viewshown", (view) => {
