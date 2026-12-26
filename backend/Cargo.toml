@@ -16,18 +16,18 @@ anyhow = "1"
 async-trait = "0.1"
 fahrstuhlmusik-song = { path = "../crates/song" }
 hound = "3.5"
-hmmly-ml-audio = { git = "https://github.com/biffjezos/hmmly-ml", rev = "7ad70c54727554bdaeb4d8ffe7e591e18bb8cae8" }
+hmmly-ml-audio = { git = "https://github.com/biffjezos/hmmly-ml", rev = "96c38e064a134dd51ae861c3c18d9c8a62ff4a9a" }
 hmmly-auth-core = { git = "https://github.com/biffjezos/hmmly-security", rev = "41f3c0b1d4e474981b5d187d324fc80b95c80b23" }
 hmmly-codec-tokens = { git = "https://github.com/biffjezos/hmmly-media", rev = "8ddced3e99316275cd0769789a7a2df47f9dcf26" }
 hmmly-dataset = { git = "https://github.com/biffjezos/hmmly-media", rev = "8ddced3e99316275cd0769789a7a2df47f9dcf26" }
-hmmly-ml-server = { git = "https://github.com/biffjezos/hmmly-ml", rev = "7ad70c54727554bdaeb4d8ffe7e591e18bb8cae8" }
-hmmly-ml-session = { git = "https://github.com/biffjezos/hmmly-ml", rev = "7ad70c54727554bdaeb4d8ffe7e591e18bb8cae8" }
-hmmly-ml-store-sqlite = { git = "https://github.com/biffjezos/hmmly-ml", rev = "7ad70c54727554bdaeb4d8ffe7e591e18bb8cae8" }
-hmmly-ml-audio-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "7ad70c54727554bdaeb4d8ffe7e591e18bb8cae8" }
-hmmly-compute-wgpu = { git = "https://github.com/biffjezos/hmmly-ml", rev = "7ad70c54727554bdaeb4d8ffe7e591e18bb8cae8" }
-hmmly-ml-audio-wgpu = { git = "https://github.com/biffjezos/hmmly-ml", rev = "7ad70c54727554bdaeb4d8ffe7e591e18bb8cae8" }
-hmmly-compute = { git = "https://github.com/biffjezos/hmmly-ml", rev = "7ad70c54727554bdaeb4d8ffe7e591e18bb8cae8" }
-hmmly-compute-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "7ad70c54727554bdaeb4d8ffe7e591e18bb8cae8" }
+hmmly-ml-server = { git = "https://github.com/biffjezos/hmmly-ml", rev = "96c38e064a134dd51ae861c3c18d9c8a62ff4a9a" }
+hmmly-ml-session = { git = "https://github.com/biffjezos/hmmly-ml", rev = "96c38e064a134dd51ae861c3c18d9c8a62ff4a9a" }
+hmmly-ml-store-sqlite = { git = "https://github.com/biffjezos/hmmly-ml", rev = "96c38e064a134dd51ae861c3c18d9c8a62ff4a9a" }
+hmmly-ml-audio-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "96c38e064a134dd51ae861c3c18d9c8a62ff4a9a" }
+hmmly-compute-wgpu = { git = "https://github.com/biffjezos/hmmly-ml", rev = "96c38e064a134dd51ae861c3c18d9c8a62ff4a9a" }
+hmmly-ml-audio-wgpu = { git = "https://github.com/biffjezos/hmmly-ml", rev = "96c38e064a134dd51ae861c3c18d9c8a62ff4a9a" }
+hmmly-compute = { git = "https://github.com/biffjezos/hmmly-ml", rev = "96c38e064a134dd51ae861c3c18d9c8a62ff4a9a" }
+hmmly-compute-cuda = { git = "https://github.com/biffjezos/hmmly-ml", rev = "96c38e064a134dd51ae861c3c18d9c8a62ff4a9a" }
 hmmly-audio = { git = "https://github.com/biffjezos/hmmly-media", rev = "8ddced3e99316275cd0769789a7a2df47f9dcf26", features = ["decode"] }
 
 
