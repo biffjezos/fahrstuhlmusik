@@ -29,7 +29,7 @@ use fahrstuhlmusik_song::{render, stereo, wav_bytes, Report, DEFAULT_TOP_K};
 use hmmly_audio::Planar;
 use hmmly_ml_audio::{
     codec::EncodecDecoder,
-    generate::{CpuEngine, Engine, GenerateOptions, MAX_SECONDS, MAX_TEMPERATURE, MIN_TEMPERATURE},
+    generate::{CpuEngine, Engine, GenerateOptions},
     model::Frame,
 };
 use hmmly_ml_audio_cuda::CudaEngine;
@@ -240,10 +240,8 @@ struct GenerateRequest {
 
 impl GenerateRequest {
     fn options(&self) -> Result<GenerateOptions> {
-        if self.seconds > MAX_SECONDS
-            || !(MIN_TEMPERATURE..=MAX_TEMPERATURE).contains(&self.temperature)
-        {
-            return Err(anyhow!("Allowed: up to {MAX_SECONDS} seconds, or 0 for continuous, temperature {MIN_TEMPERATURE}-{MAX_TEMPERATURE}."));
+        if !(self.temperature.is_finite() && self.temperature > 0.0) {
+            return Err(anyhow!("The temperature is a number above 0."));
         }
         let top_k = self.top_k.unwrap_or(DEFAULT_TOP_K);
         if top_k > 1024 {

@@ -544,7 +544,7 @@ dependencies = [
 [[package]]
 name = "hmmly-audio"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-media?rev=8ddced3e99316275cd0769789a7a2df47f9dcf26#8ddced3e99316275cd0769789a7a2df47f9dcf26"
+source = "git+https://github.com/biffjezos/hmmly-media?rev=91360e297470375260df06b19c2e1c231ccfd1fb#91360e297470375260df06b19c2e1c231ccfd1fb"
 dependencies = [
  "rustfft",
  "symphonia",
@@ -565,7 +565,7 @@ dependencies = [
 [[package]]
 name = "hmmly-codec-tokens"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-media?rev=8ddced3e99316275cd0769789a7a2df47f9dcf26#8ddced3e99316275cd0769789a7a2df47f9dcf26"
+source = "git+https://github.com/biffjezos/hmmly-media?rev=91360e297470375260df06b19c2e1c231ccfd1fb#91360e297470375260df06b19c2e1c231ccfd1fb"
 dependencies = [
  "serde",
  "serde_json",
@@ -574,7 +574,7 @@ dependencies = [
 [[package]]
 name = "hmmly-compute"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-ml?rev=692788e3081aa30e3b536c400da3ea8908fa8cb8#692788e3081aa30e3b536c400da3ea8908fa8cb8"
+source = "git+https://github.com/biffjezos/hmmly-ml?rev=d02cb62bb05e1c3bcf710e444082116742218728#d02cb62bb05e1c3bcf710e444082116742218728"
 dependencies = [
  "serde",
 ]
@@ -582,7 +582,7 @@ dependencies = [
 [[package]]
 name = "hmmly-compute-cpu"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-ml?rev=692788e3081aa30e3b536c400da3ea8908fa8cb8#692788e3081aa30e3b536c400da3ea8908fa8cb8"
+source = "git+https://github.com/biffjezos/hmmly-ml?rev=d02cb62bb05e1c3bcf710e444082116742218728#d02cb62bb05e1c3bcf710e444082116742218728"
 dependencies = [
  "hmmly-compute",
 ]
@@ -590,7 +590,7 @@ dependencies = [
 [[package]]
 name = "hmmly-compute-cublas"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-ml?rev=692788e3081aa30e3b536c400da3ea8908fa8cb8#692788e3081aa30e3b536c400da3ea8908fa8cb8"
+source = "git+https://github.com/biffjezos/hmmly-ml?rev=d02cb62bb05e1c3bcf710e444082116742218728#d02cb62bb05e1c3bcf710e444082116742218728"
 dependencies = [
  "cudarc",
  "hmmly-compute",
@@ -601,7 +601,7 @@ dependencies = [
 [[package]]
 name = "hmmly-compute-cuda"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-ml?rev=692788e3081aa30e3b536c400da3ea8908fa8cb8#692788e3081aa30e3b536c400da3ea8908fa8cb8"
+source = "git+https://github.com/biffjezos/hmmly-ml?rev=d02cb62bb05e1c3bcf710e444082116742218728#d02cb62bb05e1c3bcf710e444082116742218728"
 dependencies = [
  "cudarc",
  "hmmly-compute",
@@ -610,7 +610,7 @@ dependencies = [
 [[package]]
 name = "hmmly-compute-wgpu"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-ml?rev=692788e3081aa30e3b536c400da3ea8908fa8cb8#692788e3081aa30e3b536c400da3ea8908fa8cb8"
+source = "git+https://github.com/biffjezos/hmmly-ml?rev=d02cb62bb05e1c3bcf710e444082116742218728#d02cb62bb05e1c3bcf710e444082116742218728"
 dependencies = [
  "hmmly-compute",
  "wgpu",
@@ -619,7 +619,7 @@ dependencies = [
 [[package]]
 name = "hmmly-dataset"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-media?rev=8ddced3e99316275cd0769789a7a2df47f9dcf26#8ddced3e99316275cd0769789a7a2df47f9dcf26"
+source = "git+https://github.com/biffjezos/hmmly-media?rev=91360e297470375260df06b19c2e1c231ccfd1fb#91360e297470375260df06b19c2e1c231ccfd1fb"
 dependencies = [
  "serde",
  "serde_json",
@@ -629,7 +629,7 @@ dependencies = [
 [[package]]
 name = "hmmly-ml-artifact"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-ml?rev=692788e3081aa30e3b536c400da3ea8908fa8cb8#692788e3081aa30e3b536c400da3ea8908fa8cb8"
+source = "git+https://github.com/biffjezos/hmmly-ml?rev=d02cb62bb05e1c3bcf710e444082116742218728#d02cb62bb05e1c3bcf710e444082116742218728"
 dependencies = [
  "hmmly-ml-ops",
  "serde",
@@ -641,7 +641,7 @@ dependencies = [
 [[package]]
 name = "hmmly-ml-audio"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-ml?rev=692788e3081aa30e3b536c400da3ea8908fa8cb8#692788e3081aa30e3b536c400da3ea8908fa8cb8"
+source = "git+https://github.com/biffjezos/hmmly-ml?rev=d02cb62bb05e1c3bcf710e444082116742218728#d02cb62bb05e1c3bcf710e444082116742218728"
 dependencies = [
  "async-trait",
  "hmmly-audio",
@@ -659,7 +659,7 @@ dependencies = [
 [[package]]
 name = "hmmly-ml-audio-cuda"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-ml?rev=692788e3081aa30e3b536c400da3ea8908fa8cb8#692788e3081aa30e3b536c400da3ea8908fa8cb8"
+source = "git+https://github.com/biffjezos/hmmly-ml?rev=d02cb62bb05e1c3bcf710e444082116742218728#d02cb62bb05e1c3bcf710e444082116742218728"
 dependencies = [
  "async-trait",
  "cudarc",
@@ -676,7 +676,7 @@ dependencies = [
 [[package]]
 name = "hmmly-ml-audio-wgpu"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-ml?rev=692788e3081aa30e3b536c400da3ea8908fa8cb8#692788e3081aa30e3b536c400da3ea8908fa8cb8"
+source = "git+https://github.com/biffjezos/hmmly-ml?rev=d02cb62bb05e1c3bcf710e444082116742218728#d02cb62bb05e1c3bcf710e444082116742218728"
 dependencies = [
  "async-trait",
  "hmmly-audio",
@@ -692,7 +692,7 @@ dependencies = [
 [[package]]
 name = "hmmly-ml-cuda"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-ml?rev=692788e3081aa30e3b536c400da3ea8908fa8cb8#692788e3081aa30e3b536c400da3ea8908fa8cb8"
+source = "git+https://github.com/biffjezos/hmmly-ml?rev=d02cb62bb05e1c3bcf710e444082116742218728#d02cb62bb05e1c3bcf710e444082116742218728"
 dependencies = [
  "cudarc",
  "hmmly-compute",
@@ -704,7 +704,7 @@ dependencies = [
 [[package]]
 name = "hmmly-ml-ops"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-ml?rev=692788e3081aa30e3b536c400da3ea8908fa8cb8#692788e3081aa30e3b536c400da3ea8908fa8cb8"
+source = "git+https://github.com/biffjezos/hmmly-ml?rev=d02cb62bb05e1c3bcf710e444082116742218728#d02cb62bb05e1c3bcf710e444082116742218728"
 dependencies = [
  "half",
  "hmmly-compute",
@@ -715,7 +715,7 @@ dependencies = [
 [[package]]
 name = "hmmly-ml-server"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-ml?rev=692788e3081aa30e3b536c400da3ea8908fa8cb8#692788e3081aa30e3b536c400da3ea8908fa8cb8"
+source = "git+https://github.com/biffjezos/hmmly-ml?rev=d02cb62bb05e1c3bcf710e444082116742218728#d02cb62bb05e1c3bcf710e444082116742218728"
 dependencies = [
  "async-trait",
  "axum",
@@ -730,7 +730,7 @@ dependencies = [
 [[package]]
 name = "hmmly-ml-session"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-ml?rev=692788e3081aa30e3b536c400da3ea8908fa8cb8#692788e3081aa30e3b536c400da3ea8908fa8cb8"
+source = "git+https://github.com/biffjezos/hmmly-ml?rev=d02cb62bb05e1c3bcf710e444082116742218728#d02cb62bb05e1c3bcf710e444082116742218728"
 dependencies = [
  "async-trait",
  "serde",
@@ -739,7 +739,7 @@ dependencies = [
 [[package]]
 name = "hmmly-ml-store-sqlite"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-ml?rev=692788e3081aa30e3b536c400da3ea8908fa8cb8#692788e3081aa30e3b536c400da3ea8908fa8cb8"
+source = "git+https://github.com/biffjezos/hmmly-ml?rev=d02cb62bb05e1c3bcf710e444082116742218728#d02cb62bb05e1c3bcf710e444082116742218728"
 dependencies = [
  "async-trait",
  "hmmly-ml-artifact",
@@ -751,7 +751,7 @@ dependencies = [
 [[package]]
 name = "hmmly-ml-wgpu"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-ml?rev=692788e3081aa30e3b536c400da3ea8908fa8cb8#692788e3081aa30e3b536c400da3ea8908fa8cb8"
+source = "git+https://github.com/biffjezos/hmmly-ml?rev=d02cb62bb05e1c3bcf710e444082116742218728#d02cb62bb05e1c3bcf710e444082116742218728"
 dependencies = [
  "hmmly-compute",
  "hmmly-compute-wgpu",
@@ -762,7 +762,7 @@ dependencies = [
 [[package]]
 name = "hmmly-pseudorandom"
 version = "0.1.0"
-source = "git+https://github.com/biffjezos/hmmly-media?rev=8ddced3e99316275cd0769789a7a2df47f9dcf26#8ddced3e99316275cd0769789a7a2df47f9dcf26"
+source = "git+https://github.com/biffjezos/hmmly-media?rev=91360e297470375260df06b19c2e1c231ccfd1fb#91360e297470375260df06b19c2e1c231ccfd1fb"
 
 [[package]]
 name = "hound"

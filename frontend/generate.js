@@ -17,13 +17,14 @@ const api = (path, options) => request(path, { ...options, server: "generate" })
 
 // What each trainer allows: its length and temperature.
 const LIMITS = {
-  transformer: { generateSeconds: [1, 3600, 30], generateTemperature: [0.05, 2, 1] },
+  transformer: { generateSeconds: [1, "", 30], generateTemperature: [0.001, "", 1] },
   spectral: { generateSeconds: [2, 600, 12], generateTemperature: [0.1, 2, 0.8] },
 };
 // Every segment is a 16-bit stereo WAV with this header length.
 const HEADER_BYTES = 44;
 // A continuous song is fetched this many seconds ahead of what plays, and
-// "Save audio" holds its last hour (a segment is 0.99 s).
+// "Save audio" holds its last hour (a segment is 0.99 s); a fixed length is
+// held whole.
 const LEAD_SECONDS = 30;
 const KEPT_SEGMENTS = 3637;
 
@@ -202,7 +203,7 @@ async function follow(id) {
       if (id !== job) return;
       fetched += 1;
       segments.push(blob);
-      if (segments.length > KEPT_SEGMENTS) segments.shift();
+      if (continuous && segments.length > KEPT_SEGMENTS) segments.shift();
       buttons();
       await play(blob);
     }

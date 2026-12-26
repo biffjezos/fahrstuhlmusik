@@ -213,16 +213,7 @@ async fn put_dataset_tokens(
         );
     }
     let source = source.to_owned();
-    let bytes = match to_bytes(body, codec_runtime::MAX_TOKEN_FILE_BYTES).await {
-        Ok(value) => value,
-        Err(error) => {
-            return api_error(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "TOKEN_FILE_TOO_LARGE",
-                format!("{error}"),
-            )
-        }
-    };
+    // Not held while the client sends: see the chunks of an upload.
     let guard = s.dataset_lock.clone().read_owned().await;
     let item = match dataset_ingest::load_manifest_item(&s.dataset_dir, &dataset_id, &item_id).await
     {
@@ -242,6 +233,18 @@ async fn put_dataset_tokens(
             "These tokens were made from other audio than the manifest declares.",
         );
     }
+    drop(guard);
+    let bytes = match to_bytes(body, codec_runtime::token_file_bound(item.duration_ms)).await {
+        Ok(value) => value,
+        Err(error) => {
+            return api_error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "TOKEN_FILE_TOO_LARGE",
+                format!("{error}"),
+            )
+        }
+    };
+    let guard = s.dataset_lock.clone().read_owned().await;
     let root = s.dataset_dir.clone();
     let stored = tokio::task::spawn_blocking(move || {
         let _guard = guard;
@@ -366,7 +369,6 @@ async fn append_audio_upload_chunk(
         Err(error) => {
             let status = match error.downcast_ref::<UploadRefused>() {
                 Some(UploadRefused::Offset { .. } | UploadRefused::Busy) => StatusCode::CONFLICT,
-                Some(UploadRefused::TooLarge) => StatusCode::PAYLOAD_TOO_LARGE,
                 None => StatusCode::BAD_REQUEST,
             };
             api_error(status, "UPLOAD_CHUNK_FAILED", format!("{error:#}"))
@@ -489,7 +491,7 @@ mod tests {
         );
         let cut = file(48_000)[..100].to_vec();
         let long = file(96_000);
-        let large = vec![0; codec_runtime::MAX_TOKEN_FILE_BYTES + 1];
+        let large = vec![0; codec_runtime::token_file_bound(1000) + 1];
         for refused in [cut, long] {
             assert_eq!(
                 put(&digest, INPUT_VERSION, refused).await,

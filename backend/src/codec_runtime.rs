@@ -2,15 +2,15 @@
 //! segments, `hmmly-ml`'s encoder turns each into codebook ids, and they are
 //! stored as `hmmly-codec-tokens` files.
 use crate::{
-    audio_decode::decode_to_float_wav,
+    audio_decode::decode_to_pcm,
     codec_training_data::TokenizedItemRef,
     compute::{Backend, Device},
     dataset_ingest::temporary_path,
     digest,
 };
 use anyhow::{anyhow, Context, Result};
-use hmmly_audio::encodec::SAMPLE_RATE;
-use hmmly_codec_tokens::{TokenFile, CODEBOOKS, MAX_FRAMES, MAX_HEADER_BYTES};
+use hmmly_audio::{encodec::SAMPLE_RATE, pcm};
+use hmmly_codec_tokens::{TokenFile, CODEBOOKS};
 use hmmly_dataset::{DatasetItem, DatasetManifest};
 use hmmly_ml_audio::codec::{EncodecEncoder, SegmentEncoder, Tokenization, INPUT_VERSION};
 use serde::Serialize;
@@ -43,25 +43,12 @@ struct Encoded {
     audio_sample_count: u64,
 }
 
-/// Write the token file for a float WAV; `hmmly-ml` tokenizes it. The audio is
-/// read a second at a time.
+/// Write the token file for staged audio; `hmmly-ml` tokenizes it. The audio
+/// is read piece by piece.
 fn write_container(input: &Path, output: &Path, encoder: &dyn SegmentEncoder) -> Result<Encoded> {
-    let mut reader = hound::WavReader::new(BufReader::new(fs::File::open(input)?))?;
-    let wav = reader.spec();
-    if wav.sample_format != hound::SampleFormat::Float {
-        return Err(anyhow!("Codec input must be a float WAV."));
-    }
-    let channels = usize::from(wav.channels);
-    let mut run = Tokenization::new(encoder, wav.sample_rate, channels)?;
-    let mut source = reader.samples::<f32>();
-    loop {
-        let piece = source
-            .by_ref()
-            .take(wav.sample_rate as usize * channels)
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        if piece.is_empty() {
-            break;
-        }
+    let mut reader = pcm::Reader::new(BufReader::new(fs::File::open(input)?))?;
+    let mut run = Tokenization::new(encoder, reader.sample_rate(), reader.channels())?;
+    while let Some(piece) = reader.next_chunk()? {
         pollster::block_on(run.push(&piece, |_| true))?;
     }
     let tokens = pollster::block_on(run.finish(|_| true))?;
@@ -186,8 +173,14 @@ fn write_receipt(root: &Path, dataset_id: &str, receipt: &TokenizedAudioReceipt)
     Ok(written?)
 }
 
-/// The largest token file there is: every frame, and the longest header.
-pub const MAX_TOKEN_FILE_BYTES: usize = MAX_HEADER_BYTES + MAX_FRAMES * CODEBOOKS * 2 + 12;
+/// The most bytes a token file of audio this long takes: its frames at 150 a
+/// second, and a header entry for each segment of about a second.
+pub fn token_file_bound(duration_ms: u64) -> usize {
+    let seconds = usize::try_from(duration_ms / 1000 + 2).unwrap_or(usize::MAX);
+    seconds
+        .saturating_mul(2 * 150 * CODEBOOKS * 2 + 128)
+        .saturating_add(4096)
+}
 
 fn receipts_dir(root: &Path, dataset_id: &str) -> PathBuf {
     root.join("codec-tokens").join(dataset_id).join("receipts")
@@ -294,7 +287,7 @@ pub fn tokenize_dataset(
         let nonce = WORKER_COUNTER.fetch_add(1, Ordering::Relaxed);
         let decoded_path = staging.join(format!("decoded-{}-{nonce}.wav", std::process::id()));
         let result = (|| {
-            decode_to_float_wav(&source_path, &decoded_path).with_context(|| {
+            decode_to_pcm(&source_path, &decoded_path).with_context(|| {
                 format!("Codec input decoding failed for item '{}'.", item.item_id)
             })?;
             tokenize_item(
@@ -366,18 +359,10 @@ mod tests {
         let root = std::env::temp_dir().join(format!("token-container-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
-        let input = root.join("mono.wav");
-        let wav = hound::WavSpec {
-            channels: 1,
-            sample_rate: 44_100,
-            bits_per_sample: 32,
-            sample_format: hound::SampleFormat::Float,
-        };
-        let mut writer = hound::WavWriter::create(&input, wav).unwrap();
-        for _ in 0..44_100 {
-            writer.write_sample(0.25f32).unwrap();
-        }
-        writer.finalize().unwrap();
+        let input = root.join("mono.pcm");
+        let mut bytes = pcm::header(44_100, 1, 44_100).unwrap().to_vec();
+        bytes.extend(pcm::interleave(&[&[0.25f32; 44_100]]).unwrap());
+        fs::write(&input, bytes).unwrap();
         let output = root.join("tokens.fsc");
         let encoded = write_container(&input, &output, &Counting).unwrap();
         // One second, converted to the encoder's 48 kHz.

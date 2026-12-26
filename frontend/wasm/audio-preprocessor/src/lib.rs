@@ -17,16 +17,26 @@ fn split(planar: &[f32], channels: usize) -> Result<Vec<&[f32]>, JsError> {
     Ok(planar.chunks_exact(planar.len() / channels).collect())
 }
 
-/// The upload file for decoded audio; see `hmmly_audio::pcm::encode`.
+/// The header of the upload file for `frames` frames of decoded audio; see
+/// `hmmly_audio::pcm`.
 #[wasm_bindgen]
-pub fn pcm_file(sample_rate: u32, planar: &[f32], channels: usize) -> Result<Vec<u8>, JsError> {
-    pcm::encode(sample_rate, &split(planar, channels)?).map_err(error)
+pub fn pcm_header(sample_rate: u32, channels: usize, frames: f64) -> Result<Vec<u8>, JsError> {
+    pcm::header(sample_rate, channels, frames as u64)
+        .map(|header| header.to_vec())
+        .map_err(error)
+}
+
+/// The samples of one piece of the upload file, from the channels one after
+/// the other.
+#[wasm_bindgen]
+pub fn pcm_piece(planar: &[f32], channels: usize) -> Result<Vec<u8>, JsError> {
+    pcm::interleave(&split(planar, channels)?).map_err(error)
 }
 
 /// Why the server's decoder cannot read this file; nothing if it can.
 #[wasm_bindgen]
 pub fn unreadable_reason(file: Vec<u8>) -> Option<String> {
-    let mut decoder = match Decoder::from_bytes(file) {
+    let mut decoder = match Decoder::from_reader(std::io::Cursor::new(file), None) {
         Ok(decoder) => decoder,
         Err(cause) => return Some(cause.to_string()),
     };
