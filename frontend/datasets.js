@@ -143,7 +143,14 @@ function renderFiles() {
   for (const id of ["datasetManifestEditor", "datasetDescription", "datasetRightsBasis", "datasetRightsConfirmed", "datasetAutoSplits"]) {
     $(id).disabled = uploading;
   }
-  emit("datasetschanged", { total: items.length, processed: items.filter((item) => item.payload).length });
+  const processed = items.filter((item) => item.payload);
+  emit("datasetschanged", {
+    total: items.length,
+    processed: processed.length,
+    seconds: processed.reduce((sum, item) => sum + item.duration_seconds, 0),
+    size: formatBytes(processed.reduce((sum, item) => sum + item.payload.size, 0)),
+    artists: new Set(items.map((item) => item.metadata?.artist_id)).size,
+  });
 }
 
 function formatBytes(bytes) {

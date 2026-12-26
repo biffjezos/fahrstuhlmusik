@@ -15,7 +15,7 @@
 <a class="brand" href="#dashboard"><span class="brand-mark">f<span>m</span></span><span>fahrstuhl<span class="brand-light">musik</span></span></a>
 <nav class="side-nav primary-side-nav" aria-label="Main navigation">
 <a href="#dashboard">Dashboard</a>
-<a href="#models">Model Library</a>
+<a href="#models">Libraries</a>
 <a href="#settings">Settings</a>
 <div class="nav-divider" role="separator"></div>
 <a href="#recordings">Recordings</a>
@@ -41,10 +41,11 @@
 <div class="section-heading"><div><h2>Dashboard</h2></div></div>
 <div class="row g-3 mb-4">
 <div class="col-md-3"><div class="panel"><div class="panel-kicker">BACKEND</div><h3 id="dashboardBackend">Not connected</h3><p class="panel-description"><a class="text-link" href="#settings">Settings ↗</a></p></div></div>
-<div class="col-md-3"><div class="panel"><div class="panel-kicker">MODEL</div><h3 id="dashboardModel">—</h3><p class="panel-description"><a class="text-link" href="#models">Model Library ↗</a></p></div></div>
+<div class="col-md-3"><div class="panel"><div class="panel-kicker">MODEL</div><h3 id="dashboardModel">—</h3><p class="panel-description"><a class="text-link" href="#models">Libraries ↗</a></p></div></div>
 <div class="col-md-3"><div class="panel"><div class="panel-kicker">MODELS ON THE SERVER</div><h3 id="dashboardModelCount">—</h3></div></div>
 <div class="col-md-3"><div class="panel"><div class="panel-kicker">RECORDINGS</div><h3 id="dashboardDatasetCount">—</h3></div></div>
 </div>
+<div class="job-metrics" id="dashboardRecordings"></div>
 <div class="button-row"><a class="btn-primary-custom" href="#train">Train a model ↗</a><a class="btn-outline-custom" href="#generate">Generate music ↗</a></div>
 </section>
 
@@ -157,7 +158,9 @@
 </section>
 
 <section data-view="models" class="section-block">
-<div class="section-heading"><div><h2>Model Library</h2></div></div>
+<div class="section-heading"><div><h2>Libraries</h2></div></div>
+<div class="button-row library-switch"><button type="button" class="btn-outline-custom" data-show-library="models">Models</button><button type="button" class="btn-outline-custom" data-show-library="recordings">Recordings</button></div>
+<div data-library="models">
 <div class="panel">
 <div class="panel-kicker">ON THE SERVER</div>
 <div id="libraryServerChoice" hidden><label class="field-label" for="libraryServer">Server</label><select id="libraryServer" class="form-select dark-input"><option value="train">Training server</option><option value="generate">Generation server</option></select></div>
@@ -170,6 +173,15 @@
 <div class="panel-kicker">PUBLISHED MODELS</div>
 <div id="publishedStatus" class="inline-status" role="status"></div>
 <div id="publishedList"></div>
+</div>
+</div>
+<div data-library="recordings">
+<div class="panel">
+<div class="panel-kicker">IN THIS BROWSER</div>
+<div class="job-metrics" id="libraryRecordings"></div>
+<p class="panel-description">Saving recordings to a library file and loading it is not available yet.</p>
+<a class="text-link" href="#recordings">Add recordings ↗</a>
+</div>
 </div>
 </section>
 

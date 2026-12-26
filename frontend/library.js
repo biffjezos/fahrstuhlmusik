@@ -95,7 +95,7 @@ async function refresh() {
     if (server === "train") emit("modelsloaded", all);
     $("modelLibraryList").replaceChildren(...all.map(row));
     status("libraryStatus", note || (all.length
-      ? `${all.length} model(s).`
+      ? `${all.length} model(s) · ${all.reduce((sum, model) => sum + Number(model.parameter_count), 0).toLocaleString()} parameters in all.`
       : "No models stored yet. Train a model or import a model file."));
     note = "";
   } catch (error) { fail(error); }

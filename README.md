@@ -23,7 +23,7 @@ The server speaks plain HTTP and listens on `127.0.0.1` only. The image reaches 
 
 ## Training and generation servers
 
-Training and generation can use different machines. **Settings → Training server** takes the backend for datasets and training; **Generation server** takes a second one, with its own API token, and stays empty to use the training server for both. Both need the app's address in `ALLOWED_ORIGINS`. Under **Model Library** choose a server, and **Send to …** copies a model to the other one through your browser. 
+Training and generation can use different machines. **Settings → Training server** takes the backend for datasets and training; **Generation server** takes a second one, with its own API token, and stays empty to use the training server for both. Both need the app's address in `ALLOWED_ORIGINS`. Under **Libraries** choose a server, and **Send to …** copies a model to the other one through your browser. 
 
 Training and generation can also run in the browser, on this computer: choose **This browser** as the location and then WebGPU or the CPU. Both model types work there, from a model on a server or from a model file; with a file, no server is needed. The browser downloads the EnCodec weights (76 MB) from their publisher once. A graphics card is much faster than the CPU, so keep the CPU for small models and short samples.
 
