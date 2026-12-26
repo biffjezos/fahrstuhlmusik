@@ -18,6 +18,7 @@
 <a href="#models">Model Library</a>
 <a href="#settings">Settings</a>
 <div class="nav-divider" role="separator"></div>
+<a href="#recordings">Recordings</a>
 <a href="#train">Train</a>
 <a href="#generate">Generate</a>
 <div class="nav-divider" role="separator"></div>
@@ -47,13 +48,35 @@
 <div class="button-row"><a class="btn-primary-custom" href="#train">Train a model ↗</a><a class="btn-outline-custom" href="#generate">Generate music ↗</a></div>
 </section>
 
-<section data-view="train" class="section-block">
-<div class="section-heading"><div><h2>Train</h2><p>Choose recordings, name the model and press Train.</p></div></div>
-<div class="panel" data-trainer="transformer">
+<section data-view="recordings" class="section-block">
+<div class="section-heading"><div><h2>Recordings</h2><p>Added recordings are processed in this browser and kept for your next visit. No server is needed.</p></div></div>
+<div class="panel">
 <label class="field-label" for="datasetAudioFiles">Recordings</label>
 <input id="datasetAudioFiles" type="file" accept=".mp3,.m4a,.wav,.flac,.ogg,.mp4,.m4v,.mp4v,audio/*,video/mp4,video/x-m4v" multiple class="form-control file-input">
 <div id="datasetFileList" class="file-list" aria-live="polite"></div>
 <div id="datasetStatus" class="inline-status" role="status">No recordings yet.</div>
+<label class="check-line"><input id="datasetRightsConfirmed" type="checkbox"> I have the rights or permission to train on these recordings.</label>
+<details class="advanced">
+<summary>Advanced</summary>
+<div class="form-grid">
+<div><label class="field-label" for="transformerDatasetId">Dataset ID</label><input type="text" id="transformerDatasetId" class="form-control dark-input" placeholder="chosen for you"></div>
+<div><label class="field-label" for="datasetDescription">Dataset description</label><input type="text" id="datasetDescription" class="form-control dark-input" value="User-imported music training dataset"></div>
+<div><label class="field-label" for="datasetRightsBasis">Rights / license basis</label><textarea id="datasetRightsBasis" class="form-control dark-input" rows="2">I have permission to use these recordings for machine-learning training.</textarea></div>
+</div>
+<label class="check-line"><input id="datasetAutoSplits" type="checkbox" checked> Assign train / validation / test splits by artist group</label>
+<label class="field-label" for="datasetManifestEditor">Manifest (editable)</label>
+<textarea id="datasetManifestEditor" class="form-control dark-input" rows="10" spellcheck="false" placeholder="Written after the recordings are read."></textarea>
+<div class="button-row">
+<button id="deleteDataset" class="btn-danger-quiet" type="button">Delete dataset from server</button>
+</div>
+</details>
+</div>
+</section>
+
+<section data-view="train" class="section-block">
+<div class="section-heading"><div><h2>Train</h2><p>Name the model and press Train.</p></div></div>
+<p class="panel-description"><span id="trainRecordings">No recordings yet.</span> <a class="text-link" href="#recordings">Recordings ↗</a></p>
+<div class="panel" data-trainer="transformer">
 <div class="form-grid">
 <div><label class="field-label" for="transformerModelId">Model name</label><input type="text" id="transformerModelId" class="form-control dark-input" maxlength="95" pattern="[A-Za-z0-9_\-]{1,95}" required data-save></div>
 <div><label class="field-label" for="transformerEpochs">Epochs</label><input id="transformerEpochs" class="form-control dark-input" required type="number" min="1" max="100" value="1" data-save></div>
@@ -72,7 +95,6 @@
 <div><label class="field-label" for="modelMemory">Memory tokens</label><input id="modelMemory" class="form-control dark-input" required type="number" min="1" step="1" data-save></div>
 </div>
 <p id="machineStatus" class="panel-description"></p>
-<label class="check-line"><input id="datasetRightsConfirmed" type="checkbox"> I have the rights or permission to train on these recordings.</label>
 <div class="button-row">
 <button id="startTraining" class="btn-primary-custom" type="button">Train ↗</button>
 <button id="cancelTraining" class="btn-danger-quiet" type="button" hidden>Stop training</button>
@@ -89,26 +111,15 @@
 <summary>Advanced</summary>
 <div class="form-grid">
 <div><label class="field-label" for="transformerSeed">Random seed for a new model</label><input id="transformerSeed" class="form-control dark-input" required type="number" min="0" value="42" data-save></div>
-<div><label class="field-label" for="transformerDatasetId">Dataset ID</label><input type="text" id="transformerDatasetId" class="form-control dark-input" placeholder="chosen for you"></div>
-<div><label class="field-label" for="datasetDescription">Dataset description</label><input type="text" id="datasetDescription" class="form-control dark-input" value="User-imported music training dataset"></div>
-<div><label class="field-label" for="datasetRightsBasis">Rights / license basis</label><textarea id="datasetRightsBasis" class="form-control dark-input" rows="2">I have permission to use these recordings for machine-learning training.</textarea></div>
-</div>
-<label class="check-line"><input id="datasetAutoSplits" type="checkbox" checked> Assign train / validation / test splits by artist group</label>
-<label class="field-label" for="datasetManifestEditor">Manifest (editable)</label>
-<textarea id="datasetManifestEditor" class="form-control dark-input" rows="10" spellcheck="false" placeholder="Written after the recordings are read."></textarea>
-<div class="button-row">
-<button id="deleteDataset" class="btn-danger-quiet" type="button">Delete dataset from server</button>
 </div>
 </details>
 </div>
 <div class="panel" data-trainer="spectral">
-<label class="field-label" for="musicFiles">Recordings</label>
-<input id="musicFiles" class="form-control file-input" type="file" accept=".mp3,.mp4,.m4a,.mp4a,.mp4v,audio/*,video/mp4" multiple>
 <label class="field-label" for="spectralModelId">Model name (an existing model is trained further)</label>
 <input type="text" id="spectralModelId" class="form-control dark-input" pattern="[A-Za-z0-9_\-]{1,95}" required data-save>
 <div class="button-row"><button id="train" class="btn-primary-custom" type="button">Train ↗</button></div>
 <div class="inline-status" data-cardhint="train"></div>
-<div id="trainStatus" class="inline-status" role="status">Choose recordings, then press Train.</div>
+<div id="trainStatus" class="inline-status" role="status"></div>
 <div class="progress custom-progress" aria-hidden="true"><div id="progress" class="progress-bar"></div></div>
 </div>
 </section>

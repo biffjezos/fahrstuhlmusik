@@ -127,6 +127,7 @@ on("modelsloaded", (models) => {
 });
 on("datasetschanged", ({ total, processed }) => {
   $("dashboardDatasetCount").textContent = total ? `${processed} of ${total} processed` : "0";
+  $("trainRecordings").textContent = total ? `${processed} of ${total} recording(s) processed.` : "No recordings yet.";
 });
 
 showView();
