@@ -4,6 +4,7 @@ import { request } from "./http.js?v=dev";
 import { $, emit, on, status } from "./ui.js?v=dev";
 import { getSettings } from "./settings.js?v=dev";
 import { cardsMissing, chosen } from "./cards.js?v=dev";
+import { recordingFiles } from "./datasets.js?v=dev";
 
 // A long recording contributes at most this many frames, spread over its length.
 const MAX_FRAMES_PER_FILE = 4000;
@@ -42,8 +43,8 @@ async function prepare(files, settings) {
 }
 
 $("train").addEventListener("click", async () => {
-  const files = [...$("musicFiles").files];
-  if (!files.length) return status("trainStatus", "Choose at least one recording.", true);
+  const files = await recordingFiles();
+  if (!files.length) return status("trainStatus", "Add recordings on the Recordings tab first.", true);
   if (!$("spectralModelId").reportValidity()) return status("trainStatus", "Enter a model name.", true);
   const settings = getSettings();
   const bins = settings.fftSize / 2 + 1;

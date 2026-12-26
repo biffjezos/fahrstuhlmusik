@@ -1,11 +1,13 @@
-// The recordings of a training run: read them in the browser, keep them between
-// visits and upload them to the server.
+// The recordings: read them in the browser, keep them between visits and upload
+// them to the server.
 import init, * as library from "./pkg/audio_preprocessor.js";
 import { connection, request } from "./http.js?v=dev";
 import { $, button, element, emit, on, sha256Hex, status } from "./ui.js?v=dev";
 
 const DATABASE = "fahrstuhlmusik-dataset-workspace";
 const STORE = "workspace";
+// Each recording has a record of its own, so that one change writes one.
+const itemKey = (id) => `item:${id}`;
 
 let items = [];
 let uploadComplete = false;
@@ -37,47 +39,55 @@ function database() {
   });
 }
 
-async function stored() {
+// One transaction on the store; `work` returns the requests whose results are wanted.
+async function transact(mode, work) {
   const db = await database();
   return new Promise((resolve, reject) => {
-    const get = db.transaction(STORE, "readonly").objectStore(STORE).get("current");
-    get.onsuccess = () => { db.close(); resolve(get.result || {}); };
-    get.onerror = () => { db.close(); reject(get.error); };
+    const transaction = db.transaction(STORE, mode);
+    const requests = work(transaction.objectStore(STORE));
+    transaction.oncomplete = () => { db.close(); resolve(requests.map((request_) => request_.result)); };
+    transaction.onerror = () => { db.close(); reject(transaction.error); };
+    transaction.onabort = () => { db.close(); reject(transaction.error); };
   });
 }
 
+const notKept = (error) => report(`Could not keep the recordings in this browser: ${error.message}`, true);
+
+// The settings of the dataset, without the recordings.
 async function write() {
   await restored;
-  const db = await database();
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction(STORE, "readwrite");
-    transaction.objectStore(STORE).put({
-      items,
-      uploadComplete,
-      resume,
-      manifest: $("datasetManifestEditor").value,
-      datasetId: $("transformerDatasetId").value,
-      description: $("datasetDescription").value,
-      rights: $("datasetRightsBasis").value,
-      rightsConfirmed: $("datasetRightsConfirmed").checked,
-      autoSplits: $("datasetAutoSplits").checked,
-    }, "current");
-    transaction.oncomplete = () => { db.close(); resolve(); };
-    transaction.onerror = () => { db.close(); reject(transaction.error); };
-  });
+  await transact("readwrite", (store) => [store.put({
+    uploadComplete,
+    resume,
+    manifest: $("datasetManifestEditor").value,
+    datasetId: $("transformerDatasetId").value,
+    description: $("datasetDescription").value,
+    rights: $("datasetRightsBasis").value,
+    rightsConfirmed: $("datasetRightsConfirmed").checked,
+    autoSplits: $("datasetAutoSplits").checked,
+  }, "current")]);
 }
 
 function persist() {
-  return write().catch((error) => report(`Could not keep the recordings in this browser: ${error.message}`, true));
+  return write().catch(notKept);
+}
+
+// A recording removed meanwhile is not written back.
+async function persistItem(item) {
+  await restored;
+  if (!items.includes(item)) return;
+  await transact("readwrite", (store) => [store.put(item, itemKey(item.item_id))]).catch(notKept);
 }
 
 async function restore() {
-  const state = await stored();
-  items = (state.items || []).map((item) => ({ ...item, state: item.payload ? item.state || "PROCESSED" : "ADDED" }));
+  const [state = {}, recordings] = await transact("readonly", (store) => [
+    store.get("current"),
+    store.getAll(IDBKeyRange.bound("item:", "item:\uffff")),
+  ]);
+  items = recordings.sort((a, b) => a.added - b.added)
+    .map((item) => ({ ...item, state: item.payload ? "PROCESSED" : "ADDED" }));
   uploadComplete = !!state.uploadComplete;
   resume = state.resume || null;
-  // Written by an earlier version with the server token in it.
-  if (state.uploadQueue) persist();
   $("datasetManifestEditor").value = state.manifest || "";
   $("transformerDatasetId").value = state.datasetId || "";
   if (state.description) $("datasetDescription").value = state.description;
@@ -108,6 +118,7 @@ function removeItem(id) {
   }
   renderFiles();
   report(`${items.length} recording(s).`);
+  transact("readwrite", (store) => [store.delete(itemKey(id))]).catch(notKept);
   return persist();
 }
 
@@ -132,7 +143,14 @@ function renderFiles() {
   for (const id of ["datasetManifestEditor", "datasetDescription", "datasetRightsBasis", "datasetRightsConfirmed", "datasetAutoSplits"]) {
     $(id).disabled = uploading;
   }
-  emit("datasetschanged", { total: items.length, processed: items.filter((item) => item.payload).length });
+  const processed = items.filter((item) => item.payload);
+  emit("datasetschanged", {
+    total: items.length,
+    processed: processed.length,
+    seconds: processed.reduce((sum, item) => sum + item.duration_seconds, 0),
+    size: formatBytes(processed.reduce((sum, item) => sum + item.payload.size, 0)),
+    artists: new Set(items.map((item) => item.metadata?.artist_id)).size,
+  });
 }
 
 function formatBytes(bytes) {
@@ -230,6 +248,8 @@ async function read() {
         item.state = "UNREADABLE";
         report(`Could not read ${item.original_filename}: ${error.message || "unsupported audio"}`, true);
       }
+      // Kept at once: a reload goes on with the ones still to do.
+      await persistItem(item);
     }
   } finally {
     readingNow = "";
@@ -238,7 +258,12 @@ async function read() {
   if (items.some((item) => item.payload)) {
     const manifest = renderManifest();
     assignInitialSplits(manifest.items, manifest.dataset_id);
-    for (const entry of manifest.items) items.find((item) => item.item_id === entry.item_id).split = entry.split;
+    for (const entry of manifest.items) {
+      const item = items.find((candidate) => candidate.item_id === entry.item_id);
+      if (item.split === entry.split) continue;
+      item.split = entry.split;
+      await persistItem(item);
+    }
     renderManifest();
   }
   renderFiles();
@@ -262,15 +287,32 @@ $("datasetAudioFiles").addEventListener("change", async (event) => {
     let index = items.length;
     while (usedIds.has(safeItemId(file.name, index))) index++;
     changed();
-    items.push({
+    const item = {
       item_id: safeItemId(file.name, index), original_filename: file.name, source_key: sourceKey, sourceFile: file,
-      payload: null, state: "ADDED",
+      added: Date.now() + index, payload: null, state: "ADDED",
       metadata: { source_filename: file.name, artist_id: artistId || "unknown-artist", ...parsed },
-    });
+    };
+    items.push(item);
+    await persistItem(item);
   }
   renderFiles();
-  reading = reading.then(read).catch((error) => report(`Could not read the recordings: ${error.message}`, true));
+  readPending();
 });
+
+function readPending() {
+  reading = reading.then(read).catch((error) => report(`Could not read the recordings: ${error.message}`, true));
+}
+
+// Reading a reload broke off goes on.
+restored.then(() => {
+  if (items.some((item) => !item.payload)) readPending();
+});
+
+// The files of the recordings, for the model that reads them itself.
+export async function recordingFiles() {
+  await restored;
+  return items.map((item) => item.sourceFile);
+}
 
 // What the upload says while it runs.
 function uploadEvent(event) {
@@ -281,7 +323,7 @@ function uploadEvent(event) {
   }
   if (event.resume) resume = { backend: connection().base, ...event.resume };
   if (event.message) report(event.message);
-  if (event.resume || event.state) persist();
+  if (event.resume) persist();
 }
 
 // Run the job in the service worker. A browser may stop a worker that works for
@@ -402,13 +444,13 @@ async function preparedDataset() {
   await reading;
   const datasetId = $("transformerDatasetId").value.trim();
   if (!items.length) {
-    if (!datasetId) throw new Error("Choose recordings first.");
+    if (!datasetId) throw new Error("Add recordings on the Recordings tab first.");
     await request(`/datasets/${encodeURIComponent(datasetId)}/status`);
     return datasetId;
   }
   const unread = items.filter((item) => !item.payload);
   if (unread.length) throw new Error(`Remove what could not be read, or choose it again: ${unread.map((item) => item.original_filename).join(", ")}`);
-  if (!$("datasetRightsConfirmed").checked) throw new Error("Confirm that you have permission to train on these recordings.");
+  if (!$("datasetRightsConfirmed").checked) throw new Error("Confirm on the Recordings tab that you have permission to train on these recordings.");
   report(`All ${items.length} recording(s) processed. Checking what the server has…`);
   if (!uploadComplete || !await onServer(datasetId)) {
     await upload();
@@ -440,5 +482,5 @@ $("deleteDataset").addEventListener("click", async () => {
 });
 
 on("viewshown", (view) => {
-  if (view === "train") renderFiles();
+  if (view === "recordings") renderFiles();
 });

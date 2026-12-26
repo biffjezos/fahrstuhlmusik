@@ -11,6 +11,7 @@ import "./generate.js?v=dev";
 import "./spectral.js?v=dev";
 import "./gpu-check.js?v=dev";
 import "./link.js?v=dev";
+import { duration, tiles } from "./metrics.js?v=dev";
 
 window.addEventListener("error", (event) => notify(event.error?.message || event.message || "Unexpected error."));
 window.addEventListener("unhandledrejection", (event) => notify(event.reason?.message || String(event.reason)));
@@ -30,6 +31,19 @@ function showView() {
 }
 
 window.addEventListener("hashchange", showView);
+
+// Which of the libraries is shown; the choice is kept.
+function showLibrary(name) {
+  localStorage.setItem("library", name);
+  for (const pane of document.querySelectorAll("[data-library]")) pane.hidden = pane.dataset.library !== name;
+  for (const choice of document.querySelectorAll("[data-show-library]")) {
+    choice.setAttribute("aria-pressed", String(choice.dataset.showLibrary === name));
+  }
+}
+for (const choice of document.querySelectorAll("[data-show-library]")) {
+  choice.addEventListener("click", () => showLibrary(choice.dataset.showLibrary));
+}
+showLibrary(localStorage.getItem("library") || "models");
 
 // What each server's settings show and what its connection sets off.
 const PANELS = {
@@ -125,8 +139,18 @@ on("modelsloaded", (models) => {
   $("dashboardModelCount").textContent = String(own.length);
   $("dashboardModel").textContent = own[0]?.model_id || "No model yet";
 });
-on("datasetschanged", ({ total, processed }) => {
+on("datasetschanged", ({ total, processed, seconds, size, artists }) => {
+  const figures = [
+    ["RECORDINGS", total],
+    ["PROCESSED", processed],
+    ["AUDIO", duration(seconds)],
+    ["PROCESSED SIZE", size],
+    ["ARTISTS", artists],
+  ];
+  tiles($("dashboardRecordings"), total ? figures : []);
+  tiles($("libraryRecordings"), figures);
   $("dashboardDatasetCount").textContent = total ? `${processed} of ${total} processed` : "0";
+  $("trainRecordings").textContent = total ? `${processed} of ${total} recording(s) processed.` : "No recordings yet.";
 });
 
 showView();
