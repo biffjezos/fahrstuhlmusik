@@ -4,7 +4,7 @@ import { blobRequest, modelBlob, request, save } from "./http.js?v=dev";
 import { $, fill, invalid, keepOnChange, on, status } from "./ui.js?v=dev";
 import { duration, gpuTiles, number, tiles } from "./metrics.js?v=dev";
 import { browserSong } from "./browser-song.js?v=dev";
-import { cardsMissing, chosen } from "./cards.js?v=dev";
+import { cardsMissing, chosen, warnFit } from "./cards.js?v=dev";
 
 // Where a song can be made, and on what. `missing` says why one cannot.
 const here = () => $("generateLocation").value === "browser";
@@ -71,6 +71,12 @@ function showLocation() {
   $("generateContinuous").disabled = here();
 }
 
+function showFit() {
+  const modelId = $("generateModel").value;
+  const onServer = trainer() === "transformer" && !here() && modelId;
+  warnFit("generateFit", "generate", onServer ? { model_id: modelId } : null);
+}
+
 function showTrainer() {
   showLocation();
   for (const [id, [min, max, value]] of Object.entries(LIMITS[trainer()])) {
@@ -91,12 +97,15 @@ function showModels() {
   // With several models the user picks one; a single one needs no picking.
   if (options.length > 1) options.unshift(new Option("Select a model", ""));
   fill($("generateModel"), options.length ? options : [new Option("Train a model first", "")]);
+  showFit();
 }
 
 for (const id of ["generateModel", "generateSeconds", "generateTemperature"]) {
   keepOnChange($(id), () => key($(id)));
 }
 $("generateContinuous").addEventListener("change", showTrainer);
+$("generateModel").addEventListener("change", showFit);
+on("cardschanged", showFit);
 $("generateLocation").addEventListener("change", () => {
   // Leaving the server mode keeps the continuous choice for the way back.
   if (!here()) $("generateContinuous").checked = localStorage.getItem("field.generateContinuous") === "true";
