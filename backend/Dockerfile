@@ -17,6 +17,10 @@ COPY frontend/wasm ./frontend/wasm
 RUN cargo build --release --locked -p fahrstuhlmusik-backend \
     && file target/release/fahrstuhlmusik-backend
 
+# --- Tunnel stage ---
+# Cloudflare's own image of one release, pinned by digest (2026.12.2).
+FROM --platform=$PLATFORM cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4 AS cloudflared
+
 # --- Runtime stage ---
 FROM --platform=$PLATFORM nvidia/cuda:12.9.2-devel-ubuntu22.04
 
@@ -34,10 +38,8 @@ ENV PORT=8080 \
     DATA_DIR=/app/data \
     CLOUDFLARE_TUNNEL=quick
 
-RUN curl -fsSL -o /usr/local/bin/cloudflared \
-        "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64" \
-    && chmod +x /usr/local/bin/cloudflared \
-    && cloudflared --version
+COPY --from=cloudflared /usr/local/bin/cloudflared /usr/local/bin/cloudflared
+RUN cloudflared --version
 
 WORKDIR /app
 
