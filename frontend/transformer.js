@@ -193,7 +193,7 @@ function showFit() {
   const shape = fields.every((id) => $(id).checkValidity())
     ? Object.fromEntries(Object.entries(SHAPE_FIELDS).map(([name, id]) => [name, Number($(id).value)]))
     : null;
-  warnFit("transformerFit", "train", /^[A-Za-z0-9_-]{1,95}$/.test(modelId) ? { model_id: modelId, shape } : null);
+  warnFit("transformerFit", "train", $("transformerModelId").checkValidity() ? { model_id: modelId, shape } : null);
 }
 
 for (const id of ["transformerModelId", ...Object.values(SHAPE_FIELDS)]) $(id).addEventListener("change", showFit);
