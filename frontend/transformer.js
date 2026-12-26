@@ -1,6 +1,6 @@
 // Transformer training: what the server's machine can train, one button from
 // recordings to a running job, and the job's progress.
-import { blobRequest, request, save } from "./http.js?v=dev";
+import { blobRequest, modelBlob, request, save } from "./http.js?v=dev";
 import { $, emit, invalid, on, status } from "./ui.js?v=dev";
 import { ensureDataset } from "./datasets.js?v=dev";
 import { cardsMissing, chosen, warnFit } from "./cards.js?v=dev";
@@ -57,6 +57,7 @@ function valid(ids) {
 function showButtons(checkpoint) {
   $("startTraining").disabled = starting || ACTIVE.includes(state) || cardsMissing("train");
   $("resumeTraining").disabled = cardsMissing("train");
+  $("createModel").disabled = starting || cardsMissing("train");
   $("cancelTraining").hidden = !ACTIVE.includes(state);
   $("resumeTraining").hidden = starting || !RESUMABLE.includes(state);
   $("downloadModel").hidden = state !== "completed";
@@ -181,7 +182,7 @@ async function ensureModel(modelId) {
   const models = await request("/models");
   const existing = models.find((model) => model.model_id === modelId);
   if (existing && existing.type !== "transformer") throw new Error(`"${modelId}" is a ${existing.type} model. Choose another name.`);
-  if (existing) return;
+  if (existing) return false;
   if (!valid(Object.values(SHAPE_FIELDS))) throw new Error("Enter the size of the new model.");
   report(`Creating model ${modelId}…`);
   await request("/models/transformer/initialize", { method: "POST", json: {
@@ -189,6 +190,7 @@ async function ensureModel(modelId) {
     shape: Object.fromEntries(Object.entries(SHAPE_FIELDS).map(([key, id]) => [key, Number($(id).value)])),
   } });
   emit("modelschanged");
+  return true;
 }
 
 // Said as soon as the model and the cards are chosen, not only at the start.
@@ -198,7 +200,8 @@ function showFit() {
   const shape = fields.every((id) => $(id).checkValidity())
     ? Object.fromEntries(Object.entries(SHAPE_FIELDS).map(([name, id]) => [name, Number($(id).value)]))
     : null;
-  warnFit("transformerFit", "train", $("transformerModelId").checkValidity() ? { model_id: modelId, shape } : null);
+  const model = $("transformerModelId").checkValidity() ? { model_id: modelId, shape } : null;
+  warnFit("transformerFit", "train", model, "transformerSize");
 }
 
 for (const id of ["transformerModelId", ...Object.values(SHAPE_FIELDS)]) $(id).addEventListener("change", showFit);
@@ -227,6 +230,17 @@ $("startTraining").addEventListener("click", () => {
     await ensureModel(modelId);
     report("Starting the job…");
     await begin(modelId, datasetId, false);
+  });
+});
+
+// A file of the model before any training.
+$("createModel").addEventListener("click", () => {
+  if (!valid(["transformerModelId", "transformerSeed"])) return report("Correct the marked values first.", true);
+  return starter(async () => {
+    const modelId = $("transformerModelId").value.trim();
+    const created = await ensureModel(modelId);
+    save(await modelBlob(modelId), `${modelId}.safetensors`);
+    report(created ? `Model ${modelId} created and saved to a file.` : `Model ${modelId} already exists; saved it to a file.`);
   });
 });
 

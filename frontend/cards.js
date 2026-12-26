@@ -44,24 +44,34 @@ export const cardsMissing = (role) => listed[serverFor(role)] !== null && !chose
 // The newest question of each role; an older answer is dropped.
 const asked = { train: 0, generate: 0 };
 
-// Show under `id` why the cards chosen for `role` cannot hold a model. `model`
-// is its `model_id` and, for one still to be created, its `shape`; null if
-// there is nothing to ask about.
-export async function warnFit(id, role, model) {
+const gigabytes = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
+const parameters = (count) => (count < 1e6 ? `${Math.round(count / 1e3)} thousand` : `${(count / 1e6).toFixed(1)} million`);
+const describe = (size) => (size
+  ? `${parameters(size.parameter_count)} parameters · about ${gigabytes(size.training_bytes)} of memory to train, ${gigabytes(size.generation_bytes)} to generate (estimates).`
+  : "");
+
+// Show under `id` why the cards chosen for `role` cannot hold a model, and under
+// `sizeId` how large it is. `model` is its `model_id` and, for one still to be
+// created, its `shape`; null if there is nothing to ask about.
+export async function warnFit(id, role, model, sizeId) {
   const question = ++asked[role];
   const cards = chosen(role);
   let warning = "";
+  let size = "";
   if (model && cards) {
     try {
       const answer = await request("/models/transformer/fit", {
         method: "POST", server: role, json: { ...model, ...cards, work: role },
       });
       warning = answer.warning || "";
+      size = describe(answer.size);
     } catch (error) {
       warning = `Cannot check the model's size: ${error.message}`;
     }
   }
-  if (question === asked[role]) status(id, warning, true);
+  if (question !== asked[role]) return;
+  status(id, warning, true);
+  if (sizeId) status(sizeId, size);
 }
 
 function choose(host, role, input) {
