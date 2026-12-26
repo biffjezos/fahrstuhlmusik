@@ -32,6 +32,8 @@ let uploadComplete = false;
 let uploading = false;
 // The recording whose upload was broken off, so that it can go on there.
 let resume = null;
+// Audio sent for recordings that are gone, not yet deleted on its server.
+let discarded = [];
 // What the upload run in this page is asked to leave out.
 let halted = false;
 const dropped = new Set();
@@ -91,6 +93,7 @@ async function write() {
   await transact("readwrite", (store) => [store.put({
     uploadComplete,
     resume,
+    discarded,
     stopped: stop.signal.aborted,
     manifest: $("datasetManifestEditor").value,
     datasetId: $("transformerDatasetId").value,
@@ -134,6 +137,7 @@ async function restore() {
   for (const item of items) if (item.error) item.state = "UNREADABLE";
   uploadComplete = !!state.uploadComplete;
   resume = state.resume || null;
+  discarded = state.discarded || [];
   $("datasetManifestEditor").value = state.manifest || "";
   $("transformerDatasetId").value = state.datasetId || "";
   if (state.description) $("datasetDescription").value = state.description;
@@ -145,6 +149,29 @@ async function restore() {
 }
 
 const restored = restore().catch((error) => report(`Could not restore the recordings: ${error.message}`, true));
+
+// Ask the server to delete what these recordings sent. What a dataset declares
+// stays until the dataset is deleted.
+function discard(gone) {
+  const still = new Set(items.filter((item) => !gone.includes(item)).flatMap((item) => (item.uploads || []).map(({ sha }) => sha)));
+  discarded.push(...gone.flatMap((item) => item.uploads || []).filter(({ sha }) => !still.has(sha)));
+  return deleteDiscarded();
+}
+
+async function deleteDiscarded() {
+  const { base } = connection();
+  let failure = null;
+  for (const entry of discarded.filter((known) => known.base === base)) {
+    try {
+      await request(`/audio/${entry.sha}`, { method: "DELETE" });
+      discarded = discarded.filter((known) => known !== entry);
+    } catch (error) {
+      failure = error;
+    }
+  }
+  if (failure) report(`The server has not deleted all removed audio: ${failure.message}. It is asked again with the next removal, Process or dataset deletion.`, true);
+  await persist();
+}
 
 function changed() {
   uploadComplete = false;
@@ -211,7 +238,9 @@ async function working(work) {
 function removeItem(id) {
   dropUpload(id);
   if (current?.id === id) current.abort.abort();
+  const gone = items.filter((item) => item.item_id === id);
   items = items.filter((item) => item.item_id !== id);
+  discard(gone);
   changed();
   const editor = $("datasetManifestEditor");
   try {
@@ -540,6 +569,7 @@ async function processRecordings() {
   emit("busy", { source: "upload", running: true });
   showControls();
   try {
+    await deleteDiscarded();
     for (const item of items.filter((entry) => entry.error)) await forget(item);
     renderFiles();
     const ended = await readPending(backend);
@@ -626,6 +656,13 @@ async function sendRecordings(recordings, from) {
   const active = await worker && (await navigator.serviceWorker.ready).active;
   checkStop();
   halted = false;
+  // Noted before it is sent, so that it can be deleted however this ends.
+  for (const { id, sha256 } of recordings) {
+    const item = items.find((entry) => entry.item_id === id);
+    if (!item || item.uploads?.some((known) => known.base === base && known.sha === sha256)) continue;
+    item.uploads = [...(item.uploads || []), { base, sha: sha256 }];
+    await persistItem(item);
+  }
   try {
     if (active) await inWorker(active, job, heard);
     else await self.uploadRecordings(job, heard, halt);
@@ -788,13 +825,18 @@ for (const id of ["datasetManifestEditor", "datasetDescription", "datasetRightsB
 $("deleteDataset").addEventListener("click", async () => {
   const id = $("transformerDatasetId").value.trim();
   if (!id) return report("There is no dataset ID to delete.", true);
-  if (!confirm(`Delete dataset "${id}" from the server? Its recordings, tokens and training examples cannot be restored. Trained models and the files in this browser are kept.`)) return;
+  if (!confirm(`Delete dataset "${id}" and every recording sent from here from the server? Recordings, tokens and training examples cannot be restored. Trained models and the files in this browser are kept.`)) return;
   try {
-    await request(`/datasets/${encodeURIComponent(id)}`, { method: "DELETE" });
+    // A dataset the server never got has nothing of its own, but audio may have been sent.
+    await request(`/datasets/${encodeURIComponent(id)}`, { method: "DELETE" }).catch((error) => {
+      if (error.status !== 404) throw error;
+    });
     resume = null;
     changed();
+    await discard(items);
     for (const item of items) {
       delete item.sent;
+      delete item.uploads;
       await persistItem(item);
     }
     renderFiles();

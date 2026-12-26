@@ -199,9 +199,14 @@ verifies rights: review both in the manifest before training.
 ## Deleting a dataset
 
 `DELETE /datasets/<dataset-id>` (authenticated) removes the manifest, upload
-records and sessions, tokens, training examples and every source recording that
+records and unfinished uploads, tokens, training examples and every source recording that
 no other dataset declares. Trained models and training-job checkpoints are kept.
 It returns 409 while training or other dataset work is running.
+
+`DELETE /audio/<sha256>` removes one recording and its unfinished uploads where
+no dataset declares it, and answers `{"removed": false}` where one does. The
+page sends it for a recording that is removed, and for every recording it sent
+when **Delete dataset from server** is used.
 
 At start-up the server also removes files that belong to no dataset: interrupted
 temporary files, and the shared audio copies, window indexes and token objects

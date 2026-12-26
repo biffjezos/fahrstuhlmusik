@@ -452,6 +452,43 @@ fn read_manifest_file(root: &Path, dataset_id: &str) -> Result<DatasetManifest> 
     Ok(manifest)
 }
 
+/// Remove one recording and what is left of its uploads, unless a dataset
+/// declares it. Nothing may be storing or reusing audio meanwhile: the caller
+/// holds the dataset lock for writing. Says whether it is gone.
+pub fn remove_undeclared_audio(root: &Path, sha256: &str) -> Result<bool> {
+    let digest = digest_key(sha256)?;
+    let manifests = root.join("manifests");
+    if manifests.try_exists()? {
+        for entry in std::fs::read_dir(manifests)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_file() {
+                continue;
+            }
+            // A manifest that cannot be read may declare it, so nothing is removed.
+            let stored: DatasetManifest = serde_json::from_slice(&std::fs::read(entry.path())?)?;
+            if stored
+                .items
+                .iter()
+                .any(|item| item.audio_sha256.eq_ignore_ascii_case(&digest))
+            {
+                return Ok(false);
+            }
+        }
+    }
+    remove_uploads(root, &digest)?;
+    match std::fs::remove_file(root.join(object_key(&digest))) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(true),
+    }
+}
+
+fn remove_uploads(root: &Path, digest: &str) -> Result<()> {
+    match std::fs::remove_dir_all(root.join("uploads").join(digest)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
 /// Remove the source audio of the items of `manifest`, which may be older than
 /// the stored one of its dataset. Audio that another dataset declares is kept,
 /// and so is that of items added to this one since. Nothing may be storing or
@@ -494,6 +531,7 @@ pub fn remove_unshared_sources(root: &Path, manifest: &DatasetManifest) -> Resul
         if kept.contains(&digest) {
             continue;
         }
+        remove_uploads(root, &digest)?;
         match std::fs::remove_file(root.join("objects").join(&digest[..2]).join(&digest)) {
             Ok(()) => removed += 1,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -511,7 +549,7 @@ fn remove_dir_if_present(path: &Path) -> Result<()> {
 }
 
 /// Directories holding one subdirectory per dataset.
-const PER_DATASET_DIRS: [&str; 4] = ["records", "uploads", "training-examples", "codec-tokens"];
+const PER_DATASET_DIRS: [&str; 3] = ["records", "training-examples", "codec-tokens"];
 
 #[derive(Debug, Serialize)]
 pub struct DeletedDataset {
@@ -1065,6 +1103,41 @@ mod tests {
         }
         assert!(delete_dataset(&root, "first").is_err());
         assert!(delete_dataset(&root, "..").is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn undeclared_audio_and_its_uploads_can_be_removed() {
+        let root = std::env::temp_dir().join(format!("remove-audio-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (declared, loose) = ("a".repeat(64), "b".repeat(64));
+        for (digest, object) in [(&declared, "objects/aa"), (&loose, "objects/bb")] {
+            write_file(&root, &format!("{object}/{digest}"), b"x");
+            write_file(
+                &root,
+                &format!("uploads/{digest}/upload-1/payload.part"),
+                b"x",
+            );
+        }
+        // Before there is any manifest directory at all.
+        let never_stored = "c".repeat(64);
+        assert!(remove_undeclared_audio(&root, &never_stored).unwrap());
+        write_file(
+            &root,
+            "manifests/first.json",
+            test_manifest("first", &[declared.as_str()])
+                .to_string()
+                .as_bytes(),
+        );
+        assert!(!remove_undeclared_audio(&root, &declared).unwrap());
+        assert!(remove_undeclared_audio(&root, &loose).unwrap());
+        assert!(root.join(format!("objects/aa/{declared}")).exists());
+        assert!(!root.join(format!("objects/bb/{loose}")).exists());
+        assert!(!root.join(format!("uploads/{loose}")).exists());
+        assert!(remove_undeclared_audio(&root, "..").is_err());
+        // Deleting the dataset takes what was left of the uploads with it.
+        delete_dataset(&root, "first").unwrap();
+        assert!(!root.join(format!("uploads/{declared}")).exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 

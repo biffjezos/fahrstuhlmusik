@@ -55,9 +55,15 @@ self.uploadRecordings = async (job, tell, halt) => {
         const speed = Math.max(0, offset - before) / Math.max(1, performance.now() - began) / 1000; // MB/s
         tell({ message: `Uploading ${position} · ${megabytes(offset)} / ${megabytes(blob.size)} MB · ${speed.toFixed(2)} MB/s` });
       }
-      if (halt.dropped(id)) continue;
+      // Removed while it was sent: the server drops what it got.
+      if (halt.dropped(id)) {
+        await send(`/audio/${sha256}`, { method: "DELETE" });
+        continue;
+      }
       tell({ message: `The server is reading ${position}…` });
-      tell({ id, facts: await send(`${upload}/complete`, { method: "POST" }) });
+      const facts = await send(`${upload}/complete`, { method: "POST" });
+      if (halt.dropped(id)) await send(`/audio/${sha256}`, { method: "DELETE" });
+      else tell({ id, facts });
     } catch (error) {
       if (!ofTheFile.has(error.status)) throw error;
       tell({ id, failed: error.message });

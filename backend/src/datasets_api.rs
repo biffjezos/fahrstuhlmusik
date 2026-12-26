@@ -29,6 +29,7 @@ pub(crate) fn routes() -> Router<AppState> {
             "/datasets/{dataset_id}/items/{item_id}/tokens",
             put(put_dataset_tokens),
         )
+        .route("/audio/{sha256}", delete(delete_audio))
         .route("/audio/{sha256}/uploads", post(create_audio_upload))
         .route(
             "/audio/{sha256}/uploads/{upload_id}",
@@ -257,6 +258,31 @@ async fn put_dataset_tokens(
         Err(error) => api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "TOKEN_UPLOAD_TASK_FAILED",
+            format!("{error:#}"),
+        ),
+    }
+}
+
+/// Audio that no dataset declares, and what is left of its uploads. A declared
+/// recording goes with its dataset.
+async fn delete_audio(State(s): State<AppState>, Path(sha256): Path<String>) -> Response {
+    let guard = s.dataset_lock.clone().write_owned().await;
+    let root = s.dataset_dir.clone();
+    let removed = tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        dataset_ingest::remove_undeclared_audio(&root, &sha256)
+    })
+    .await;
+    match removed {
+        Ok(Ok(removed)) => Json(serde_json::json!({ "removed": removed })).into_response(),
+        Ok(Err(error)) => api_error(
+            StatusCode::BAD_REQUEST,
+            "AUDIO_DELETE_FAILED",
+            format!("{error:#}"),
+        ),
+        Err(error) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "AUDIO_DELETE_TASK_FAILED",
             format!("{error:#}"),
         ),
     }
