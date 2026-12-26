@@ -10,6 +10,7 @@ import "./transformer.js?v=dev";
 import "./generate.js?v=dev";
 import "./spectral.js?v=dev";
 import "./gpu-check.js?v=dev";
+import "./link.js?v=dev";
 
 window.addEventListener("error", (event) => notify(event.error?.message || event.message || "Unexpected error."));
 window.addEventListener("unhandledrejection", (event) => notify(event.reason?.message || String(event.reason)));

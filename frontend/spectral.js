@@ -48,6 +48,7 @@ $("train").addEventListener("click", async () => {
   const settings = getSettings();
   const bins = settings.fftSize / 2 + 1;
   training = true;
+  emit("busy", { source: "spectral", running: true });
   showButton();
   $("progress").style.width = "0%";
   let sent = 0;
@@ -85,6 +86,7 @@ $("train").addEventListener("click", async () => {
     status("trainStatus", `Training failed after ${sent} frames: ${error.message}`, true);
   } finally {
     training = false;
+    emit("busy", { source: "spectral", running: false });
     showButton();
   }
 });

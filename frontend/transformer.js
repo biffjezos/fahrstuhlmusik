@@ -121,6 +121,10 @@ function metrics(values, load) {
 function show(current, load = []) {
   const before = state;
   state = current?.state ?? null;
+  emit("busy", { source: "transformer", running: ACTIVE.includes(state) });
+  if (state === "failed" && before && before !== "failed") {
+    emit("serverfailure", { server: "train", error: Object.assign(new Error(current.error || "The training job failed."), { status: 500 }) });
+  }
   showButtons(current?.checkpoint_step);
   if (!current) {
     latest = null;

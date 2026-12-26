@@ -1,4 +1,6 @@
 // The one authorized backend request and browser download, shared by the pages' scripts.
+import { emit } from "./ui.js?v=dev";
+
 // Where the address and token of the two servers are kept. Without a
 // generation server of its own, generation uses the training server.
 export const SERVERS = {
@@ -24,7 +26,16 @@ export function connection(server = "train") {
 // JSON responses are returned parsed; anything else as the Response.
 export async function request(path, { server = "train", ...options } = {}) {
   const { base, token } = connection(server);
-  return await self.serverRequest(base, token, path, options);
+  const used = server === "generate" && separate() ? "generate" : "train";
+  try {
+    const answer = await self.serverRequest(base, token, path, options);
+    emit("serveranswer", { server: used, path });
+    return answer;
+  } catch (error) {
+    // A request given up on by the page is no fault of the server.
+    if (error.name !== "AbortError") emit("serverfailure", { server: used, error });
+    throw error;
+  }
 }
 
 export async function blobRequest(path, options) {

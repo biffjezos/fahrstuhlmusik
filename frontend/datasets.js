@@ -332,11 +332,17 @@ async function transfer(manifest) {
   };
   const active = await worker && (await navigator.serviceWorker.ready).active;
   uploading = true;
+  emit("busy", { source: "upload", running: true });
   renderFiles();
   try {
     if (active) await inWorker(active, job);
     else await self.uploadDataset(job, uploadEvent);
+  } catch (error) {
+    // The upload does not go through request(); the status light hears it here.
+    emit("serverfailure", { server: "train", error: Object.assign(error, { status: error.status || 500 }) });
+    throw error;
   } finally {
+    emit("busy", { source: "upload", running: false });
     uploading = false;
     renderFiles();
   }
