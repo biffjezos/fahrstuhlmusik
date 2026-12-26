@@ -16,7 +16,14 @@ const loaded = init();
 // Recordings are read one after the other, in the order they were chosen.
 let reading = Promise.resolve();
 
-const report = (message, bad = false) => status("datasetStatus", message, bad);
+// Whoever waits for the recordings, such as Train, hears what is said about them.
+let waiting = null;
+// What the reading says now; it is told to whoever starts to wait.
+let readingNow = "";
+const report = (message, bad = false) => {
+  status("datasetStatus", message, bad);
+  if (!bad) waiting?.(message);
+};
 const worker = "serviceWorker" in navigator
   ? navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch(() => null)
   : null;
@@ -125,7 +132,7 @@ function renderFiles() {
   for (const id of ["datasetManifestEditor", "datasetDescription", "datasetRightsBasis", "datasetRightsConfirmed", "datasetAutoSplits"]) {
     $(id).disabled = uploading;
   }
-  emit("datasetschanged", items.length);
+  emit("datasetschanged", { total: items.length, processed: items.filter((item) => item.payload).length });
 }
 
 function formatBytes(bytes) {
@@ -209,7 +216,9 @@ async function read() {
   try {
     for (const item of items.filter((entry) => !entry.payload && entry.sourceFile)) {
       try {
-        report(`Reading ${item.original_filename}…`);
+        const done = items.filter((entry) => entry.payload).length;
+        readingNow = `Processing recording ${done + 1} of ${items.length}: ${item.original_filename}…`;
+        report(readingNow);
         item.state = "READING";
         renderFiles();
         const decoded = await context.decodeAudioData(await item.sourceFile.arrayBuffer());
@@ -227,6 +236,7 @@ async function read() {
       }
     }
   } finally {
+    readingNow = "";
     await context.close();
   }
   if (items.some((item) => item.payload)) {
@@ -237,7 +247,7 @@ async function read() {
   }
   renderFiles();
   const unreadable = items.filter((item) => !item.payload).length;
-  if (!unreadable) report(`${items.length} recording(s) ready.`);
+  if (!unreadable) report(`${items.length} of ${items.length} recording(s) processed.`);
   await persist();
 }
 
@@ -382,8 +392,18 @@ async function upload() {
 }
 
 // The ID of a dataset the server holds completely, uploading what is missing.
-export async function ensureDataset() {
+export async function ensureDataset(tell) {
+  waiting = tell;
+  try {
+    return await preparedDataset();
+  } finally {
+    waiting = null;
+  }
+}
+
+async function preparedDataset() {
   await restored;
+  if (readingNow) report(readingNow);
   await reading;
   const datasetId = $("transformerDatasetId").value.trim();
   if (!items.length) {
@@ -394,6 +414,7 @@ export async function ensureDataset() {
   const unread = items.filter((item) => !item.payload);
   if (unread.length) throw new Error(`Remove what could not be read, or choose it again: ${unread.map((item) => item.original_filename).join(", ")}`);
   if (!$("datasetRightsConfirmed").checked) throw new Error("Confirm that you have permission to train on these recordings.");
+  report(`All ${items.length} recording(s) processed. Checking what the server has…`);
   if (!uploadComplete || !await onServer(datasetId)) {
     await upload();
   }

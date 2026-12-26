@@ -217,8 +217,8 @@ $("startTraining").addEventListener("click", () => {
   if (!valid(["transformerModelId", "transformerSeed", ...LIVE_FIELDS])) return report("Correct the marked values first.", true);
   return starter(async () => {
     const modelId = $("transformerModelId").value.trim();
-    report("Preparing the recordings…");
-    const datasetId = await ensureDataset();
+    report("Checking the recordings…");
+    const datasetId = await ensureDataset(report);
     await ensureModel(modelId);
     report("Starting the job…");
     await begin(modelId, datasetId, false);

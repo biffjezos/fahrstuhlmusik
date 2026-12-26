@@ -1,6 +1,6 @@
 // The single page: views, the server connection and the dashboard. Each view's
 // behaviour lives in its own module.
-import { request, SERVERS } from "./http.js?v=dev";
+import { request, separate, SERVERS } from "./http.js?v=dev";
 import { $, emit, invalid, notify, on, status } from "./ui.js?v=dev";
 import "./settings.js?v=dev";
 import { setCards } from "./cards.js?v=dev";
@@ -86,13 +86,16 @@ function serverFields(server) {
     }
     emit("serverschanged");
     if (foreign) return show("This is another server. Enter its API token.", "Not connected", true);
+    const same = server === "generate" && !separate();
+    if (!same && !token.value) return show("Enter the API token.", "Not connected", true);
     show("Testing the connection…", "Checking…");
     try {
       const health = await request("/health", { server });
       // An authorized route: a wrong token is found here.
       const capabilities = await request("/capabilities", { server });
       if (current !== attempt) return;
-      show(`Connected. Server build ${health.build}.`, "Connected");
+      const note = same ? " The same server as training, with its token." : "";
+      show(`Connected. Server build ${health.build}.${note}`, "Connected");
       setCards(server, capabilities.backends);
       emit(panel.event, { capabilities });
     } catch (error) {
@@ -121,8 +124,8 @@ on("modelsloaded", (models) => {
   $("dashboardModelCount").textContent = String(own.length);
   $("dashboardModel").textContent = own[0]?.model_id || "No model yet";
 });
-on("datasetschanged", (count) => {
-  $("dashboardDatasetCount").textContent = String(count);
+on("datasetschanged", ({ total, processed }) => {
+  $("dashboardDatasetCount").textContent = total ? `${processed} of ${total} processed` : "0";
 });
 
 showView();

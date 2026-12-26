@@ -5,7 +5,10 @@ import { $, button, element, emit, on, status } from "./ui.js?v=dev";
 // The server whose models are listed, and the other one.
 const shown = () => (separate() ? $("libraryServer").value : "train");
 const other = () => (shown() === "train" ? "generate" : "train");
-const connected = () => !!sessionStorage.getItem(SERVERS[shown()].url);
+const connected = () => {
+  const keys = SERVERS[shown()];
+  return !!sessionStorage.getItem(keys.url) && !!sessionStorage.getItem(keys.token);
+};
 const api = (path, options) => request(path, { server: shown(), ...options });
 const fail = (error) => status("libraryStatus", error.message, true);
 
@@ -174,6 +177,22 @@ function showPublished() {
     : `${published.url} has no models.`);
 }
 
+// The index, or why this address is not one.
+async function readIndex(url) {
+  const hint = "Use the address of the index.json file itself; on GitHub Pages it is https://OWNER.github.io/REPOSITORY/models/index.json.";
+  if (url.hostname === "github.com") throw new Error(`This is a GitHub web page, which a browser may not read. ${hint}`);
+  let response;
+  try {
+    response = await fetchChecked(url);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    throw new Error(`The address cannot be reached or does not allow this page to read it. ${hint}`);
+  }
+  const index = await response.json().catch(() => null);
+  if (!Array.isArray(index?.models)) throw new Error(`This is not a library index. ${hint}`);
+  return index;
+}
+
 async function loadPublished() {
   const address = localStorage.getItem("modelLibraryUrl");
   if (!address) {
@@ -183,8 +202,8 @@ async function loadPublished() {
   }
   try {
     const url = new URL(address, location.href);
-    const index = await (await fetchChecked(url)).json();
-    const models = (index.models || []).filter((entry) =>
+    const index = await readIndex(url);
+    const models = index.models.filter((entry) =>
       isName(entry.id) && Array.isArray(entry.parts) && entry.parts.length);
     published = { url, models };
     showPublished();

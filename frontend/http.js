@@ -6,13 +6,18 @@ export const SERVERS = {
   generate: { url: "generationUrl", token: "generationToken", name: "generation server" },
 };
 
-export const separate = () => !!sessionStorage.getItem(SERVERS.generate.url);
+const address = (server) => (sessionStorage.getItem(SERVERS[server].url) || "").replace(/\/+$/, "").toLowerCase();
+
+// True if generation has a server of its own: the same address is the same server.
+export const separate = () => !!address("generate") && address("generate") !== address("train");
 
 export function connection(server = "train") {
   const keys = SERVERS[server === "generate" && !separate() ? "train" : server];
   const base = (sessionStorage.getItem(keys.url) || "").replace(/\/+$/, "");
   const token = sessionStorage.getItem(keys.token) || "";
   if (!base) throw new Error("Add your backend URL in Settings first.");
+  // Every route but the health check needs it, so nothing is sent without one.
+  if (!token) throw new Error("Enter the server's API token in Settings first.");
   return { base, token };
 }
 
