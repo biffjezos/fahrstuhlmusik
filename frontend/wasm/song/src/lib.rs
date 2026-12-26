@@ -88,26 +88,42 @@ async fn tokens(
     Ok(file)
 }
 
-/// The token file of a recording's upload file, made on `backend`.
-/// `progress(segments)` is called before each second of audio. The CPU does
-/// not yield while it works, so run it in a worker.
+/// The encoder on the chosen backend, its weights read once for all the
+/// recordings.
 #[wasm_bindgen]
-pub async fn tokenize(
-    backend: String,
-    pcm: Vec<u8>,
-    codec: Vec<u8>,
-    progress: js_sys::Function,
-) -> Result<Vec<u8>, JsError> {
-    // The page drops its stored copy when it sees this prefix.
-    let encoder = EncodecEncoder::load(codec.as_slice())
-        .map_err(|cause| error(format!("EnCodec weights: {cause}")))?;
-    match open(&backend).await? {
-        Backend::Cpu => tokens(&encoder, &pcm, &progress).await,
-        Backend::Webgpu(device) => {
-            let encoder = WgpuEncodecEncoder::new(&device, &encoder)
-                .await
-                .map_err(error)?;
-            tokens(&encoder, &pcm, &progress).await
+pub struct Tokenizer {
+    encoder: EncodecEncoder,
+    backend: Backend,
+}
+
+#[wasm_bindgen]
+impl Tokenizer {
+    pub async fn open(backend: String, codec: Vec<u8>) -> Result<Tokenizer, JsError> {
+        // The page drops its stored copy when it sees this prefix.
+        let encoder = EncodecEncoder::load(codec.as_slice())
+            .map_err(|cause| error(format!("EnCodec weights: {cause}")))?;
+        Ok(Self {
+            encoder,
+            backend: open(&backend).await?,
+        })
+    }
+
+    /// The token file of a recording's upload file. `progress(segments)` is
+    /// called before each second of audio. The CPU does not yield while it
+    /// works, so run it in a worker.
+    pub async fn tokenize(
+        &self,
+        pcm: Vec<u8>,
+        progress: js_sys::Function,
+    ) -> Result<Vec<u8>, JsError> {
+        match &self.backend {
+            Backend::Cpu => tokens(&self.encoder, &pcm, &progress).await,
+            Backend::Webgpu(device) => {
+                let encoder = WgpuEncodecEncoder::new(device, &self.encoder)
+                    .await
+                    .map_err(error)?;
+                tokens(&encoder, &pcm, &progress).await
+            }
         }
     }
 }

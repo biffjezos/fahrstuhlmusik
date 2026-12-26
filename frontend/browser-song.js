@@ -17,24 +17,32 @@ export function webgpuUnavailable() {
   });
 }
 
-// The token file of one recording's upload file, and the input version it was
-// made for. `onSecond(done)` hears how far it is.
-export async function browserTokens(backend, pcm, onSecond) {
-  const bytes = await pcm.arrayBuffer();
+// Makes token files on `backend`, one recording at a time, in a worker that
+// loads the encoder once. `tokens(pcm, onSecond)` gives a recording's token
+// file and the input version it was made for; `close()` ends the worker.
+export function browserTokenizer(backend) {
   const worker = spawn();
-  try {
-    return await new Promise((resolve, reject) => {
-      worker.addEventListener("error", (event) => reject(new Error(failed(event))));
-      worker.addEventListener("message", ({ data }) => {
-        if (data.tokens) resolve({ tokens: new Blob([data.tokens]), token_version: data.version });
-        else if (data.error) reject(new Error(data.error));
-        else onSecond(data.segments);
-      });
-      worker.postMessage({ backend, pcm: bytes }, [bytes]);
-    });
-  } finally {
-    worker.terminate();
-  }
+  return {
+    async tokens(pcm, onSecond) {
+      const bytes = await pcm.arrayBuffer();
+      const listening = new AbortController();
+      try {
+        return await new Promise((resolve, reject) => {
+          const { signal } = listening;
+          worker.addEventListener("error", (event) => reject(new Error(failed(event))), { signal });
+          worker.addEventListener("message", ({ data }) => {
+            if (data.tokens) resolve({ tokens: new Blob([data.tokens]), token_version: data.version });
+            else if (data.error) reject(new Error(data.error));
+            else onSecond(data.segments);
+          }, { signal });
+          worker.postMessage({ backend, pcm: bytes }, [bytes]);
+        });
+      } finally {
+        listening.abort();
+      }
+    },
+    close: () => worker.terminate(),
+  };
 }
 
 // Start a song. `onPiece(wav, report)` gets each piece and
