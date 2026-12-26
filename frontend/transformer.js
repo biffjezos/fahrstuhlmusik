@@ -121,6 +121,10 @@ function metrics(values, load) {
 function show(current, load = []) {
   const before = state;
   state = current?.state ?? null;
+  emit("busy", { source: "transformer", running: ACTIVE.includes(state) });
+  if (state === "failed" && before && before !== "failed") {
+    emit("serverfailure", { server: "train", error: Object.assign(new Error(current.error || "The training job failed."), { status: 500 }) });
+  }
   showButtons(current?.checkpoint_step);
   if (!current) {
     latest = null;
@@ -217,8 +221,8 @@ $("startTraining").addEventListener("click", () => {
   if (!valid(["transformerModelId", "transformerSeed", ...LIVE_FIELDS])) return report("Correct the marked values first.", true);
   return starter(async () => {
     const modelId = $("transformerModelId").value.trim();
-    report("Preparing the recordings…");
-    const datasetId = await ensureDataset();
+    report("Checking the recordings…");
+    const datasetId = await ensureDataset(report);
     await ensureModel(modelId);
     report("Starting the job…");
     await begin(modelId, datasetId, false);
