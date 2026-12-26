@@ -737,6 +737,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_fit_answer_names_the_size_the_page_reads() {
+        let config = crate::capabilities::example_config();
+        let size = serde_json::to_value(size_of(&config).unwrap()).unwrap();
+        assert_eq!(
+            size["parameter_count"],
+            json!(config.parameter_count().unwrap())
+        );
+        let generate = size["generation_bytes"].as_u64().unwrap();
+        assert!(size["training_bytes"].as_u64().unwrap() > generate && generate > 0);
+    }
+
+    #[test]
     fn settings_change_only_what_is_sent_and_stay_in_range() {
         let mut settings = TrainingSettings::default();
         let update: SettingsUpdate =
