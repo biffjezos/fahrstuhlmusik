@@ -313,11 +313,6 @@ struct TokenizeRequest {
     card: u32,
 }
 
-fn audio_digest(sha256: &str) -> Option<String> {
-    (sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()))
-        .then(|| sha256.to_ascii_lowercase())
-}
-
 fn invalid_digest() -> Response {
     api_error(
         StatusCode::BAD_REQUEST,
@@ -332,7 +327,7 @@ async fn tokenize_audio(
     Path(sha256): Path<String>,
     ApiJson(request): ApiJson<TokenizeRequest>,
 ) -> Response {
-    let Some(digest) = audio_digest(&sha256) else {
+    let Ok(digest) = dataset_ingest::digest_key(&sha256) else {
         return invalid_digest();
     };
     if let Err(message) = compute::chosen(compute::offers(), request.backend, &[request.card]) {
@@ -351,14 +346,14 @@ async fn tokenize_audio(
 }
 
 async fn audio_tokens(State(s): State<AppState>, Path(sha256): Path<String>) -> Response {
-    let Some(digest) = audio_digest(&sha256) else {
+    let Ok(digest) = dataset_ingest::digest_key(&sha256) else {
         return invalid_digest();
     };
     Json(s.tokenizing.state(&digest)).into_response()
 }
 
 async fn stop_audio_tokens(State(s): State<AppState>, Path(sha256): Path<String>) -> Response {
-    let Some(digest) = audio_digest(&sha256) else {
+    let Ok(digest) = dataset_ingest::digest_key(&sha256) else {
         return invalid_digest();
     };
     s.tokenizing.cancel(&digest);

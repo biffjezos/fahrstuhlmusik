@@ -79,7 +79,7 @@ fn lock_upload(dir: &Path) -> Result<Lease> {
 }
 
 /// The digest in the form it is stored under.
-fn digest_key(sha256: &str) -> Result<String> {
+pub fn digest_key(sha256: &str) -> Result<String> {
     if !valid_sha256(sha256) {
         return Err(anyhow!("Invalid SHA-256 digest."));
     }
@@ -597,6 +597,23 @@ pub fn purge_unowned_data(root: &Path) -> Result<()> {
     ] {
         remove_dir_if_present(&root.join(directory))?;
     }
+    purge_old_audio_tokens(root)
+}
+
+/// Tokens kept by their audio are removed with it only for the current version
+/// of the preprocessing: those of others are of no use and go.
+fn purge_old_audio_tokens(root: &Path) -> Result<()> {
+    let entries = match std::fs::read_dir(root.join("audio-tokens")) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_name() != hmmly_ml_audio::codec::INPUT_VERSION {
+            std::fs::remove_dir_all(entry.path())?;
+        }
+    }
     Ok(())
 }
 
@@ -845,6 +862,24 @@ mod tests {
             metadata: BTreeMap::new(),
         }
     }
+    #[test]
+    fn tokens_of_other_preprocessing_versions_are_purged_at_start() {
+        let root = std::env::temp_dir().join(format!("old-tokens-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let current = crate::codec_runtime::audio_tokens_path(&root, &"a".repeat(64));
+        let old = root
+            .join("audio-tokens/earlier")
+            .join("a".repeat(64) + ".fsc");
+        for path in [&current, &old] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"tokens").unwrap();
+        }
+        purge_unowned_data(&root).unwrap();
+        assert!(current.is_file());
+        assert!(!old.parent().unwrap().exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn rejects_path_like_ids() {
         assert!(!valid_id("../outside"));

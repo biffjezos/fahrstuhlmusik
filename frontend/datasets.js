@@ -16,6 +16,9 @@ const inBrowser = (backend) => backend === "cpu" || backend === "webgpu";
 // What is known of a recording's result at `backend`: the audio that was sent to
 // the server, or the audio this browser made its tokens of. Decoded audio itself
 // is never kept.
+// The seconds the tokenizer counts for a recording: it takes the audio in steps
+// of just under one.
+const tokenSteps = (facts) => Math.ceil(facts.duration_ms / 990);
 const factsAt = (item, backend) => (inBrowser(backend) ? item.pcm : item.sent);
 // The server's address; null while none is set.
 function serverBase() {
@@ -523,7 +526,7 @@ async function tokenizeOnServer(pending, backend) {
     while (open.size) {
       const [item, state] = [...open].find(([, known]) => known.state === "running") || [...open][0];
       readingNow = `Tokenizing on the server · ${sent.length - open.size + 1} of ${sent.length}: ${item.original_filename}${
-        state.state === "running" ? ` · ${state.segments} of about ${Math.ceil(item.sent.duration_ms / 990)} s` : state.waiting ? ` · waiting: ${state.waiting}` : ""}…`;
+        state.state === "running" ? ` · ${state.segments} of about ${tokenSteps(item.sent)} s` : state.waiting ? ` · waiting: ${state.waiting}` : ""}…`;
       report(readingNow);
       await new Promise((resolve) => setTimeout(resolve, 1000));
       for (const waitingItem of [...open.keys()]) {
@@ -818,8 +821,7 @@ async function link(manifest) {
 }
 
 async function makeTokens(tokenizer, item, name, payload, facts, signal) {
-  // The encoder takes the audio in steps of just under a second.
-  const seconds = Math.ceil(facts.duration_ms / 990);
+  const seconds = tokenSteps(facts);
   readingNow = `Processing ${name} · tokenizing…`;
   report(readingNow);
   Object.assign(item, await tokenizer.tokens(payload,
