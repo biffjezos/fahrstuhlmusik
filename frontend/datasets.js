@@ -1,7 +1,7 @@
 // The recordings: read them in the browser, keep them between visits and upload
 // them to the server.
 import init, * as library from "./pkg/audio_preprocessor.js";
-import { browserTokens, webgpuUnavailable } from "./browser-song.js?v=dev";
+import { browserTokenizer, webgpuUnavailable } from "./browser-song.js?v=dev";
 import { connection, request } from "./http.js?v=dev";
 import { $, button, element, emit, on, sha256Hex, status } from "./ui.js?v=dev";
 
@@ -447,6 +447,7 @@ async function transferTokens(manifest, backend) {
   uploading = true;
   emit("busy", { source: "upload", running: true });
   renderFiles();
+  let tokenizer = null;
   try {
     let done = 0;
     for (const entry of manifest.items) {
@@ -456,7 +457,8 @@ async function transferTokens(manifest, backend) {
         // The encoder takes the audio in steps of just under a second.
         const seconds = Math.ceil(item.duration_seconds / 0.99);
         report(`Tokenizing ${name}…`);
-        Object.assign(item, await browserTokens(backend, item.payload,
+        tokenizer ||= browserTokenizer(backend);
+        Object.assign(item, await tokenizer.tokens(item.payload,
           (second) => report(`Tokenizing ${name} · ${second}/${seconds} s…`)));
         await persistItem(item);
       }
@@ -475,6 +477,7 @@ async function transferTokens(manifest, backend) {
       });
     }
   } finally {
+    tokenizer?.close();
     emit("busy", { source: "upload", running: false });
     uploading = false;
     renderFiles();
