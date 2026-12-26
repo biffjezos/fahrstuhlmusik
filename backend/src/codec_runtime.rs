@@ -5,7 +5,7 @@ use crate::{
     audio_decode::decode_to_float_wav,
     audio_preprocess,
     codec_training_data::TokenizedItemRef,
-    compute::{Backend, Device, Encoder},
+    compute::{Backend, Device},
 };
 use anyhow::{anyhow, Context, Result};
 use hmmly_audio::{
@@ -14,7 +14,10 @@ use hmmly_audio::{
 };
 use hmmly_codec_tokens::{Segment, TokenFile};
 use hmmly_dataset::DatasetManifest;
-use hmmly_ml_audio::{codec::EncodecEncoder, model::Frame};
+use hmmly_ml_audio::{
+    codec::{EncodecEncoder, SegmentEncoder},
+    model::Frame,
+};
 use serde::Serialize;
 use std::cell::OnceCell;
 use std::{
@@ -122,7 +125,7 @@ fn tokenize_item(
     item_id: &str,
     source_digest: &str,
     decoded_path: &Path,
-    encoder: &Encoder<'_>,
+    encoder: &dyn SegmentEncoder,
 ) -> Result<TokenizedAudioReceipt> {
     let staging = root.join("codec-staging");
     fs::create_dir_all(&staging)?;
@@ -130,7 +133,7 @@ fn tokenize_item(
     let temporary = staging.join(format!("encodec-{}-{nonce}.fsc", std::process::id()));
 
     let encoded = write_container(decoded_path, &temporary, &|audio| {
-        encoder.encode_segment(audio)
+        Ok(pollster::block_on(encoder.encode_segment(audio))?)
     });
     let encoded = match encoded {
         Ok(value) => value,
@@ -246,7 +249,7 @@ pub fn tokenize_dataset(
                 &item.item_id,
                 &item.audio_sha256,
                 &decoded_path,
-                encoder,
+                &**encoder,
             )
             .with_context(|| format!("EnCodec tokenization failed for item '{}'.", item.item_id))
         })();

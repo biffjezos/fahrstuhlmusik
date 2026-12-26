@@ -71,3 +71,13 @@ jobs:
           cargo audit
       - name: Check the frontend linters' dependencies
         run: npm audit --prefix .github/lint
+
+  # The one check the branch ruleset requires beside `approved`.
+  ci:
+    needs: [backend, frontend, frontend-wasm, audit]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: test "$FAILED" = false
