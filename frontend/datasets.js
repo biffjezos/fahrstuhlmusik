@@ -19,6 +19,13 @@ const inBrowser = (backend) => backend === "cpu" || backend === "webgpu";
 // The seconds the tokenizer counts for a recording: it takes the audio in steps
 // of just under one.
 const tokenSteps = (facts) => Math.ceil(facts.duration_ms / 990);
+// The time the rest takes at the pace since `from`, once a pace is known.
+function timeLeft(done, total, from) {
+  const seconds = (performance.now() - from.at) / 1000;
+  if (done <= from.done || seconds < 5) return "";
+  const left = Math.max(0, total - done) * seconds / (done - from.done);
+  return ` · about ${left < 90 ? `${Math.ceil(left)} s` : `${Math.ceil(left / 60)} min`} left`;
+}
 const factsAt = (item, backend) => (inBrowser(backend) ? item.pcm : item.sent);
 // The server's address; null while none is set.
 function serverBase() {
@@ -523,10 +530,12 @@ async function tokenizeOnServer(pending, backend) {
       checkStop();
       await settle(item, await request(url(item), { method: "POST", json: { backend: device.backend, card: device.cards[0] } }));
     }
+    const paces = new Map();
     while (open.size) {
       const [item, state] = [...open].find(([, known]) => known.state === "running") || [...open][0];
       readingNow = `Tokenizing on the server · ${sent.length - open.size + 1} of ${sent.length}: ${item.original_filename}${
-        state.state === "running" ? ` · ${state.segments} of about ${tokenSteps(item.sent)} s` : state.waiting ? ` · waiting: ${state.waiting}` : ""}…`;
+        state.state === "running" ? ` · ${state.segments} of about ${tokenSteps(item.sent)} s${
+          timeLeft(state.segments, tokenSteps(item.sent), paces.get(item) || paces.set(item, { done: state.segments, at: performance.now() }).get(item))}` : state.waiting ? ` · waiting: ${state.waiting}` : ""}…`;
       report(readingNow);
       await new Promise((resolve) => setTimeout(resolve, 1000));
       for (const waitingItem of [...open.keys()]) {
@@ -824,8 +833,12 @@ async function makeTokens(tokenizer, item, name, payload, facts, signal) {
   const seconds = tokenSteps(facts);
   readingNow = `Processing ${name} · tokenizing…`;
   report(readingNow);
-  Object.assign(item, await tokenizer.tokens(payload,
-    (second) => report(`Processing ${name} · tokenizing ${second}/${seconds} s…`), signal), { pcm: facts });
+  // Timed from the first step: loading the encoder is not part of the pace.
+  let from = null;
+  Object.assign(item, await tokenizer.tokens(payload, (second) => {
+    from ||= { done: second, at: performance.now() };
+    report(`Processing ${name} · tokenizing ${second}/${seconds} s${timeLeft(second, seconds, from)}…`);
+  }, signal), { pcm: facts });
   item.state = "ADDED";
 }
 
@@ -921,6 +934,7 @@ $("deleteDataset").addEventListener("click", async () => {
 
 // Another place keeps the results that fit it; the rest wait for Process.
 $("datasetTokenizer").addEventListener("change", () => {
+  showAdapter();
   changed();
   renderFiles();
   const backend = chosen();
@@ -931,8 +945,26 @@ $("datasetTokenizer").addEventListener("change", () => {
 $("stopProcessing").addEventListener("click", stopWork);
 $("processRecordings").addEventListener("click", processRecordings);
 
+// Names the adapter WebGPU computes on: one that is software is slower than
+// the CPU choice, and looks the same otherwise.
+let adapterText = "";
+function showAdapter() {
+  const hint = $("datasetAdapter");
+  hint.textContent = adapterText;
+  hint.hidden = chosen() !== "webgpu" || !adapterText;
+}
+async function findAdapter() {
+  const adapter = await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" });
+  if (!adapter) return;
+  const info = adapter.info || {};
+  const name = [info.vendor, info.architecture, info.device, info.description].filter(Boolean).join(" ") || "not named by this browser";
+  const software = info.isFallbackAdapter || adapter.isFallbackAdapter || /swiftshader|llvmpipe|software|basic render/i.test(name);
+  adapterText = `WebGPU adapter: ${name}${software ? " — a software adapter: no graphics card is used" : ""}.`;
+  showAdapter();
+}
+
 webgpuUnavailable().then((reason) => {
-  if (!reason) return;
+  if (!reason) return findAdapter();
   const option = $("datasetTokenizer").querySelector('[value="webgpu"]');
   option.disabled = true;
   option.textContent += ` (${reason})`;
