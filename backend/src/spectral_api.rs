@@ -16,8 +16,8 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use hmmly_audio::{wav, Planar};
-use hmmly_ml_audio::spectral::{Frames, Model, Preprocessing, SAMPLE_RATE};
+use fahrstuhlmusik_song::spectral_wav;
+use hmmly_ml_audio::spectral::{Frames, Model, Preprocessing};
 use hmmly_ml_session::SessionError;
 use serde::{Deserialize, Serialize};
 use std::sync::{
@@ -237,13 +237,6 @@ fn train_batch(s: &AppState, session: &TrainingSession, frames: &Frames) -> Resp
     .into_response()
 }
 
-fn write_wav(samples: &[f32]) -> anyhow::Result<Vec<u8>> {
-    let audio = Planar::from_channels(vec![samples.to_vec()])?;
-    let mut bytes = Vec::new();
-    wav::write(&mut bytes, &audio, SAMPLE_RATE, wav::SampleFormat::Pcm16)?;
-    Ok(bytes)
-}
-
 async fn generate(State(s): State<AppState>, ApiJson(req): ApiJson<GenerateRequest>) -> Response {
     if let Err(message) = compute::chosen(compute::offers(), req.backend, &[req.card]) {
         return compute::invalid(message);
@@ -279,7 +272,7 @@ async fn generate(State(s): State<AppState>, ApiJson(req): ApiJson<GenerateReque
             Err(error) => return engine_failed(error),
         };
         match engine.generate(&model, seconds, temperature, &cancelled) {
-            Ok(audio) => wav_response(&audio),
+            Ok(audio) => wav_response(audio),
             Err(error) => api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "MODEL_GENERATION_FAILED",
@@ -290,8 +283,8 @@ async fn generate(State(s): State<AppState>, ApiJson(req): ApiJson<GenerateReque
     .await
 }
 
-fn wav_response(audio: &[f32]) -> Response {
-    match write_wav(audio) {
+fn wav_response(audio: Vec<f32>) -> Response {
+    match spectral_wav(audio) {
         Ok(wav) => ([(header::CONTENT_TYPE, "audio/wav")], wav).into_response(),
         Err(error) => api_error(
             StatusCode::INTERNAL_SERVER_ERROR,

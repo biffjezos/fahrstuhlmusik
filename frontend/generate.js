@@ -3,15 +3,14 @@
 import { blobRequest, modelBlob, request, save } from "./http.js?v=dev";
 import { $, fill, invalid, keepOnChange, on, status } from "./ui.js?v=dev";
 import { duration, gpuTiles, number, tiles } from "./metrics.js?v=dev";
-import { browserSong } from "./browser-song.js?v=dev";
+import { browserSong, webgpuUnavailable } from "./browser-song.js?v=dev";
 import { cardsMissing, chosen, warnFit } from "./cards.js?v=dev";
 
-// Where a song can be made, and on what. `missing` says why one cannot.
+// Where a song is made. A server's backend is chosen in Settings, this
+// browser's here. `missing` says why one cannot be used.
 const here = () => $("generateLocation").value === "browser";
-const BACKENDS = {
-  server: [{ id: "cuda", name: "CUDA" }],
-  browser: [{ id: "cpu", name: "CPU" }, { id: "webgpu", name: "WebGPU", missing: "not available yet" }],
-};
+const BROWSER_BACKENDS = [{ id: "cpu", name: "CPU" }, { id: "webgpu", name: "WebGPU", missing: "being checked" }];
+const BACKEND_KEY = "generate.browser.backend";
 
 // Everything on a server goes to the generation server.
 const api = (path, options) => request(path, { ...options, server: "generate" });
@@ -41,30 +40,37 @@ let running = false;
 let spectralAudio = null;
 let spectralBusy = false;
 let models = [];
-// Stops the song being made in this browser; `songName` is its file name.
+// Stops what is being made in this browser; `songName` is its file name.
 let stopHere = null;
 let songName = "";
 
 function buttons() {
   const transformer = trainer() === "transformer";
-  $("generate").disabled = (transformer ? running : spectralBusy) || (!here() && cardsMissing("generate"));
-  $("generateStop").disabled = !running;
+  const unchosen = here() ? !$("generateBackend").value : cardsMissing("generate");
+  $("generate").disabled = (transformer ? running : spectralBusy) || unchosen;
+  $("generateStop").disabled = !(transformer ? running : spectralBusy && stopHere);
   $("generateSave").disabled = transformer ? !segments.length : !spectralAudio;
 }
 
 // Length and temperature are kept per trainer.
 const key = (field) => `generate.${trainer()}.${field.id}`;
 
-// Only what exists can be chosen; the rest says why not.
-function showLocation() {
-  const location = $("generateLocation");
-  const browser = location.querySelector('option[value="browser"]');
-  browser.disabled = trainer() !== "transformer";
-  browser.textContent = browser.disabled ? "This browser (Transformer only)" : "This browser";
-  if (browser.disabled) location.value = "server";
-  $("generateBackend").replaceChildren(...BACKENDS[location.value].map((backend) => Object.assign(
+// Nothing is chosen for the user unless only one backend can be used.
+function showBackends() {
+  const select = $("generateBackend");
+  const usable = BROWSER_BACKENDS.filter((backend) => !backend.missing);
+  const options = BROWSER_BACKENDS.map((backend) => Object.assign(
     new Option(backend.missing ? `${backend.name} (${backend.missing})` : backend.name, backend.id),
-    { disabled: !!backend.missing })));
+    { disabled: !!backend.missing }));
+  if (usable.length > 1) options.unshift(new Option("Select a backend", ""));
+  select.replaceChildren(...options);
+  const stored = localStorage.getItem(BACKEND_KEY);
+  select.value = usable.some((backend) => backend.id === stored) ? stored : usable.length > 1 ? "" : usable[0].id;
+}
+
+function showLocation() {
+  $("generateBackendField").hidden = !here();
+  document.querySelector('[data-cardhint="generate"]').hidden = here();
   $("localModel").hidden = !here();
   // A song in the browser is made to the end before the page can pace it.
   if (here()) $("generateContinuous").checked = false;
@@ -110,6 +116,10 @@ $("generateLocation").addEventListener("change", () => {
   // Leaving the server mode keeps the continuous choice for the way back.
   if (!here()) $("generateContinuous").checked = localStorage.getItem("field.generateContinuous") === "true";
   showTrainer();
+});
+$("generateBackend").addEventListener("change", () => {
+  localStorage.setItem(BACKEND_KEY, $("generateBackend").value);
+  buttons();
 });
 on("trainerchange", showTrainer);
 async function loadModels() {
@@ -235,19 +245,26 @@ async function generateSong(model, seconds, temperature) {
   }
 }
 
+// The model to make a song from here: the chosen file, or the server's.
+async function localModel(model) {
+  const file = $("generateModelFile").files[0];
+  const bytes = await (file ?? await modelBlob(model, { server: "generate" })).arrayBuffer();
+  return { bytes, name: file ? file.name.replace(/\.safetensors$/i, "") : model };
+}
+
 async function generateHere(model, seconds, temperature) {
   continuous = false;
   status("transformerGenerateStatus", "Loading the model and EnCodec (76 MB the first time)…");
   try {
     await newSong();
-    const file = $("generateModelFile").files[0];
-    const bytes = await (file ?? await modelBlob(model, { server: "generate" })).arrayBuffer();
+    const { bytes, name } = await localModel(model);
+    const backend = $("generateBackend").value;
     const seed = Number($("generateSeed").value.trim() || crypto.getRandomValues(new Uint32Array(1))[0]);
-    songName = `${file ? file.name.replace(/\.safetensors$/i, "") : model}-${seed}`;
+    songName = `${name}-${seed}`;
     let playing = Promise.resolve();
     let report = { state: "running", seed, frames: 0, seconds: 0 };
     showReport(report);
-    stopHere = browserSong(bytes, { seconds, temperature, seed }, (wav, made) => {
+    stopHere = browserSong(bytes, { trainer: "transformer", backend, seconds, temperature, seed }, (wav, made) => {
       segments.push(wav);
       report = { ...report, ...made };
       showReport(report);
@@ -261,10 +278,47 @@ async function generateHere(model, seconds, temperature) {
         : `${stopped ? "Stopped" : "Done"}: ${duration(report.seconds)}. Seed ${seed}.`, !!error);
       finished();
     });
+    buttons();
   } catch (error) {
     status("transformerGenerateStatus", `Generation failed: ${error.message}`, true);
     finished();
   }
+}
+
+async function showFile(blob, seconds, began) {
+  spectralAudio = blob;
+  const took = (performance.now() - began) / 1000;
+  URL.revokeObjectURL($("player").src);
+  $("player").src = URL.createObjectURL(blob);
+  tiles($("spectralGenerateMetrics"), [
+    ["AUDIO MADE", duration(seconds)],
+    ["TIME TAKEN", `${number(took, 1)} s`],
+    ["SPEED", `${number(seconds / Math.max(took, 0.001), 1)} × real time`],
+  ]);
+  status("spectralGenerateStatus", "Audio is ready.");
+  // The browser may refuse to play by itself; the player stays usable.
+  await $("player").play().catch(() => status("spectralGenerateStatus", "Audio is ready. Press play."));
+}
+
+function fromServer(model, seconds, temperature) {
+  const { backend, cards: [card] } = chosen("generate");
+  return blobRequest("/generate", { server: "generate", method: "POST", json: { model_id: model, backend, card, seconds, temperature } });
+}
+
+// Null if the user stops it.
+async function fromHere(model, seconds, temperature) {
+  const { bytes } = await localModel(model);
+  return new Promise((resolve, reject) => {
+    let made = null;
+    stopHere = browserSong(bytes, { trainer: "spectral", backend: $("generateBackend").value, seconds, temperature },
+      (wav) => { made = wav; },
+      (error) => {
+        stopHere = null;
+        if (error) reject(new Error(error));
+        else resolve(made);
+      });
+    buttons();
+  });
 }
 
 async function generateFile(model, seconds, temperature) {
@@ -274,19 +328,9 @@ async function generateFile(model, seconds, temperature) {
   status("spectralGenerateStatus", "Generating…");
   try {
     const began = performance.now();
-    const { backend, cards: [card] } = chosen("generate");
-    spectralAudio = await blobRequest("/generate", { server: "generate", method: "POST", json: { model_id: model, backend, card, seconds, temperature } });
-    const took = (performance.now() - began) / 1000;
-    URL.revokeObjectURL($("player").src);
-    $("player").src = URL.createObjectURL(spectralAudio);
-    tiles($("spectralGenerateMetrics"), [
-      ["AUDIO MADE", duration(seconds)],
-      ["TIME TAKEN", `${number(took, 1)} s`],
-      ["SPEED", `${number(seconds / Math.max(took, 0.001), 1)} × real time`],
-    ]);
-    status("spectralGenerateStatus", "Audio is ready.");
-    // The browser may refuse to play by itself; the player stays usable.
-    await $("player").play().catch(() => status("spectralGenerateStatus", "Audio is ready. Press play."));
+    const blob = await (here() ? fromHere : fromServer)(model, seconds, temperature);
+    if (blob) await showFile(blob, seconds, began);
+    else status("spectralGenerateStatus", "Stopped.");
   } catch (error) {
     status("spectralGenerateStatus", `Generation failed: ${error.message}`, true);
   } finally {
@@ -303,12 +347,13 @@ $("generate").addEventListener("click", () => {
   const fields = [$("generateSeconds"), $("generateTemperature")].filter((field) => !field.disabled);
   if (!fields.every((field) => field.checkValidity())) return status(`${name}GenerateStatus`, "Correct the marked values first.", true);
   const start = name === "spectral" ? generateFile : here() ? generateHere : generateSong;
+  if (here() && !$("generateBackend").value) return status(`${name}GenerateStatus`, "Select a backend.", true);
   return start(model, Number($("generateSeconds").value), Number($("generateTemperature").value));
 });
 
 $("generateStop").addEventListener("click", async () => {
   try {
-    await audio?.suspend();
+    if (trainer() === "transformer") await audio?.suspend();
     if (stopHere) return stopHere();
     await api(`/models/transformer/generation-jobs/${job}`, { method: "POST" });
   } catch (error) {
@@ -328,5 +373,11 @@ $("generateSave").addEventListener("click", async () => {
 
 // The fields show the choice made last for this trainer.
 $("generateModel").value = localStorage.getItem(key($("generateModel"))) ?? "";
+showBackends();
 showTrainer();
 on("cardschanged", buttons);
+webgpuUnavailable().then((reason) => {
+  BROWSER_BACKENDS[1].missing = reason;
+  showBackends();
+  buttons();
+});

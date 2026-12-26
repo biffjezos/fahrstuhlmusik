@@ -1563,9 +1563,13 @@ dependencies = [
 name = "song-wasm"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "fahrstuhlmusik-song",
  "hmmly-audio",
+ "hmmly-compute",
+ "hmmly-compute-wgpu",
  "hmmly-ml-audio",
+ "hmmly-ml-audio-wgpu",
  "js-sys",
  "serde_json",
  "wasm-bindgen",
