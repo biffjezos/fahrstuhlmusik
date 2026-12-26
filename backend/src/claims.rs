@@ -86,7 +86,7 @@ impl Claim {
             || (*self == Self::EveryCard && held.iter().any(Self::computes))
     }
 
-    fn describe(&self) -> String {
+    pub(crate) fn describe(&self) -> String {
         let name = |path: &PathBuf| {
             path.file_name()
                 .unwrap_or_default()

@@ -381,6 +381,15 @@ pub async fn stored_audio(root: &Path, sha256: &str) -> Result<Option<AudioFacts
     }))
 }
 
+/// Where the server holds the audio `sha256`, if it does.
+pub fn audio_path(root: &Path, sha256: &str) -> Result<PathBuf> {
+    let path = root.join(object_key(&digest_key(sha256)?));
+    if !path.is_file() {
+        return Err(anyhow!("The server does not hold this recording."));
+    }
+    Ok(path)
+}
+
 /// Reuse a previously ingested content-addressed object for another dataset item.
 /// The source digest and declared audio metadata are rechecked before a dataset receipt is written.
 pub async fn reuse_existing_object(
@@ -449,6 +458,7 @@ pub fn remove_undeclared_audio(root: &Path, sha256: &str) -> Result<bool> {
     if declared {
         return Ok(false);
     }
+    remove_audio_tokens(root, &sha256.to_ascii_lowercase())?;
     remove_uploads(root, &digest)?;
     match std::fs::remove_file(root.join(object_key(&digest))) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
@@ -492,6 +502,15 @@ fn remove_uploads(root: &Path, digest: &str) -> Result<()> {
     }
 }
 
+/// Tokens kept by the audio they were made from go with that audio; a dataset
+/// keeps its own.
+fn remove_audio_tokens(root: &Path, digest: &str) -> Result<()> {
+    match std::fs::remove_file(crate::codec_runtime::audio_tokens_path(root, digest)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
 /// Remove the source audio of the items of `manifest`, which may be older than
 /// the stored one of its dataset. Audio that another dataset declares is kept,
 /// and so is that of items added to this one since. Nothing may be storing or
@@ -520,6 +539,7 @@ pub fn remove_unshared_sources(root: &Path, manifest: &DatasetManifest) -> Resul
         if kept.contains(&digest) {
             continue;
         }
+        remove_audio_tokens(root, &digest)?;
         remove_uploads(root, &digest)?;
         match std::fs::remove_file(root.join("objects").join(&digest[..2]).join(&digest)) {
             Ok(()) => removed += 1,

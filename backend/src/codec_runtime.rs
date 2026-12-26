@@ -4,8 +4,7 @@
 use crate::{
     audio_decode::decode_to_pcm,
     codec_training_data::TokenizedItemRef,
-    compute::{Backend, Device},
-    dataset_ingest::temporary_path,
+    dataset_ingest::{self, temporary_path},
     digest,
 };
 use anyhow::{anyhow, Context, Result};
@@ -14,13 +13,13 @@ use hmmly_codec_tokens::{TokenFile, CODEBOOKS};
 use hmmly_dataset::{DatasetItem, DatasetManifest};
 use hmmly_ml_audio::codec::{EncodecEncoder, SegmentEncoder, Tokenization, INPUT_VERSION};
 use serde::Serialize;
-use std::cell::OnceCell;
 use std::{
     fs,
     io::{BufReader, BufWriter},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
+use tokio::sync::RwLock;
 
 static WORKER_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -45,13 +44,18 @@ struct Encoded {
 
 /// Write the token file for staged audio; `hmmly-ml` tokenizes it. The audio
 /// is read piece by piece.
-fn write_container(input: &Path, output: &Path, encoder: &dyn SegmentEncoder) -> Result<Encoded> {
+fn write_container(
+    input: &Path,
+    output: &Path,
+    encoder: &dyn SegmentEncoder,
+    mut progress: impl FnMut(usize) -> bool,
+) -> Result<Encoded> {
     let mut reader = pcm::Reader::new(BufReader::new(fs::File::open(input)?))?;
     let mut run = Tokenization::new(encoder, reader.sample_rate(), reader.channels())?;
     while let Some(piece) = reader.next_chunk()? {
-        pollster::block_on(run.push(&piece, |_| true))?;
+        pollster::block_on(run.push(&piece, &mut progress))?;
     }
-    let tokens = pollster::block_on(run.finish(|_| true))?;
+    let tokens = pollster::block_on(run.finish(&mut progress))?;
     let mut file = BufWriter::new(fs::File::create_new(output)?);
     tokens.write(&mut file)?;
     file.into_inner()?.sync_all()?;
@@ -63,7 +67,7 @@ fn write_container(input: &Path, output: &Path, encoder: &dyn SegmentEncoder) ->
 }
 
 /// The device part is the CUDA encoder; the weights are read once on the host.
-fn load_encoder() -> Result<EncodecEncoder> {
+pub fn load_encoder() -> Result<EncodecEncoder> {
     let path = std::env::var("ENCODEC_WEIGHTS").map_or_else(
         |_| PathBuf::from("/app/encodec_48khz.safetensors"),
         PathBuf::from,
@@ -73,36 +77,64 @@ fn load_encoder() -> Result<EncodecEncoder> {
     Ok(EncodecEncoder::load(BufReader::new(file))?)
 }
 
-fn tokenize_item(
+/// The tokens of a recording, by its audio: made while it is processed, before
+/// any dataset declares it.
+pub fn audio_tokens_path(root: &Path, digest: &str) -> PathBuf {
+    root.join("audio-tokens")
+        .join(INPUT_VERSION)
+        .join(format!("{digest}.fsc"))
+}
+
+pub fn has_audio_tokens(root: &Path, digest: &str) -> bool {
+    audio_tokens_path(root, digest).is_file()
+}
+
+/// Tokenize the stored audio `digest`. The dataset lock is held only to keep
+/// the result, and only while the audio is still there.
+pub fn tokenize_audio(
     root: &Path,
-    dataset_id: &str,
-    item_id: &str,
-    source_digest: &str,
-    decoded_path: &Path,
+    digest: &str,
     encoder: &dyn SegmentEncoder,
-) -> Result<TokenizedAudioReceipt> {
+    dataset_lock: &RwLock<()>,
+    progress: impl FnMut(usize) -> bool,
+) -> Result<()> {
+    let source = dataset_ingest::audio_path(root, digest)?;
     let staging = root.join("codec-staging");
     fs::create_dir_all(&staging)?;
     let nonce = WORKER_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let temporary = staging.join(format!("encodec-{}-{nonce}.fsc", std::process::id()));
-
-    let encoded = write_container(decoded_path, &temporary, encoder);
-    let encoded = match encoded {
-        Ok(value) => value,
-        Err(error) => {
-            let _ = fs::remove_file(&temporary);
-            return Err(error);
+    let name = format!("{}-{nonce}", std::process::id());
+    let decoded = staging.join(format!("decoded-{name}.pcm"));
+    let temporary = staging.join(format!("encodec-{name}.fsc"));
+    let result = (|| {
+        decode_to_pcm(&source, &decoded).context("Cannot decode the recording.")?;
+        write_container(&decoded, &temporary, encoder, progress)
+            .context("EnCodec tokenization failed.")?;
+        let destination = audio_tokens_path(root, digest);
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)?;
         }
-    };
+        let _guard = dataset_lock.blocking_read();
+        dataset_ingest::audio_path(root, digest)?;
+        fs::rename(&temporary, &destination)?;
+        Ok(())
+    })();
+    let _ = fs::remove_file(&decoded);
+    let _ = fs::remove_file(&temporary);
+    result
+}
 
-    publish(
-        root,
-        dataset_id,
-        item_id,
-        source_digest,
-        &temporary,
-        encoded,
-    )
+/// Give a dataset item the tokens made from its audio. Whether the item has
+/// tokens now.
+pub fn adopt_tokens(root: &Path, dataset_id: &str, item: &DatasetItem) -> Result<bool> {
+    if has_tokens(root, dataset_id, item) {
+        return Ok(true);
+    }
+    let path = audio_tokens_path(root, &item.audio_sha256.to_ascii_lowercase());
+    match fs::read(path) {
+        Ok(bytes) => store_tokens(root, dataset_id, item, &bytes).map(|_| true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// Move a finished token file to its content-addressed place and describe it.
@@ -232,14 +264,13 @@ pub fn has_tokens(root: &Path, dataset_id: &str, item: &DatasetItem) -> bool {
     stored_tokens(root, &receipt, &item.audio_sha256.to_ascii_lowercase()).is_some()
 }
 
-/// Ensure every manifest item has stored EnCodec tokens and return references
-/// to them. Items tokenized earlier are reused, so tracks can be added to a
-/// dataset after training has removed the older source audio.
-/// `progress` gets the number of finished items and returns false to stop.
-pub fn tokenize_dataset(
+/// The stored tokens of every manifest item. Items given theirs earlier keep
+/// them, so tracks can be added to a dataset after training has removed the
+/// older source audio. `progress` gets the number of finished items and returns
+/// false to stop.
+pub fn dataset_tokens(
     root: &Path,
     manifest: &DatasetManifest,
-    (backend, card): (Backend, u32),
     mut progress: impl FnMut(usize) -> bool,
 ) -> Result<Vec<TokenizedItemRef>> {
     manifest
@@ -247,66 +278,23 @@ pub fn tokenize_dataset(
         .map_err(|error| anyhow!("Invalid dataset manifest: {error}"))?;
     let receipts = receipts_dir(root, &manifest.dataset_id);
     let mut items = Vec::with_capacity(manifest.items.len());
-    // Loaded for the first item that has no stored tokens.
-    let (host, device) = (OnceCell::new(), OnceCell::new());
-    let mut encoder = None;
-
     for item in &manifest.items {
         if !progress(items.len()) {
             return Err(anyhow!("Cancelled."));
         }
         let digest = item.audio_sha256.to_ascii_lowercase();
         let receipt_path = receipts.join(format!("{}.json", item.item_id));
-        if let Some(stored) = stored_tokens(root, &receipt_path, &digest) {
-            items.push(TokenizedItemRef {
-                item_id: item.item_id.clone(),
-                source_sha256: item.audio_sha256.clone(),
-                ..stored
-            });
-            continue;
-        }
-        let source_path = root.join(format!("objects/{}/{}", &digest[..2], digest));
-        if digest::sha256_file(&source_path).ok().as_deref() != Some(digest.as_str()) {
-            return Err(anyhow!("Audio for item '{}' is not on the server and it has no stored tokens. Upload the file again.", item.item_id));
-        }
-        if encoder.is_none() {
-            if host.get().is_none() {
-                let _ = host.set(load_encoder()?);
-            }
-            if device.get().is_none() {
-                let _ = device.set(Device::open(backend, card)?);
-            }
-            let (Some(device), Some(host)) = (device.get(), host.get()) else {
-                return Err(anyhow!("No encoder."));
-            };
-            encoder = Some(device.encoder(host)?);
-        }
-        let encoder = encoder.as_ref().ok_or_else(|| anyhow!("No encoder."))?;
-        let staging = root.join("codec-input-staging");
-        fs::create_dir_all(&staging)?;
-        let nonce = WORKER_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let decoded_path = staging.join(format!("decoded-{}-{nonce}.wav", std::process::id()));
-        let result = (|| {
-            decode_to_pcm(&source_path, &decoded_path).with_context(|| {
-                format!("Codec input decoding failed for item '{}'.", item.item_id)
-            })?;
-            tokenize_item(
-                root,
-                &manifest.dataset_id,
-                &item.item_id,
-                &item.audio_sha256,
-                &decoded_path,
-                &**encoder,
-            )
-            .with_context(|| format!("EnCodec tokenization failed for item '{}'.", item.item_id))
-        })();
-        let _ = fs::remove_file(&decoded_path);
-        let receipt = result?;
+        adopt_tokens(root, &manifest.dataset_id, item)?;
+        let Some(stored) = stored_tokens(root, &receipt_path, &digest) else {
+            return Err(anyhow!(
+                "Item '{}' is not processed. Press Process on the Recordings tab.",
+                item.item_id
+            ));
+        };
         items.push(TokenizedItemRef {
-            item_id: receipt.item_id,
-            source_sha256: receipt.source_sha256,
-            token_sha256: receipt.token_sha256,
-            token_object_key: receipt.token_object_key,
+            item_id: item.item_id.clone(),
+            source_sha256: item.audio_sha256.clone(),
+            ..stored
         });
     }
     progress(items.len());
@@ -364,12 +352,43 @@ mod tests {
         bytes.extend(pcm::interleave(&[&[0.25f32; 44_100]]).unwrap());
         fs::write(&input, bytes).unwrap();
         let output = root.join("tokens.fsc");
-        let encoded = write_container(&input, &output, &Counting).unwrap();
+        let encoded = write_container(&input, &output, &Counting, |_| true).unwrap();
         // One second, converted to the encoder's 48 kHz.
         assert_eq!(encoded.audio_sample_count, 48_000);
         let tokens = TokenFile::read(fs::File::open(&output).unwrap()).unwrap();
         assert_eq!(tokens.sample_count, 48_000);
         assert_eq!(encoded.segment_count, tokens.segments.len());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn training_takes_only_tokens_made_during_processing() {
+        let root = std::env::temp_dir().join(format!("audio-tokens-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let mut bytes = pcm::header(48_000, 1, 48_000).unwrap().to_vec();
+        bytes.extend(pcm::interleave(&[&[0.25f32; 48_000]]).unwrap());
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("upload"), &bytes).unwrap();
+        let digest = digest::sha256_file(&root.join("upload")).unwrap();
+        let objects = root.join("objects").join(&digest[..2]);
+        fs::create_dir_all(&objects).unwrap();
+        fs::rename(root.join("upload"), objects.join(&digest)).unwrap();
+        let manifest: DatasetManifest = serde_json::from_value(serde_json::json!({
+            "manifest_version": 1, "dataset_id": "d", "description": "test",
+            "items": [{"item_id": "i", "audio_sha256": digest, "duration_ms": 1000,
+                "sample_rate": 48000, "channels": 1, "split": "train",
+                "provenance": "test", "rights_basis": "test"}],
+        }))
+        .unwrap();
+        let refused = dataset_tokens(&root, &manifest, |_| true).unwrap_err();
+        assert!(refused.to_string().contains("not processed"), "{refused}");
+
+        tokenize_audio(&root, &digest, &Counting, &RwLock::new(()), |_| true).unwrap();
+        assert!(has_audio_tokens(&root, &digest));
+        assert_eq!(dataset_tokens(&root, &manifest, |_| true).unwrap().len(), 1);
+        // The dataset keeps its own when the audio and its tokens are gone.
+        fs::remove_file(audio_tokens_path(&root, &digest)).unwrap();
+        assert_eq!(dataset_tokens(&root, &manifest, |_| true).unwrap().len(), 1);
         fs::remove_dir_all(root).unwrap();
     }
 

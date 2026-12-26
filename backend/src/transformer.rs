@@ -325,22 +325,16 @@ impl TrainingJob {
         }
     }
 
-    /// Tokenize new items and pack the examples for the current manifest.
+    /// Pack the examples of the current manifest from its items' tokens.
     fn prepare(&self) -> Result<Vec<codec_training_data::TrainingExample>> {
         let total = self.manifest.items.len();
-        let card = *self.cards.first().context("No card was chosen.")?;
-        let items = codec_runtime::tokenize_dataset(
-            &self.root,
-            &self.manifest,
-            (self.backend, card),
-            |done| {
-                self.status(
-                    "preparing",
-                    json!({"items_done": done, "items_total": total}),
-                );
-                !self.run.cancelled()
-            },
-        )?;
+        let items = codec_runtime::dataset_tokens(&self.root, &self.manifest, |done| {
+            self.status(
+                "preparing",
+                json!({"items_done": done, "items_total": total}),
+            );
+            !self.run.cancelled()
+        })?;
         let request = codec_training_data::PrepareRequest { items };
         Ok(codec_training_data::prepare(&self.root, &self.manifest, request)?.examples)
     }

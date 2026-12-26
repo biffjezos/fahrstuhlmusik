@@ -332,6 +332,7 @@ mod tests {
             dataset_dir: root.clone(),
             training_sessions: Arc::default(),
             dataset_lock: Arc::default(),
+            tokenizing: crate::tokenization::Queue::new(root.clone(), Arc::default()),
         };
         let session = TrainingSession {
             preprocessing: Preprocessing {

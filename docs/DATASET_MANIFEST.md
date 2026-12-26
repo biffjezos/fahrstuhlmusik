@@ -97,6 +97,16 @@ content-addressed; the
 response records the validated source metadata. This validation pass does not
 rewrite or normalize the uploaded source.
 
+## Tokenizing
+
+Audio is tokenized while it is processed, not when training starts.
+`POST /audio/{sha256}/tokens` with `{"backend": …, "card": …}` queues a stored
+recording; `GET` reports `queued` (with what it waits for), `running` (with the
+segments done), `done`, `failed` (with the reason) or `none`; `DELETE` stops it.
+The server works on one recording at a time. A dataset item gets the tokens of
+its audio from `GET /datasets/{id}/items/{item}/availability`, which answers
+`available` when the item has tokens. Training refuses an item without them.
+
 ## Audio upload protocol v3
 
 A recording is uploaded by the SHA-256 of its bytes, before any manifest
