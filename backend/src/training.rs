@@ -141,13 +141,15 @@ pub(crate) fn decode_scale(prepared: &[TrainingExample]) -> f32 {
 }
 
 /// Runs `engine` until its epochs are done or `cancelled` says so.
-/// `settings` is read before every step; `report` gets every status.
+/// `settings` is read before every step, which waits while `paused` says so;
+/// `report` gets every status.
 pub(crate) fn run(
     engine: &mut impl TrainEngine,
     data: Data<'_>,
     checkpoints: &Checkpoints<'_>,
     settings: impl Fn() -> Option<Settings>,
     cancelled: impl Fn() -> bool + Sync,
+    paused: impl Fn() -> bool,
     report: impl Fn(&str, Value),
 ) -> Result<RunEnd> {
     let started = Instant::now();
@@ -203,6 +205,13 @@ pub(crate) fn run(
             engine,
             data,
             &mut || {
+                if paused() {
+                    send("paused");
+                    while paused() && !cancel.load(Ordering::Acquire) {
+                        std::thread::sleep(CANCEL_POLL);
+                    }
+                    send("running");
+                }
                 current.set(
                     current
                         .get()
@@ -311,6 +320,7 @@ mod tests {
     use super::*;
     use hmmly_ml_audio::config::GeneratorConfig;
     use hmmly_ml_audio::train::CpuTrainer;
+    use std::sync::atomic::AtomicU32;
 
     /// The smallest model the app accepts, trained on the CPU engine.
     #[test]
@@ -360,6 +370,8 @@ mod tests {
         };
         let states = RefCell::new(Vec::new());
         let cancelled = AtomicBool::new(false);
+        // How often the next run is told to wait.
+        let pauses = AtomicU32::new(2);
         let go = |engine: &mut CpuTrainer, epochs| {
             run(
                 engine,
@@ -373,6 +385,13 @@ mod tests {
                     })
                 },
                 || cancelled.load(Ordering::Acquire),
+                || {
+                    pauses
+                        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |left| {
+                            left.checked_sub(1)
+                        })
+                        .is_ok()
+                },
                 |state, status| states.borrow_mut().push((state.to_owned(), status)),
             )
             .unwrap()
@@ -393,6 +412,13 @@ mod tests {
             .borrow()
             .iter()
             .any(|(state, _)| state == "validating"));
+        let order: Vec<_> = states
+            .borrow()
+            .iter()
+            .map(|(state, _)| state.clone())
+            .collect();
+        let paused = order.iter().position(|state| state == "paused").unwrap();
+        assert_eq!(order[paused + 1], "running");
         let last = states.borrow().last().unwrap().1.clone();
         assert_eq!(
             (last["step"].as_u64(), last["checkpoint_step"].as_u64()),
