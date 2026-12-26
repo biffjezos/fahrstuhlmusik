@@ -2,6 +2,7 @@
 //! the upload format, the Spectral model's input, file names and splits.
 use hmmly_audio::{decode::Decoder, pcm, spectrogram};
 use hmmly_dataset::{DatasetItem, FilenameKind};
+use sha2::{Digest as _, Sha256};
 use wasm_bindgen::prelude::*;
 
 fn error(error: impl std::fmt::Display) -> JsError {
@@ -22,21 +23,45 @@ pub fn pcm_file(sample_rate: u32, planar: &[f32], channels: usize) -> Result<Vec
     pcm::encode(sample_rate, &split(planar, channels)?).map_err(error)
 }
 
-/// The sample rate, channels and duration of a recording's file as the server
-/// will read it, as a JSON object. Fails for a format the server cannot read.
+/// Why the server's decoder cannot read this file; nothing if it can.
 #[wasm_bindgen]
-pub fn audio_facts(file: Vec<u8>) -> Result<String, JsError> {
-    let mut decoder = Decoder::from_bytes(file).map_err(error)?;
-    let (rate, channels) = (decoder.sample_rate(), decoder.channels());
-    let mut samples = 0u64;
-    while let Some(chunk) = decoder.next_chunk().map_err(error)? {
-        samples += chunk.len() as u64;
+pub fn unreadable_reason(file: Vec<u8>) -> Option<String> {
+    let mut decoder = match Decoder::from_bytes(file) {
+        Ok(decoder) => decoder,
+        Err(cause) => return Some(cause.to_string()),
+    };
+    loop {
+        match decoder.next_chunk() {
+            Ok(Some(_)) => {}
+            Ok(None) => return None,
+            Err(cause) => return Some(cause.to_string()),
+        }
     }
-    let duration_ms = samples / channels.max(1) as u64 * 1000 / u64::from(rate.max(1));
-    Ok(
-        serde_json::json!({ "sample_rate": rate, "channels": channels, "duration_ms": duration_ms })
-            .to_string(),
-    )
+}
+
+/// SHA-256 of a file read piece by piece, in hex.
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct Digest(Sha256);
+
+#[wasm_bindgen]
+impl Digest {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn update(&mut self, piece: &[u8]) {
+        self.0.update(piece);
+    }
+
+    pub fn finish(self) -> String {
+        self.0
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
 }
 
 /// The model input made from a recording, `window / 2 + 1` values per frame;

@@ -1,6 +1,7 @@
 // The models on the server and the published models.
 import { modelBlob, request, save, separate, SERVERS } from "./http.js?v=dev";
-import { $, button, element, emit, on, sha256Hex, status } from "./ui.js?v=dev";
+import { sha256Hex } from "./digest.js?v=dev";
+import { $, button, element, emit, on, status } from "./ui.js?v=dev";
 
 // The server whose models are listed, and the other one.
 const shown = () => (separate() ? $("libraryServer").value : "train");

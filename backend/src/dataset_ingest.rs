@@ -1,6 +1,6 @@
-//! Manifest-bound streaming WAV ingestion with SHA-256 verification.
+//! Audio uploads addressed by their SHA-256, and the datasets that declare them.
 use crate::{
-    audio_decode::decode_to_float_wav,
+    audio_decode::{decode_to_float_wav, DecodedAudioInfo},
     claims::{Claim, Lease},
     codec_runtime, digest,
 };
@@ -20,18 +20,17 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
 };
 
-pub const MAX_AUDIO_BYTES: u64 = 512 * 1024 * 1024;
+/// The largest upload `hmmly-audio` writes: its payload limit and header.
+pub const MAX_AUDIO_BYTES: u64 = hmmly_audio::pcm::MAX_PAYLOAD_BYTES + 32;
 pub const UPLOAD_CHUNK_BYTES: usize = 4 * 1024 * 1024;
-pub const UPLOAD_PROTOCOL_VERSION: u32 = 1;
+pub const UPLOAD_PROTOCOL_VERSION: u32 = 2;
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UploadSession {
     pub upload_version: u32,
     pub upload_id: String,
-    pub dataset_id: String,
-    pub item_id: String,
-    pub expected_sha256: String,
+    pub audio_sha256: String,
     pub chunk_size: usize,
     pub offset: u64,
     pub max_bytes: u64,
@@ -43,6 +42,16 @@ pub struct UploadProgress {
     pub offset: u64,
     pub chunk_size: usize,
     pub max_bytes: u64,
+}
+
+/// What the server read from a stored recording.
+#[derive(Debug, Serialize)]
+pub struct AudioFacts {
+    pub audio_sha256: String,
+    pub bytes: u64,
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub duration_ms: u64,
 }
 
 /// Why a chunk was not taken, where the client can do something about it.
@@ -63,7 +72,7 @@ impl std::fmt::Display for UploadRefused {
             Self::Offset { expected } => {
                 write!(f, "Upload offset conflict: server expects byte {expected}.")
             }
-            Self::TooLarge => write!(f, "Upload exceeds the 512 MiB per-item limit."),
+            Self::TooLarge => write!(f, "Upload exceeds the 2 GiB per-item limit."),
             Self::Busy => write!(f, "Upload session is busy or locked."),
         }
     }
@@ -77,14 +86,25 @@ fn lock_upload(dir: &Path) -> Result<Lease> {
     Lease::acquire([Claim::Upload(dir.to_owned())]).map_err(|_| UploadRefused::Busy.into())
 }
 
-fn upload_dir(root: &Path, dataset_id: &str, item_id: &str, upload_id: &str) -> Result<PathBuf> {
-    if !valid_id(dataset_id) || !valid_id(item_id) || !valid_id(upload_id) {
+/// The digest in the form it is stored under.
+fn digest_key(sha256: &str) -> Result<String> {
+    if !valid_sha256(sha256) {
+        return Err(anyhow!("Invalid SHA-256 digest."));
+    }
+    Ok(sha256.to_ascii_lowercase())
+}
+
+fn object_key(digest: &str) -> String {
+    format!("objects/{}/{}", &digest[..2], digest)
+}
+
+fn upload_dir(root: &Path, sha256: &str, upload_id: &str) -> Result<PathBuf> {
+    if !valid_id(upload_id) {
         return Err(anyhow!("Invalid upload session identifier."));
     }
     Ok(root
         .join("uploads")
-        .join(dataset_id)
-        .join(item_id)
+        .join(digest_key(sha256)?)
         .join(upload_id))
 }
 
@@ -110,31 +130,21 @@ async fn write_upload_session(dir: &Path, session: &UploadSession) -> Result<()>
     Ok(())
 }
 
-/// Create a durable, versioned upload session bound to a validated manifest item.
-pub async fn create_upload_session(
-    root: &Path,
-    dataset_id: &str,
-    item: &DatasetItem,
-) -> Result<UploadSession> {
-    if !valid_id(dataset_id) || !valid_id(&item.item_id) || !valid_sha256(&item.audio_sha256) {
-        return Err(anyhow!("Invalid dataset item identity or digest."));
-    }
-    let dir_parent = root.join("uploads").join(dataset_id).join(&item.item_id);
-    fs::create_dir_all(&dir_parent).await?;
+/// Create a durable, versioned upload session for the audio with this digest.
+pub async fn create_upload_session(root: &Path, sha256: &str) -> Result<UploadSession> {
+    let digest = digest_key(sha256)?;
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
     let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let upload_id = format!("upload-{}-{nonce}-{counter}", std::process::id());
-    let dir = upload_dir(root, dataset_id, &item.item_id, &upload_id)?;
-    fs::create_dir(&dir).await?;
+    let dir = upload_dir(root, &digest, &upload_id)?;
+    fs::create_dir_all(&dir).await?;
     let session = UploadSession {
         upload_version: UPLOAD_PROTOCOL_VERSION,
         upload_id,
-        dataset_id: dataset_id.to_owned(),
-        item_id: item.item_id.clone(),
-        expected_sha256: item.audio_sha256.to_ascii_lowercase(),
+        audio_sha256: digest,
         chunk_size: UPLOAD_CHUNK_BYTES,
         offset: 0,
         max_bytes: MAX_AUDIO_BYTES,
@@ -146,19 +156,11 @@ pub async fn create_upload_session(
     Ok(session)
 }
 
-pub async fn upload_progress(
-    root: &Path,
-    dataset_id: &str,
-    item_id: &str,
-    upload_id: &str,
-) -> Result<UploadProgress> {
-    let dir = upload_dir(root, dataset_id, item_id, upload_id)?;
+pub async fn upload_progress(root: &Path, sha256: &str, upload_id: &str) -> Result<UploadProgress> {
+    let dir = upload_dir(root, sha256, upload_id)?;
     let _lock = lock_upload(&dir)?;
     let session = read_upload_session(&dir).await?;
-    if session.dataset_id != dataset_id
-        || session.item_id != item_id
-        || session.upload_id != upload_id
-    {
+    if !session.audio_sha256.eq_ignore_ascii_case(sha256) || session.upload_id != upload_id {
         return Err(anyhow!("Upload session identity does not match request."));
     }
     let part = dir.join("payload.part");
@@ -179,8 +181,7 @@ pub async fn upload_progress(
 /// Append exactly the next chunk. The persisted offset is the resume cursor.
 pub async fn append_upload_chunk(
     root: &Path,
-    dataset_id: &str,
-    item_id: &str,
+    sha256: &str,
     upload_id: &str,
     offset: u64,
     bytes: Bytes,
@@ -191,13 +192,10 @@ pub async fn append_upload_chunk(
             UPLOAD_CHUNK_BYTES
         ));
     }
-    let dir = upload_dir(root, dataset_id, item_id, upload_id)?;
+    let dir = upload_dir(root, sha256, upload_id)?;
     let _lock = lock_upload(&dir)?;
     let mut session = read_upload_session(&dir).await?;
-    if session.dataset_id != dataset_id
-        || session.item_id != item_id
-        || session.upload_id != upload_id
-    {
+    if !session.audio_sha256.eq_ignore_ascii_case(sha256) || session.upload_id != upload_id {
         return Err(anyhow!("Upload session identity does not match request."));
     }
     if offset != session.offset {
@@ -242,28 +240,14 @@ pub async fn append_upload_chunk(
     })
 }
 
-/// Finalize by streaming the staged bytes through the exact same digest/WAV
-/// validation and atomic content-addressed publication path as one-shot uploads.
-pub async fn finalize_upload(
-    root: &Path,
-    dataset_id: &str,
-    item_id: &str,
-    upload_id: &str,
-    item: &DatasetItem,
-) -> Result<IngestReceipt> {
-    let dir = upload_dir(root, dataset_id, item_id, upload_id)?;
+/// Finalize by streaming the staged bytes through the digest and audio checks
+/// and the atomic content-addressed publication.
+pub async fn finalize_upload(root: &Path, sha256: &str, upload_id: &str) -> Result<AudioFacts> {
+    let dir = upload_dir(root, sha256, upload_id)?;
     let _lock = lock_upload(&dir)?;
     let session = read_upload_session(&dir).await?;
-    if session.dataset_id != dataset_id
-        || session.item_id != item_id
-        || session.upload_id != upload_id
-        || !session
-            .expected_sha256
-            .eq_ignore_ascii_case(&item.audio_sha256)
-    {
-        return Err(anyhow!(
-            "Upload session does not match the registered manifest item."
-        ));
+    if !session.audio_sha256.eq_ignore_ascii_case(sha256) || session.upload_id != upload_id {
+        return Err(anyhow!("Upload session identity does not match request."));
     }
     if session.offset == 0 {
         return Err(anyhow!("Cannot finalize an empty upload session."));
@@ -290,9 +274,9 @@ pub async fn finalize_upload(
             Ok::<Option<(Bytes, fs::File)>, std::io::Error>(Some((Bytes::from(buffer), file)))
         }
     });
-    let receipt = ingest(stream, root, dataset_id, item).await?;
+    let facts = store_audio(stream, root, sha256).await?;
     fs::remove_dir_all(&dir).await?;
-    Ok(receipt)
+    Ok(facts)
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -383,6 +367,37 @@ async fn object_matches_digest(path: &Path, expected: &str) -> Result<bool> {
     Ok(digest.eq_ignore_ascii_case(expected))
 }
 
+/// The stored object of this digest, rechecked, where there is one.
+async fn verified_object(root: &Path, digest: &str) -> Result<Option<PathBuf>> {
+    let path = root.join(object_key(digest));
+    if !fs::try_exists(&path).await? {
+        return Ok(None);
+    }
+    if !object_matches_digest(&path, digest).await? {
+        return Err(anyhow!(
+            "Existing content-addressed audio object failed SHA-256 verification."
+        ));
+    }
+    Ok(Some(path))
+}
+
+/// What the server holds of this audio, where it holds it.
+pub async fn stored_audio(root: &Path, sha256: &str) -> Result<Option<AudioFacts>> {
+    let digest = digest_key(sha256)?;
+    let Some(path) = verified_object(root, &digest).await? else {
+        return Ok(None);
+    };
+    let bytes = fs::metadata(&path).await?.len();
+    let (info, duration_ms) = tokio::task::spawn_blocking(move || describe_audio(&path)).await??;
+    Ok(Some(AudioFacts {
+        audio_sha256: digest,
+        bytes,
+        sample_rate: info.sample_rate,
+        channels: info.channels,
+        duration_ms,
+    }))
+}
+
 /// Reuse a previously ingested content-addressed object for another dataset item.
 /// The source digest and declared audio metadata are rechecked before a dataset receipt is written.
 pub async fn reuse_existing_object(
@@ -390,20 +405,13 @@ pub async fn reuse_existing_object(
     dataset_id: &str,
     item: &DatasetItem,
 ) -> Result<Option<IngestReceipt>> {
-    if !valid_id(dataset_id) || !valid_id(&item.item_id) || !valid_sha256(&item.audio_sha256) {
+    if !valid_id(dataset_id) || !valid_id(&item.item_id) {
         return Err(anyhow!("Invalid dataset or item identity."));
     }
-    let digest = item.audio_sha256.to_ascii_lowercase();
-    let object_key = format!("objects/{}/{}", &digest[..2], digest);
-    let object_path = root.join(&object_key);
-    if !fs::try_exists(&object_path).await? {
+    let digest = digest_key(&item.audio_sha256)?;
+    let Some(object_path) = verified_object(root, &digest).await? else {
         return Ok(None);
-    }
-    if !object_matches_digest(&object_path, &digest).await? {
-        return Err(anyhow!(
-            "Existing content-addressed audio object failed SHA-256 verification."
-        ));
-    }
+    };
     let path_for_validation = object_path.clone();
     let item_for_validation = item.clone();
     let duration_ms = tokio::task::spawn_blocking(move || {
@@ -414,9 +422,9 @@ pub async fn reuse_existing_object(
     let receipt = IngestReceipt {
         dataset_id: dataset_id.to_owned(),
         item_id: item.item_id.clone(),
+        object_key: object_key(&digest),
         audio_sha256: digest,
         bytes,
-        object_key,
         sample_rate: item.sample_rate,
         channels: item.channels,
         duration_ms,
@@ -444,6 +452,63 @@ fn read_manifest_file(root: &Path, dataset_id: &str) -> Result<DatasetManifest> 
     Ok(manifest)
 }
 
+/// Remove one recording and what is left of its uploads, unless a dataset
+/// declares it. Nothing may be storing or reusing audio meanwhile: the caller
+/// holds the dataset lock for writing. Says whether it is gone.
+pub fn remove_undeclared_audio(root: &Path, sha256: &str) -> Result<bool> {
+    let digest = digest_key(sha256)?;
+    let declared = stored_manifests(root)?.iter().any(|(_, stored)| {
+        stored
+            .items
+            .iter()
+            .any(|item| item.audio_sha256.eq_ignore_ascii_case(&digest))
+    });
+    if declared {
+        return Ok(false);
+    }
+    remove_uploads(root, &digest)?;
+    match std::fs::remove_file(root.join(object_key(&digest))) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(true),
+    }
+}
+
+/// Every stored manifest with its file's name. A manifest that cannot be read
+/// is an error: it may declare audio that would otherwise be removed.
+fn stored_manifests(root: &Path) -> Result<Vec<(String, DatasetManifest)>> {
+    let directory = root.join("manifests");
+    let mut manifests = Vec::new();
+    if !directory.try_exists()? {
+        return Ok(manifests);
+    }
+    for entry in std::fs::read_dir(directory)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        manifests.push((
+            entry.file_name().to_string_lossy().into_owned(),
+            std::fs::read(entry.path())
+                .map_err(anyhow::Error::from)
+                .and_then(|bytes| Ok(serde_json::from_slice(&bytes)?))
+                .map_err(|error| {
+                    anyhow!(
+                        "Cannot read {}; no audio was removed: {error}",
+                        entry.path().display()
+                    )
+                })?,
+        ));
+    }
+    Ok(manifests)
+}
+
+fn remove_uploads(root: &Path, digest: &str) -> Result<()> {
+    match std::fs::remove_dir_all(root.join("uploads").join(digest)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
 /// Remove the source audio of the items of `manifest`, which may be older than
 /// the stored one of its dataset. Audio that another dataset declares is kept,
 /// and so is that of items added to this one since. Nothing may be storing or
@@ -458,22 +523,8 @@ pub fn remove_unshared_sources(root: &Path, manifest: &DatasetManifest) -> Resul
         .collect();
     let own_file = format!("{}.json", manifest.dataset_id);
     let mut kept = std::collections::HashSet::new();
-    for entry in std::fs::read_dir(root.join("manifests"))? {
-        let entry = entry?;
-        if !entry.file_type()?.is_file() {
-            continue;
-        }
-        let own = entry.file_name().to_string_lossy() == own_file;
-        // A manifest that cannot be read may share audio, so nothing is removed.
-        let stored: DatasetManifest = std::fs::read(entry.path())
-            .map_err(anyhow::Error::from)
-            .and_then(|bytes| Ok(serde_json::from_slice(&bytes)?))
-            .map_err(|error| {
-                anyhow!(
-                    "Cannot read {}; no audio was removed: {error}",
-                    entry.path().display()
-                )
-            })?;
+    for (file, stored) in stored_manifests(root)? {
+        let own = file == own_file;
         for item in &stored.items {
             if !(own && covered.contains(&(item.item_id.as_str(), digest(item)))) {
                 kept.insert(digest(item));
@@ -486,6 +537,7 @@ pub fn remove_unshared_sources(root: &Path, manifest: &DatasetManifest) -> Resul
         if kept.contains(&digest) {
             continue;
         }
+        remove_uploads(root, &digest)?;
         match std::fs::remove_file(root.join("objects").join(&digest[..2]).join(&digest)) {
             Ok(()) => removed += 1,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -503,7 +555,7 @@ fn remove_dir_if_present(path: &Path) -> Result<()> {
 }
 
 /// Directories holding one subdirectory per dataset.
-const PER_DATASET_DIRS: [&str; 4] = ["records", "uploads", "training-examples", "codec-tokens"];
+const PER_DATASET_DIRS: [&str; 3] = ["records", "training-examples", "codec-tokens"];
 
 #[derive(Debug, Serialize)]
 pub struct DeletedDataset {
@@ -545,16 +597,28 @@ pub fn purge_unowned_data(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn validate_audio(path: &Path, item: &DatasetItem) -> Result<u64> {
-    let decoded_path = path.with_extension("validated-audio.wav");
+/// Decode the whole recording once: what it is, and how long.
+fn describe_audio(path: &Path) -> Result<(DecodedAudioInfo, u64)> {
+    let decoded_path = path.with_extension(format!(
+        "{}.validated-audio.wav",
+        TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
     let decoded = decode_to_float_wav(path, &decoded_path);
     let _ = std::fs::remove_file(&decoded_path);
     let info = decoded?;
+    if info.sample_rate == 0 || info.frames == 0 {
+        return Err(anyhow!("The file holds no audio."));
+    }
+    let duration_ms = (info.frames.saturating_mul(1000) / u64::from(info.sample_rate)).max(1);
+    Ok((info, duration_ms))
+}
+
+fn validate_audio(path: &Path, item: &DatasetItem) -> Result<u64> {
+    let (info, duration_ms) = describe_audio(path)?;
     if info.sample_rate != item.sample_rate || info.channels != item.channels {
         return Err(anyhow!("Audio metadata mismatch: manifest declares {} Hz / {} channels, file contains {} Hz / {} channels.",
             item.sample_rate, item.channels, info.sample_rate, info.channels));
     }
-    let duration_ms = info.frames.saturating_mul(1000) / info.sample_rate as u64;
     if duration_ms.abs_diff(item.duration_ms) > 100 {
         return Err(anyhow!("Audio duration mismatch: manifest declares {} ms, file contains approximately {} ms (100 ms tolerance).",
             item.duration_ms, duration_ms));
@@ -678,20 +742,14 @@ pub async fn dataset_status(root: &Path, dataset_id: &str) -> Result<DatasetStat
     })
 }
 
-/// Stream bytes to a temporary file, verify manifest digest and WAV metadata,
-/// decode/validate its audio stream, then atomically publish the object and receipt.
-pub async fn ingest(
+/// Stream bytes to a temporary file, check their digest, read the audio, then
+/// atomically publish the object.
+pub async fn store_audio(
     bytes: impl Stream<Item = std::io::Result<Bytes>>,
     root: &Path,
-    dataset_id: &str,
-    item: &DatasetItem,
-) -> Result<IngestReceipt> {
-    if !valid_id(dataset_id) || !valid_id(&item.item_id) {
-        return Err(anyhow!("Invalid dataset or item ID."));
-    }
-    if !valid_sha256(&item.audio_sha256) {
-        return Err(anyhow!("Manifest item has an invalid SHA-256 digest."));
-    }
+    sha256: &str,
+) -> Result<AudioFacts> {
+    let expected = digest_key(sha256)?;
     let staging = root.join("staging");
     fs::create_dir_all(&staging).await?;
     let temp = temporary_path(&staging);
@@ -716,7 +774,7 @@ pub async fn ingest(
         if total > MAX_AUDIO_BYTES {
             drop(file);
             let _ = fs::remove_file(&temp).await;
-            return Err(anyhow!("Audio upload exceeds the 512 MiB per-item limit."));
+            return Err(anyhow!("Audio upload exceeds the 2 GiB per-item limit."));
         }
         hasher.update(&chunk);
         if let Err(error) = file.write_all(&chunk).await {
@@ -734,21 +792,20 @@ pub async fn ingest(
     file.sync_all().await?;
     drop(file);
     let digest = digest::hex(&hasher.finalize());
-    if !digest.eq_ignore_ascii_case(&item.audio_sha256) {
+    if digest != expected {
         let _ = fs::remove_file(&temp).await;
-        return Err(anyhow!(
-            "SHA-256 mismatch with the registered manifest item (received {digest})."
-        ));
+        return Err(anyhow!("SHA-256 mismatch: received {digest}."));
     }
-    let duration_ms = match validate_audio(&temp, item) {
+    let staged = temp.clone();
+    let described = tokio::task::spawn_blocking(move || describe_audio(&staged)).await?;
+    let (info, duration_ms) = match described {
         Ok(value) => value,
         Err(error) => {
             let _ = fs::remove_file(&temp).await;
             return Err(error);
         }
     };
-    let object_key = format!("objects/{}/{}", &digest[..2], digest);
-    let object_path = root.join(&object_key);
+    let object_path = root.join(object_key(&digest));
     if let Some(parent) = object_path.parent() {
         fs::create_dir_all(parent).await?;
     }
@@ -758,43 +815,13 @@ pub async fn ingest(
         let _ = fs::remove_file(&temp).await;
         return Err(error.into());
     }
-    let receipt = IngestReceipt {
-        dataset_id: dataset_id.to_owned(),
-        item_id: item.item_id.clone(),
+    Ok(AudioFacts {
         audio_sha256: digest,
         bytes: total,
-        object_key,
-        sample_rate: item.sample_rate,
-        channels: item.channels,
+        sample_rate: info.sample_rate,
+        channels: info.channels,
         duration_ms,
-    };
-
-    // Persist the dataset-to-object association atomically. The object itself is
-    // content-addressed, so a failed receipt write can be safely retried.
-    let records_dir = root.join("records").join(dataset_id);
-    fs::create_dir_all(&records_dir).await?;
-    let receipt_temp = temporary_path(&records_dir);
-    let mut receipt_file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&receipt_temp)
-        .await?;
-    receipt_file
-        .write_all(&serde_json::to_vec_pretty(&receipt)?)
-        .await?;
-    receipt_file.flush().await?;
-    receipt_file.sync_all().await?;
-    drop(receipt_file);
-    if let Err(error) = fs::rename(
-        &receipt_temp,
-        records_dir.join(format!("{}.json", item.item_id)),
-    )
-    .await
-    {
-        let _ = fs::remove_file(&receipt_temp).await;
-        return Err(error.into());
-    }
-    Ok(receipt)
+    })
 }
 
 #[cfg(test)]
@@ -849,64 +876,40 @@ mod tests {
         writer.finalize().unwrap();
         let source = fs::read(&wav_path).await.unwrap();
         let digest = digest::hex(&Sha256::digest(&source));
-        let item = fixture_item(digest.clone());
-        let session = create_upload_session(&root, "fixture-set", &item)
+        let session = create_upload_session(&root, &digest).await.unwrap();
+        let first = Bytes::copy_from_slice(&source[..128]);
+        let progress = append_upload_chunk(&root, &digest, &session.upload_id, 0, first)
             .await
             .unwrap();
-        let first = Bytes::copy_from_slice(&source[..128]);
-        let progress = append_upload_chunk(
-            &root,
-            "fixture-set",
-            &item.item_id,
-            &session.upload_id,
-            0,
-            first,
-        )
-        .await
-        .unwrap();
         assert_eq!(progress.offset, 128);
-        assert!(append_upload_chunk(
-            &root,
-            "fixture-set",
-            &item.item_id,
-            &session.upload_id,
-            0,
-            Bytes::from_static(b"wrong offset")
-        )
-        .await
-        .is_err());
-        let progress = upload_progress(&root, "fixture-set", &item.item_id, &session.upload_id)
+        let wrong = Bytes::from_static(b"wrong offset");
+        assert!(
+            append_upload_chunk(&root, &digest, &session.upload_id, 0, wrong)
+                .await
+                .is_err()
+        );
+        let progress = upload_progress(&root, &digest, &session.upload_id)
             .await
             .unwrap();
         assert_eq!(progress.offset, 128);
         let rest = Bytes::copy_from_slice(&source[128..]);
-        let progress = append_upload_chunk(
-            &root,
-            "fixture-set",
-            &item.item_id,
-            &session.upload_id,
-            128,
-            rest,
-        )
-        .await
-        .unwrap();
+        let progress = append_upload_chunk(&root, &digest, &session.upload_id, 128, rest)
+            .await
+            .unwrap();
         assert_eq!(progress.offset, source.len() as u64);
-        let receipt = finalize_upload(
-            &root,
-            "fixture-set",
-            &item.item_id,
-            &session.upload_id,
-            &item,
-        )
-        .await
-        .unwrap();
-        assert_eq!(receipt.bytes, source.len() as u64);
-        assert_eq!(receipt.audio_sha256, digest);
-        assert!(
-            upload_progress(&root, "fixture-set", &item.item_id, &session.upload_id)
-                .await
-                .is_err()
+        let facts = finalize_upload(&root, &digest, &session.upload_id)
+            .await
+            .unwrap();
+        assert_eq!(facts.bytes, source.len() as u64);
+        assert_eq!(facts.audio_sha256, digest);
+        assert_eq!(
+            (facts.sample_rate, facts.channels, facts.duration_ms),
+            (8000, 1, 1000)
         );
+        assert!(upload_progress(&root, &digest, &session.upload_id)
+            .await
+            .is_err());
+        assert!(stored_audio(&root, &digest).await.unwrap().is_some());
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -938,7 +941,7 @@ mod tests {
         writer.finalize().unwrap();
         let bytes = fs::read(&wav_path).await.unwrap();
         let digest = digest::hex(&Sha256::digest(&bytes));
-        let item = fixture_item(digest);
+        let item = fixture_item(digest.clone());
         let manifest = DatasetManifest {
             manifest_version: DATASET_MANIFEST_VERSION,
             dataset_id: "fixture-set".into(),
@@ -964,8 +967,12 @@ mod tests {
         let declared = load_manifest_item(&root, "fixture-set", "wav-fixture")
             .await
             .unwrap();
-        let receipt = ingest(one_chunk(bytes.clone()), &root, "fixture-set", &declared)
+        store_audio(one_chunk(bytes.clone()), &root, &digest)
             .await
+            .unwrap();
+        let receipt = reuse_existing_object(&root, "fixture-set", &declared)
+            .await
+            .unwrap()
             .unwrap();
         assert_eq!(receipt.bytes, bytes.len() as u64);
         assert!(root.join(&receipt.object_key).exists());
@@ -986,11 +993,7 @@ mod tests {
                 .status,
             "ingested"
         );
-        let bad = DatasetItem {
-            audio_sha256: "0".repeat(64),
-            ..item.clone()
-        };
-        assert!(ingest(one_chunk(bytes), &root, "fixture-set", &bad)
+        assert!(store_audio(one_chunk(bytes), &root, &"0".repeat(64))
             .await
             .is_err());
         let _ = fs::remove_dir_all(root).await;
@@ -1106,6 +1109,41 @@ mod tests {
         }
         assert!(delete_dataset(&root, "first").is_err());
         assert!(delete_dataset(&root, "..").is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn undeclared_audio_and_its_uploads_can_be_removed() {
+        let root = std::env::temp_dir().join(format!("remove-audio-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (declared, loose) = ("a".repeat(64), "b".repeat(64));
+        for (digest, object) in [(&declared, "objects/aa"), (&loose, "objects/bb")] {
+            write_file(&root, &format!("{object}/{digest}"), b"x");
+            write_file(
+                &root,
+                &format!("uploads/{digest}/upload-1/payload.part"),
+                b"x",
+            );
+        }
+        // Before there is any manifest directory at all.
+        let never_stored = "c".repeat(64);
+        assert!(remove_undeclared_audio(&root, &never_stored).unwrap());
+        write_file(
+            &root,
+            "manifests/first.json",
+            test_manifest("first", &[declared.as_str()])
+                .to_string()
+                .as_bytes(),
+        );
+        assert!(!remove_undeclared_audio(&root, &declared).unwrap());
+        assert!(remove_undeclared_audio(&root, &loose).unwrap());
+        assert!(root.join(format!("objects/aa/{declared}")).exists());
+        assert!(!root.join(format!("objects/bb/{loose}")).exists());
+        assert!(!root.join(format!("uploads/{loose}")).exists());
+        assert!(remove_undeclared_audio(&root, "..").is_err());
+        // Deleting the dataset takes what was left of the uploads with it.
+        delete_dataset(&root, "first").unwrap();
+        assert!(!root.join(format!("uploads/{declared}")).exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 

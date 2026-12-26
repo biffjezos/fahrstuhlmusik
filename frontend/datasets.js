@@ -3,19 +3,48 @@
 import init, * as library from "./pkg/audio_preprocessor.js";
 import { browserTokenizer, webgpuUnavailable } from "./browser-song.js?v=dev";
 import { connection, request } from "./http.js?v=dev";
-import { $, button, element, emit, on, sha256Hex, status } from "./ui.js?v=dev";
+import { $, button, element, emit, on, status } from "./ui.js?v=dev";
 
 const DATABASE = "fahrstuhlmusik-dataset-workspace";
 const STORE = "workspace";
 // Each recording has a record of its own, so that one change writes one.
 const itemKey = (id) => `item:${id}`;
 
+// The places that make tokens in this browser.
+const inBrowser = (backend) => backend === "cpu" || backend === "webgpu";
+// What is known of a recording's result at `backend`: the audio that was sent to
+// the server, or the audio this browser made its tokens of. Decoded audio itself
+// is never kept.
+const factsAt = (item, backend) => (inBrowser(backend) ? item.pcm : item.sent);
+function doneAt(item, backend) {
+  if (!backend) return false;
+  if (inBrowser(backend)) return !!item.tokens && !!item.pcm;
+  if (!item.sent || item.sent.base !== connection().base) return false;
+  // A container the server cannot read goes decoded at either server choice.
+  return item.sent.from === "container" || item.sent.from === (backend === "original" ? "file" : "decoded");
+}
+const chosen = () => $("datasetTokenizer").value;
+// The recording being processed, so that removing it ends its work.
+let current = null;
+
 let items = [];
 let uploadComplete = false;
 let uploading = false;
 // The recording whose upload was broken off, so that it can go on there.
 let resume = null;
+// Audio sent for recordings that are gone, not yet deleted on its server.
+let discarded = [];
+// What the upload run in this page is asked to leave out.
+let halted = false;
+const dropped = new Set();
+const halt = { stopped: () => halted, dropped: (id) => dropped.has(id) };
 const loaded = init();
+// The person stopped the work: nothing goes on until they ask for it.
+let stop = new AbortController();
+const stopped = () => new Error("Stopped. What is done is kept.");
+const checkStop = () => { if (stop.signal.aborted) throw stopped(); };
+// A run the person started, from the first decode to the last upload.
+let runAsked = false;
 // Recordings are read one after the other, in the order they were chosen.
 let reading = Promise.resolve();
 
@@ -47,12 +76,16 @@ async function transact(mode, work) {
     const transaction = db.transaction(STORE, mode);
     const requests = work(transaction.objectStore(STORE));
     transaction.oncomplete = () => { db.close(); resolve(requests.map((request_) => request_.result)); };
-    transaction.onerror = () => { db.close(); reject(transaction.error); };
-    transaction.onabort = () => { db.close(); reject(transaction.error); };
+    const failed = () => { db.close(); reject(transaction.error || new Error("the browser refused to store it")); };
+    transaction.onerror = failed;
+    transaction.onabort = failed;
   });
 }
 
-const notKept = (error) => report(`Could not keep the recordings in this browser: ${error.message}`, true);
+// Decoded audio is large; a browser that is out of room says so only by name.
+const notKept = (error) => report(`Could not keep the recordings in this browser: ${
+  error.name === "QuotaExceededError" ? "its storage for this page is full. They are gone after a reload." : error.message || error.name
+}`, true);
 
 // The settings of the dataset, without the recordings.
 async function write() {
@@ -60,6 +93,8 @@ async function write() {
   await transact("readwrite", (store) => [store.put({
     uploadComplete,
     resume,
+    discarded,
+    stopped: stop.signal.aborted,
     manifest: $("datasetManifestEditor").value,
     datasetId: $("transformerDatasetId").value,
     description: $("datasetDescription").value,
@@ -85,8 +120,12 @@ async function restore() {
     store.get("current"),
     store.getAll(IDBKeyRange.bound("item:", "item:\uffff")),
   ]);
-  items = recordings.sort((a, b) => a.added - b.added)
-    .map((item) => ({ ...item, state: item.payload ? "PROCESSED" : "ADDED" }));
+  items = recordings.sort((a, b) => a.added - b.added).map((item) => ({ ...item, state: "ADDED" }));
+  // Decoded audio an earlier build kept is dropped: it is written over once.
+  for (const item of items.filter((entry) => entry.payload)) {
+    delete item.payload;
+    await transact("readwrite", (store) => [store.put(item, itemKey(item.item_id))]);
+  }
   // A record of the earlier layout still holds audio and upload state that
   // nothing reads: it is written over once.
   if (state.items || state.uploadQueue) {
@@ -94,8 +133,11 @@ async function restore() {
     delete state.uploadQueue;
     await transact("readwrite", (store) => [store.put(state, "current")]);
   }
+  if (state.stopped) stop.abort();
+  for (const item of items) if (item.error) item.state = "UNREADABLE";
   uploadComplete = !!state.uploadComplete;
   resume = state.resume || null;
+  discarded = state.discarded || [];
   $("datasetManifestEditor").value = state.manifest || "";
   $("transformerDatasetId").value = state.datasetId || "";
   if (state.description) $("datasetDescription").value = state.description;
@@ -108,12 +150,97 @@ async function restore() {
 
 const restored = restore().catch((error) => report(`Could not restore the recordings: ${error.message}`, true));
 
+// Ask the server to delete what these recordings sent. What a dataset declares
+// stays until the dataset is deleted.
+function discard(gone) {
+  const still = new Set(items.filter((item) => !gone.includes(item)).flatMap((item) => (item.uploads || []).map(({ sha }) => sha)));
+  discarded.push(...gone.flatMap((item) => item.uploads || []).filter(({ sha }) => !still.has(sha)));
+  return deleteDiscarded();
+}
+
+async function deleteDiscarded() {
+  const { base } = connection();
+  let failure = null;
+  for (const entry of discarded.filter((known) => known.base === base)) {
+    try {
+      await request(`/audio/${entry.sha}`, { method: "DELETE" });
+      discarded = discarded.filter((known) => known !== entry);
+    } catch (error) {
+      failure = error;
+    }
+  }
+  if (failure) report(`The server has not deleted all removed audio: ${failure.message}. It is asked again with the next removal, Process or dataset deletion.`, true);
+  await persist();
+}
+
 function changed() {
   uploadComplete = false;
 }
 
+// What processing at `backend` still has to do; a failed recording waits until
+// the person asks for it.
+const waitingAt = (backend) => items.filter((item) => !item.error && item.sourceFile && !doneAt(item, backend));
+
+function showControls() {
+  const busy = runAsked || uploading;
+  $("processRecordings").disabled = busy;
+  $("datasetTokenizer").disabled = busy;
+  $("stopProcessing").hidden = !busy;
+  $("stopProcessing").disabled = stop.signal.aborted;
+}
+
+// The upload may be running in the service worker.
+function stopUpload() {
+  halted = true;
+  navigator.serviceWorker?.controller?.postMessage({ type: "STOP" });
+}
+
+// A removed recording is left out of an upload that runs.
+function dropUpload(id) {
+  dropped.add(id);
+  navigator.serviceWorker?.controller?.postMessage({ type: "DROP", id });
+}
+
+function stopWork() {
+  stop.abort();
+  stopUpload();
+  if (runAsked) report("Stopping…");
+  showControls();
+  return persist();
+}
+
+// The person asks for the work to go on.
+function goOn() {
+  if (!stop.signal.aborted) return;
+  stop = new AbortController();
+  showControls();
+  persist();
+}
+
+// Runs work that sends or changes the recordings: none can be removed meanwhile.
+async function working(work) {
+  uploading = true;
+  emit("busy", { source: "upload", running: true });
+  renderFiles();
+  try {
+    return await work();
+  } catch (error) {
+    report(error.message, true);
+    throw error;
+  } finally {
+    emit("busy", { source: "upload", running: false });
+    uploading = false;
+    renderFiles();
+  }
+}
+
+// A removed recording is not worked on or sent again.
 function removeItem(id) {
+  dropUpload(id);
+  if (current?.id === id) current.abort.abort();
+  const gone = items.filter((item) => item.item_id === id);
   items = items.filter((item) => item.item_id !== id);
+  discard(gone);
   changed();
   const editor = $("datasetManifestEditor");
   try {
@@ -131,34 +258,60 @@ function removeItem(id) {
 }
 
 function renderFiles() {
+  const backend = chosen();
   $("datasetFileList").replaceChildren(...items.map((item) => {
     const artist = item.metadata?.artist_name || "Artist not identified";
     const title = item.metadata?.track_name || item.original_filename;
-    const audio = item.payload
-      ? ` · ${item.duration_seconds.toFixed(1)} s · ${item.sample_rate} Hz · ${item.channels} ch · ${formatBytes(item.payload.size)}`
+    const facts = factsAt(item, backend) || item.sent || item.pcm;
+    const audio = facts
+      ? ` · ${(facts.duration_ms / 1000).toFixed(1)} s · ${facts.sample_rate} Hz · ${facts.channels} ch`
       : "";
     const remove = button("Remove", () => removeItem(item.item_id));
     remove.disabled = uploading;
     return element("div", { className: "dataset-file-row" }, [
       element("div", {}, [
         element("strong", { textContent: item.original_filename }),
-        element("div", { className: "small-muted", textContent: `${artist} · ${title}${audio}` }),
+        element("div", { className: "small-muted", textContent: `${artist} · ${title}${audio} · ${formatBytes(item.sourceFile?.size)}` }),
+        ...(item.error ? [
+          element("div", { className: "small-muted", textContent: `Failed: ${item.error}` }),
+          button("Retry", () => retry(item)),
+        ] : []),
       ]),
-      element("span", { className: "tag-muted", textContent: uploadComplete ? "UPLOADED" : item.state }),
+      element("span", { className: "tag-muted", textContent: stateOf(item, backend) }),
       remove,
     ]);
   }));
   for (const id of ["datasetManifestEditor", "datasetDescription", "datasetRightsBasis", "datasetRightsConfirmed", "datasetAutoSplits"]) {
     $(id).disabled = uploading;
   }
-  const processed = items.filter((item) => item.payload);
+  const processed = items.filter((item) => doneAt(item, backend));
   emit("datasetschanged", {
     total: items.length,
     processed: processed.length,
-    seconds: processed.reduce((sum, item) => sum + item.duration_seconds, 0),
-    size: formatBytes(processed.reduce((sum, item) => sum + item.payload.size, 0)),
+    seconds: processed.reduce((sum, item) => sum + factsAt(item, backend).duration_ms / 1000, 0),
+    size: formatBytes(processed.reduce((sum, item) => sum + (item.sourceFile?.size || 0), 0)),
     artists: new Set(items.map((item) => item.metadata?.artist_id)).size,
   });
+  showControls();
+}
+
+function stateOf(item, backend) {
+  if (item.error) return "UNREADABLE";
+  if (item.state === "READING" || item.state === "UPLOADING") return item.state;
+  if (!doneAt(item, backend)) return "ADDED";
+  return inBrowser(backend) ? "PROCESSED" : "ON SERVER";
+}
+
+function forget(item) {
+  delete item.error;
+  item.state = "ADDED";
+  return persistItem(item);
+}
+
+async function retry(item) {
+  await forget(item);
+  renderFiles();
+  await processRecordings();
 }
 
 function formatBytes(bytes) {
@@ -172,12 +325,40 @@ function safeItemId(filename, index) {
   const slug = stem.normalize("NFKD").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
   return `${slug || "audio"}-${index + 1}`;
 }
-function pcmFromAudioBuffer(buffer) {
-  const planar = new Float32Array(buffer.length * buffer.numberOfChannels);
-  for (let c = 0; c < buffer.numberOfChannels; c++) planar.set(buffer.getChannelData(c), c * buffer.length);
-  const file = library.pcm_file(buffer.sampleRate, planar, buffer.numberOfChannels);
-  return new Blob([file], { type: "application/vnd.fahrstuhlmusik.pcm" });
+// One piece of work in a worker of its own, so that the page stays responsive.
+function inBackground(message, moved = []) {
+  const background = new Worker("./recordings-worker.js?v=dev", { type: "module" });
+  return new Promise((resolve, reject) => {
+    background.onerror = (event) => reject(new Error(event.message || "the browser could not start the worker"));
+    background.onmessage = ({ data }) => (data.error ? reject(new Error(data.error)) : resolve(data.result));
+    background.postMessage(message, moved);
+  }).finally(() => background.terminate());
 }
+
+// The samples are copied in pieces, so that the page answers in between.
+const COPY_SAMPLES = 1 << 22;
+
+async function pcmFromAudioBuffer(buffer) {
+  const planar = new Float32Array(buffer.length * buffer.numberOfChannels);
+  for (let c = 0; c < buffer.numberOfChannels; c++) {
+    const channel = buffer.getChannelData(c);
+    for (let at = 0; at < buffer.length; at += COPY_SAMPLES) {
+      planar.set(channel.subarray(at, at + COPY_SAMPLES), c * buffer.length + at);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  }
+  return inBackground({ planar, rate: buffer.sampleRate, channels: buffer.numberOfChannels }, [planar.buffer]);
+}
+
+// Why a file the browser failed on cannot be read.
+async function whyUnreadable(item, error) {
+  const said = error.message || "no reason given";
+  if (error.name !== "EncodingError") return said;
+  const found = await inBackground({ file: item.sourceFile }).then(
+    (reason) => reason ?? "its contents can be read otherwise", (cause) => cause.message);
+  return `the browser cannot decode this file (${said}); ${found}.`;
+}
+
 // Keeps each artist in one split. With fewer than three artists everything is
 // for training and false is returned: the recordings can still be uploaded.
 function assignInitialSplits(entries, seed) {
@@ -199,6 +380,8 @@ function trackMetadata(filename) {
   }
 }
 
+const declared = ({ audio_sha256, duration_ms, sample_rate, channels }) => ({ audio_sha256, duration_ms, sample_rate, channels });
+
 function renderManifest() {
   const datasetId = $("transformerDatasetId").value.trim() || `dataset-${crypto.randomUUID()}`;
   $("transformerDatasetId").value = datasetId;
@@ -214,13 +397,10 @@ function renderManifest() {
     manifest_version: previous.manifest_version || 1,
     dataset_id: datasetId,
     description: previous.description || $("datasetDescription").value.trim(),
-    items: items.filter((item) => item.payload).map((item) => ({
+    items: items.filter((item) => doneAt(item, chosen())).map((item) => ({
       ...earlier.get(item.item_id),
       item_id: item.item_id,
-      audio_sha256: item.audio_sha256,
-      duration_ms: item.duration_ms,
-      sample_rate: item.sample_rate,
-      channels: item.channels,
+      ...declared(factsAt(item, chosen())),
       split: item.split || "train",
       provenance: `Imported locally from ${item.original_filename}`,
       rights_basis: $("datasetRightsBasis").value.trim(),
@@ -232,52 +412,106 @@ function renderManifest() {
 }
 
 // Decode the new recordings to the server's PCM format.
-async function read() {
+// Take each waiting recording all the way to its result at `backend`: tokens
+// made here, or the audio on the server. One at a time, and no decoded audio is
+// kept.
+async function read(backend) {
   await loaded;
+  const pending = waitingAt(backend);
   const context = new AudioContext();
+  let tokenizer = null;
+  const originals = [];
   try {
-    for (const item of items.filter((entry) => !entry.payload && entry.sourceFile)) {
+    for (const [index, item] of pending.entries()) {
+      if (stop.signal.aborted) break;
+      if (!items.includes(item)) continue;
+      current = { id: item.item_id, abort: new AbortController() };
+      const name = `${index + 1} of ${pending.length}: ${item.original_filename}`;
       try {
-        const done = items.filter((entry) => entry.payload).length;
-        readingNow = `Processing recording ${done + 1} of ${items.length}: ${item.original_filename}…`;
-        report(readingNow);
-        item.state = "READING";
-        renderFiles();
-        const decoded = await context.decodeAudioData(await item.sourceFile.arrayBuffer());
-        const payload = pcmFromAudioBuffer(decoded);
-        item.audio_sha256 = await sha256Hex(payload);
-        item.duration_seconds = decoded.duration;
-        item.duration_ms = Math.max(1, Math.round(decoded.duration * 1000));
-        item.sample_rate = decoded.sampleRate;
-        item.channels = Math.min(2, decoded.numberOfChannels);
-        item.payload = payload;
-        item.state = "PROCESSED";
+        // A file the server reads itself is not decoded here.
+        if (backend === "original" && !await isContainer(item.sourceFile)) {
+          readingNow = `Checking ${name}…`;
+          report(readingNow);
+          originals.push({ id: item.item_id, name: item.original_filename, blob: item.sourceFile, sha256: await inBackground({ digest: item.sourceFile }) });
+          continue;
+        }
+        const { payload, sha256, facts } = await decode(context, item, name);
+        // Removed or stopped while it was decoded: nothing more is done with it.
+        if (!items.includes(item) || stop.signal.aborted) continue;
+        if (inBrowser(backend)) {
+          tokenizer ||= browserTokenizer(backend);
+          await makeTokens(tokenizer, item, name, payload, facts, AbortSignal.any([stop.signal, current.abort.signal]));
+        } else {
+          await sendRecordings([{ id: item.item_id, name: item.original_filename, blob: payload, sha256 }],
+            backend === "original" ? "container" : "decoded");
+        }
       } catch (error) {
-        item.state = "UNREADABLE";
-        report(`Could not read ${item.original_filename}: ${error.message || "unsupported audio"}`, true);
+        // A tokenizer that failed or was stopped is not used again.
+        tokenizer?.close();
+        tokenizer = null;
+        // Stopped or removed: nothing is wrong with the recording.
+        if (stop.signal.aborted || !items.includes(item)) continue;
+        // The server or the connection failing is not this file's fault.
+        if (error.server) throw error;
+        await fail(item, await whyUnreadable(item, error));
+      } finally {
+        if (item.state === "READING" || item.state === "UPLOADING") item.state = "ADDED";
       }
-      // Kept at once: a reload goes on with the ones still to do.
+      // Kept at once: a later run goes on with the ones still to do.
       await persistItem(item);
+      renderFiles();
     }
+    const wanted = originals.filter((file) => items.some((item) => item.item_id === file.id));
+    if (wanted.length && !stop.signal.aborted) await sendRecordings(wanted, "file");
   } finally {
+    tokenizer?.close();
+    current = null;
     readingNow = "";
     await context.close();
+    renderFiles();
   }
-  if (items.some((item) => item.payload)) {
-    const manifest = renderManifest();
-    assignInitialSplits(manifest.items, manifest.dataset_id);
-    for (const entry of manifest.items) {
-      const item = items.find((candidate) => candidate.item_id === entry.item_id);
-      if (item.split === entry.split) continue;
-      item.split = entry.split;
-      await persistItem(item);
-    }
-    renderManifest();
-  }
+}
+
+async function fail(item, reason) {
+  item.error = reason;
+  item.state = "UNREADABLE";
+  report(`Could not process ${item.original_filename}: ${reason}`, true);
+  await persistItem(item);
+}
+
+// MP4 and M4A files, which the server cannot decode.
+async function isContainer(file) {
+  return await file.slice(4, 8).text() === "ftyp";
+}
+
+async function decode(context, item, name) {
+  readingNow = `Processing ${name} · decoding…`;
+  report(readingNow);
+  item.state = "READING";
   renderFiles();
-  const unreadable = items.filter((item) => !item.payload).length;
-  if (!unreadable) report(`${items.length} of ${items.length} recording(s) processed.`);
-  await persist();
+  const decoded = await context.decodeAudioData(await item.sourceFile.arrayBuffer());
+  const { payload, sha256 } = await pcmFromAudioBuffer(decoded);
+  const facts = {
+    audio_sha256: sha256,
+    duration_ms: Math.max(1, Math.round(decoded.duration * 1000)),
+    sample_rate: decoded.sampleRate,
+    channels: Math.min(2, decoded.numberOfChannels),
+  };
+  return { payload, sha256, facts };
+}
+
+// Puts the recordings' splits in place once all their facts are known.
+async function assignSplits() {
+  const manifest = renderManifest();
+  if (!$("datasetAutoSplits").checked || !manifest.items.length) return;
+  assignInitialSplits(manifest.items, manifest.dataset_id);
+  for (const entry of manifest.items) {
+    const item = items.find((candidate) => candidate.item_id === entry.item_id);
+    if (item.split === entry.split) continue;
+    item.split = entry.split;
+    await persistItem(item);
+  }
+  renderManifest();
 }
 
 $("datasetAudioFiles").addEventListener("change", async (event) => {
@@ -285,10 +519,15 @@ $("datasetAudioFiles").addEventListener("change", async (event) => {
   event.target.value = "";
   await restored;
   await loaded;
-  const known = new Set(items.map((item) => item.source_key));
+  const known = new Map(items.map((item) => [item.source_key, item]));
   for (const file of files) {
     const sourceKey = `${file.name}:${file.size}:${file.lastModified}`;
-    if (known.has(sourceKey)) continue;
+    const listed = known.get(sourceKey);
+    if (listed) {
+      // Choosing a failed file again asks for it to be tried again.
+      if (listed.error) await forget(listed);
+      continue;
+    }
     const parsed = trackMetadata(file.name);
     const artistId = (parsed.artist_name || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
     const usedIds = new Set(items.map((item) => item.item_id));
@@ -297,24 +536,57 @@ $("datasetAudioFiles").addEventListener("change", async (event) => {
     changed();
     const item = {
       item_id: safeItemId(file.name, index), original_filename: file.name, source_key: sourceKey, sourceFile: file,
-      added: Date.now() + index, payload: null, state: "ADDED",
+      added: Date.now() + index, state: "ADDED",
       metadata: { source_filename: file.name, artist_id: artistId || "unknown-artist", ...parsed },
     };
     items.push(item);
     await persistItem(item);
   }
   renderFiles();
-  readPending();
+  if (!runAsked) report(`${items.length} recording(s) listed. Press Process.`);
 });
 
-function readPending() {
-  reading = reading.then(read).catch((error) => report(`Could not read the recordings: ${error.message}`, true));
+function readPending(backend) {
+  reading = reading.then(() => read(backend)).catch((error) => {
+    report(stop.signal.aborted ? "Stopped. What is done is kept." : `Processing ended: ${error.message}`, !stop.signal.aborted);
+    return error;
+  });
+  return reading;
 }
 
-// Reading a reload broke off goes on.
-restored.then(() => {
-  if (items.some((item) => !item.payload)) readPending();
-});
+// The person asks for everything unprocessed or failed to be processed.
+async function processRecordings() {
+  await restored;
+  if (runAsked || uploading) return;
+  const backend = chosen();
+  if (!backend) return report("Choose where to process the recordings first.", true);
+  if (!inBrowser(backend)) {
+    if (!connection().base) return report("Connect a server in Settings, or choose to process in this browser.", true);
+    if (!$("datasetRightsConfirmed").checked) return report("Confirm that you have permission to train on these recordings: processing on the server sends them to it.", true);
+  }
+  goOn();
+  runAsked = true;
+  emit("busy", { source: "upload", running: true });
+  showControls();
+  try {
+    await deleteDiscarded();
+    for (const item of items.filter((entry) => entry.error)) await forget(item);
+    renderFiles();
+    const ended = await readPending(backend);
+    await assignSplits();
+    renderFiles();
+    await persist();
+    if (ended || !items.length) return;
+    const done = items.filter((item) => doneAt(item, backend)).length;
+    const failed = items.filter((item) => item.error).map((item) => item.original_filename);
+    const rest = `${failed.length ? `. Failed: ${failed.join(", ")}` : ""}${stop.signal.aborted && done + failed.length < items.length ? ". Stopped" : ""}`;
+    report(`${done} of ${items.length} recording(s) processed${rest}.`, !!failed.length);
+  } finally {
+    emit("busy", { source: "upload", running: false });
+    runAsked = false;
+    showControls();
+  }
+}
 
 // The files of the recordings, for the model that reads them itself.
 export async function recordingFiles() {
@@ -322,21 +594,31 @@ export async function recordingFiles() {
   return items.map((item) => item.sourceFile);
 }
 
-// What the upload says while it runs.
-function uploadEvent(event) {
-  const item = items.find((entry) => entry.item_id === event.item_id);
-  if (item && event.state) {
-    item.state = event.state;
-    renderFiles();
-  }
-  if (event.resume) resume = { backend: connection().base, ...event.resume };
+// What the upload says while it runs; `from` is what was sent.
+async function uploadEvent(event, from, base) {
+  const item = items.find((entry) => entry.item_id === event.id);
   if (event.message) report(event.message);
-  if (event.resume) persist();
+  if (event.resume) {
+    resume = { base, ...event.resume };
+    persist();
+  }
+  if (!item) return;
+  if (event.facts) {
+    item.sent = { base, from, ...declared(event.facts) };
+    item.state = "ADDED";
+    resume = null;
+    await persistItem(item);
+  } else if (event.failed) {
+    await fail(item, event.failed);
+  } else {
+    item.state = "UPLOADING";
+  }
+  renderFiles();
 }
 
 // Run the job in the service worker. A browser may stop a worker that works for
 // long; it is then asked again and goes on where the upload stands.
-function inWorker(active, job) {
+function inWorker(active, job, tell) {
   return new Promise((resolve, reject) => {
     let watch;
     const post = (message, heard) => {
@@ -354,7 +636,7 @@ function inWorker(active, job) {
       else if (event.error) end(event.error);
       else {
         job.resume = event.resume || job.resume;
-        uploadEvent(event);
+        tell(event);
       }
     });
     start();
@@ -364,41 +646,34 @@ function inWorker(active, job) {
   });
 }
 
-// The token is only handed on in memory: to the service worker, which goes on
-// when the page is left, or to the upload run here.
-// `files` replaces the decoded audio of the recordings it holds.
-async function transfer(manifest, files) {
+// Sends files to the server. The token is only handed on in memory: to the
+// service worker, which goes on when the page is left, or to the upload run here.
+async function sendRecordings(recordings, from) {
   const { base, token } = connection();
-  const job = {
-    backend: base,
-    token,
-    datasetId: manifest.dataset_id,
-    items: manifest.items.map(({ item_id }) => ({ item_id })),
-    recordings: new Map(items.map((item) => [item.item_id, files.get(item.item_id) || item.payload])),
-    resume: resume?.backend === base ? resume : null,
-  };
+  const job = { backend: base, token, recordings, resume: resume?.base === base ? resume : null };
+  const events = [];
+  const heard = (event) => events.push(uploadEvent(event, from, base));
   const active = await worker && (await navigator.serviceWorker.ready).active;
-  uploading = true;
-  emit("busy", { source: "upload", running: true });
-  renderFiles();
+  checkStop();
+  halted = false;
+  // Noted before it is sent, so that it can be deleted however this ends.
+  for (const { id, sha256 } of recordings) {
+    const item = items.find((entry) => entry.item_id === id);
+    if (!item || item.uploads?.some((known) => known.base === base && known.sha === sha256)) continue;
+    item.uploads = [...(item.uploads || []), { base, sha: sha256 }];
+    await persistItem(item);
+  }
   try {
-    if (active) await inWorker(active, job);
-    else await self.uploadDataset(job, uploadEvent);
+    if (active) await inWorker(active, job, heard);
+    else await self.uploadRecordings(job, heard, halt);
   } catch (error) {
     // The upload does not go through request(); the status light hears it here.
+    if (stop.signal.aborted) throw stopped();
     emit("serverfailure", { server: "train", error: Object.assign(error, { status: error.status || 500 }) });
-    throw error;
+    throw Object.assign(error, { server: true });
   } finally {
-    emit("busy", { source: "upload", running: false });
-    uploading = false;
-    renderFiles();
+    await Promise.all(events);
   }
-  uploadComplete = true;
-  resume = null;
-  for (const item of items) item.state = "UPLOADED";
-  renderFiles();
-  report(`Dataset ready · ${job.items.length} audio file(s) uploaded or reused and SHA-256 verified.`);
-  await persist();
 }
 
 // Whether the server still holds every recording of this dataset.
@@ -412,8 +687,13 @@ async function onServer(datasetId) {
   }
 }
 
-async function upload() {
+function upload() {
+  return working(send);
+}
+
+async function send() {
   await loaded;
+  checkStop();
   let manifest;
   try {
     manifest = JSON.parse($("datasetManifestEditor").value);
@@ -426,96 +706,77 @@ async function upload() {
     if (!source) throw new Error(`Manifest item ${entry.item_id} has no recording.`);
     entry.rights_basis = entry.rights_basis?.trim() || $("datasetRightsBasis").value.trim();
     entry.provenance = entry.provenance?.trim() || `Imported locally: ${entry.item_id}`;
-    Object.assign(entry, { audio_sha256: source.audio_sha256, duration_ms: source.duration_ms, sample_rate: source.sample_rate, channels: source.channels });
+    Object.assign(entry, declared(factsAt(source, chosen())));
   }
   if ($("datasetAutoSplits").checked) assignInitialSplits(manifest.items, manifest.dataset_id);
   $("transformerDatasetId").value = manifest.dataset_id;
-  const backend = $("datasetTokenizer").value;
-  if (!backend) throw new Error("Choose on the Recordings tab where the recordings are tokenized.");
-  const { files, decodedOnly } = backend === "original" ? await originals(manifest) : { files: new Map(), decodedOnly: [] };
+  const backend = chosen();
   $("datasetManifestEditor").value = JSON.stringify(manifest, null, 2);
   report("Checking the manifest…");
-  await request("/datasets/validate", { method: "POST", json: manifest });
-  if (backend === "server" || backend === "original") {
-    report("Uploading…");
-    await transfer(manifest, files);
-    if (decodedOnly.length) {
-      report(`Dataset ready · the server cannot read the format of ${decodedOnly.join(", ")}: sent as decoded audio.`);
-    }
-  } else {
-    await transferTokens(manifest, backend);
-  }
-}
-
-// Describes each entry by the recording's own file and returns what to send for
-// it. A format the server cannot read goes as decoded audio, and is named.
-async function originals(manifest) {
-  const files = new Map();
-  const decodedOnly = [];
-  for (const [index, entry] of manifest.items.entries()) {
-    const item = items.find((candidate) => candidate.item_id === entry.item_id);
-    report(`Reading ${index + 1} of ${manifest.items.length}: ${item.original_filename}…`);
-    // The page is not repainted while the file is decoded.
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    let facts;
-    try {
-      facts = JSON.parse(library.audio_facts(new Uint8Array(await item.sourceFile.arrayBuffer())));
-    } catch {
-      decodedOnly.push(item.original_filename);
-      continue;
-    }
-    Object.assign(entry, facts, { audio_sha256: await sha256Hex(item.sourceFile) });
-    files.set(item.item_id, item.sourceFile);
-  }
-  return { files, decodedOnly };
-}
-
-// The server gets token files made here instead of the audio.
-async function transferTokens(manifest, backend) {
-  uploading = true;
-  emit("busy", { source: "upload", running: true });
+  let renamed = "";
+  await request("/datasets/validate", { method: "POST", json: manifest }).catch(async (error) => {
+    // The server holds this dataset with other bytes of a recording, as after
+    // a change between original and decoded audio: a dataset of its own then.
+    if (error.status !== 409) throw error;
+    renamed = ` The server has dataset ${manifest.dataset_id} with other audio of these recordings, so this one is ${manifest.dataset_id = `dataset-${crypto.randomUUID()}`}.`;
+    $("transformerDatasetId").value = manifest.dataset_id;
+    $("datasetManifestEditor").value = JSON.stringify(manifest, null, 2);
+    resume = null;
+    await persist();
+    await request("/datasets/validate", { method: "POST", json: manifest });
+  });
+  if (inBrowser(backend)) await transferTokens(manifest);
+  else await link(manifest);
+  uploadComplete = true;
   renderFiles();
-  let tokenizer = null;
-  try {
-    let done = 0;
-    for (const entry of manifest.items) {
-      const item = items.find((candidate) => candidate.item_id === entry.item_id);
-      const name = `${++done} of ${manifest.items.length}: ${item.original_filename}`;
-      if (!item.tokens) {
-        // The encoder takes the audio in steps of just under a second.
-        const seconds = Math.ceil(item.duration_seconds / 0.99);
-        report(`Tokenizing ${name}…`);
-        tokenizer ||= browserTokenizer(backend);
-        Object.assign(item, await tokenizer.tokens(item.payload,
-          (second) => report(`Tokenizing ${name} · ${second}/${seconds} s…`)));
+  report(`Dataset ready · ${manifest.items.length} recording(s) are on the server.${renamed}`);
+  await persist();
+}
+
+// Ties each entry to the audio the server holds already.
+async function link(manifest) {
+  for (const [index, entry] of manifest.items.entries()) {
+    checkStop();
+    const item = items.find((candidate) => candidate.item_id === entry.item_id);
+    report(`Adding ${index + 1} of ${manifest.items.length} to the dataset: ${item.original_filename}…`);
+    const { available } = await request(`/datasets/${encodeURIComponent(manifest.dataset_id)}/items/${encodeURIComponent(entry.item_id)}/availability`);
+    if (available) continue;
+    delete item.sent;
+    await persistItem(item);
+    throw new Error(`The server no longer holds ${item.original_filename}. Press Process on the Recordings tab.`);
+  }
+}
+
+async function makeTokens(tokenizer, item, name, payload, facts, signal) {
+  // The encoder takes the audio in steps of just under a second.
+  const seconds = Math.ceil(facts.duration_ms / 990);
+  readingNow = `Processing ${name} · tokenizing…`;
+  report(readingNow);
+  Object.assign(item, await tokenizer.tokens(payload,
+    (second) => report(`Processing ${name} · tokenizing ${second}/${seconds} s…`), signal), { pcm: facts });
+  item.state = "ADDED";
+}
+
+// The server gets the token files made here instead of the audio.
+async function transferTokens(manifest) {
+  let done = 0;
+  for (const entry of manifest.items) {
+    checkStop();
+    const item = items.find((candidate) => candidate.item_id === entry.item_id);
+    report(`Sending the tokens of ${++done} of ${manifest.items.length}: ${item.original_filename}…`);
+    await request(`/datasets/${encodeURIComponent(manifest.dataset_id)}/items/${encodeURIComponent(entry.item_id)}/tokens`, {
+      method: "PUT",
+      headers: { "Source-Sha256": entry.audio_sha256, "Input-Version": item.token_version },
+      body: item.tokens,
+    }).catch(async (error) => {
+      // Tokens of an older build of the page are made again by Process.
+      if (error.status === 409) {
+        delete item.tokens;
         await persistItem(item);
       }
-      report(`Sending the tokens of ${name}…`);
-      await request(`/datasets/${encodeURIComponent(manifest.dataset_id)}/items/${encodeURIComponent(entry.item_id)}/tokens`, {
-        method: "PUT",
-        headers: { "Source-Sha256": entry.audio_sha256, "Input-Version": item.token_version },
-        body: item.tokens,
-      }).catch(async (error) => {
-        // Tokens of an older build of the page are made again next time.
-        if (error.status === 409) {
-          delete item.tokens;
-          await persistItem(item);
-        }
-        throw error;
-      });
-    }
-  } finally {
-    tokenizer?.close();
-    emit("busy", { source: "upload", running: false });
-    uploading = false;
-    renderFiles();
+      throw error;
+    });
   }
-  uploadComplete = true;
-  resume = null;
-  for (const item of items) item.state = "UPLOADED";
-  renderFiles();
-  report(`Dataset ready · the tokens of ${manifest.items.length} recording(s) are on the server.`);
-  await persist();
 }
 
 // The ID of a dataset the server holds completely, uploading what is missing.
@@ -538,10 +799,16 @@ async function preparedDataset() {
     await request(`/datasets/${encodeURIComponent(datasetId)}/status`);
     return datasetId;
   }
-  const unread = items.filter((item) => !item.payload);
-  if (unread.length) throw new Error(`Remove what could not be read, or choose it again: ${unread.map((item) => item.original_filename).join(", ")}`);
+  const failed = items.filter((item) => item.error);
+  if (failed.length) throw new Error(`Retry or remove what could not be read: ${failed.map((item) => item.original_filename).join(", ")}`);
+  const backend = chosen();
+  if (!backend) throw new Error("Choose on the Recordings tab where the recordings are processed.");
+  const unprocessed = items.filter((item) => !doneAt(item, backend));
+  if (unprocessed.length) throw new Error(`${unprocessed.length} recording(s) are not processed. Press Process on the Recordings tab.`);
+  // Sending is asked for: a stop from before no longer holds.
+  goOn();
   if (!$("datasetRightsConfirmed").checked) throw new Error("Confirm on the Recordings tab that you have permission to train on these recordings.");
-  report(`All ${items.length} recording(s) processed. Checking what the server has…`);
+  report("Checking what the server has…");
   if (!uploadComplete || !await onServer(datasetId)) {
     await upload();
   }
@@ -558,11 +825,20 @@ for (const id of ["datasetManifestEditor", "datasetDescription", "datasetRightsB
 $("deleteDataset").addEventListener("click", async () => {
   const id = $("transformerDatasetId").value.trim();
   if (!id) return report("There is no dataset ID to delete.", true);
-  if (!confirm(`Delete dataset "${id}" from the server? Its recordings, tokens and training examples cannot be restored. Trained models and the files in this browser are kept.`)) return;
+  if (!confirm(`Delete dataset "${id}" and every recording sent from here from the server? Recordings, tokens and training examples cannot be restored. Trained models and the files in this browser are kept.`)) return;
   try {
-    await request(`/datasets/${encodeURIComponent(id)}`, { method: "DELETE" });
+    // A dataset the server never got has nothing of its own, but audio may have been sent.
+    await request(`/datasets/${encodeURIComponent(id)}`, { method: "DELETE" }).catch((error) => {
+      if (error.status !== 404) throw error;
+    });
     resume = null;
     changed();
+    await discard(items);
+    for (const item of items) {
+      delete item.sent;
+      delete item.uploads;
+      await persistItem(item);
+    }
     renderFiles();
     await persist();
     report(`Dataset "${id}" was deleted from the server.`);
@@ -570,6 +846,18 @@ $("deleteDataset").addEventListener("click", async () => {
     report(error.message, true);
   }
 });
+
+// Another place keeps the results that fit it; the rest wait for Process.
+$("datasetTokenizer").addEventListener("change", () => {
+  changed();
+  renderFiles();
+  const backend = chosen();
+  const done = items.filter((item) => doneAt(item, backend)).length;
+  if (backend && items.length) report(`${done} of ${items.length} recording(s) are processed there. Press Process for the rest.`);
+});
+
+$("stopProcessing").addEventListener("click", stopWork);
+$("processRecordings").addEventListener("click", processRecordings);
 
 webgpuUnavailable().then((reason) => {
   if (!reason) return;

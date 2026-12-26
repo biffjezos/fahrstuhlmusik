@@ -50,14 +50,15 @@
 </section>
 
 <section data-view="recordings" class="section-block">
-<div class="section-heading"><div><h2>Recordings</h2><p>Added recordings are processed in this browser and kept for your next visit. No server is needed.</p></div></div>
+<div class="section-heading"><div><h2>Recordings</h2><p>Choose where, add recordings, press Process. They are kept for your next visit.</p></div></div>
 <div class="panel">
+<label class="field-label" for="datasetTokenizer">Where to process (Transformer)</label>
+<select id="datasetTokenizer" class="form-select dark-input" data-save><option value="">Select where</option><option value="original">On the server: uploads your original files</option><option value="server">On the server: uploads the decoded audio</option><option value="cpu">In this browser on the CPU: uploads tokens only</option><option value="webgpu">In this browser with WebGPU: uploads tokens only</option></select>
 <label class="field-label" for="datasetAudioFiles">Recordings</label>
 <input id="datasetAudioFiles" type="file" accept=".mp3,.m4a,.wav,.flac,.ogg,.mp4,.m4v,.mp4v,audio/*,video/mp4,video/x-m4v" multiple class="form-control file-input">
-<div id="datasetFileList" class="file-list" aria-live="polite"></div>
+<div class="button-row"><button id="processRecordings" class="btn-primary-custom" type="button">Process</button><button id="stopProcessing" class="btn-danger-quiet" type="button" hidden>Stop</button></div>
 <div id="datasetStatus" class="inline-status" role="status">No recordings yet.</div>
-<label class="field-label" for="datasetTokenizer">Tokenize (Transformer)</label>
-<select id="datasetTokenizer" class="form-select dark-input" data-save><option value="">Select where</option><option value="original">On the server: uploads your original files</option><option value="server">On the server: uploads the decoded audio</option><option value="cpu">In this browser on the CPU: uploads tokens only</option><option value="webgpu">In this browser with WebGPU: uploads tokens only</option></select>
+<div id="datasetFileList" class="file-list" aria-live="polite"></div>
 <label class="check-line"><input id="datasetRightsConfirmed" type="checkbox"> I have the rights or permission to train on these recordings.</label>
 <details class="advanced">
 <summary>Advanced</summary>

@@ -96,23 +96,24 @@ staging; a full recording is never retained in memory. Verified source bytes rem
 response records the validated source metadata. This validation pass does not
 rewrite or normalize the uploaded source.
 
-## Resumable upload protocol v1
+## Audio upload protocol v2
 
-For large or unreliable transfers, use the session endpoints instead of the
-one-shot audio POST. Sessions are bound to an item in the persisted manifest;
-the manifest digest remains authoritative.
+A recording is uploaded by the SHA-256 of its bytes, before any manifest
+declares it.
 
-1. Create a session:
+1. Ask for the audio:
 
-   `POST /datasets/<dataset-id>/items/<item-id>/uploads`
+   `POST /audio/<sha256>/uploads`
 
-   The authenticated response contains `upload_version: 1`, an opaque
-   `upload_id`, `chunk_size: 4194304` (4 MiB), `offset: 0`, and the
-   `max_bytes: 536870912` (512 MiB).
+   Where the server holds it already, the response is `{"stored": {…}}` with
+   what the server read from it: `audio_sha256`, `bytes`, `sample_rate`,
+   `channels` and `duration_ms`. Otherwise it is a session with
+   `upload_version: 2`, an opaque `upload_id`, `chunk_size: 4194304` (4 MiB),
+   `offset: 0` and `max_bytes: 2147483680` (2 GiB and the upload header).
 
 2. Send each chunk as raw bytes:
 
-   `PUT /datasets/<dataset-id>/items/<item-id>/uploads/<upload-id>/chunks`
+   `PUT /audio/<sha256>/uploads/<upload-id>/chunks`
 
    Include `Authorization: Bearer <API_TOKEN>` and
    `Upload-Offset: <current-byte-offset>`. Chunks must be 1–4 MiB; the final
@@ -122,30 +123,32 @@ the manifest digest remains authoritative.
 
 3. To resume after a disconnect or backend restart, query:
 
-   `GET /datasets/<dataset-id>/items/<item-id>/uploads/<upload-id>`
+   `GET /audio/<sha256>/uploads/<upload-id>`
 
    Continue from the returned offset. Session metadata and staged bytes live
    under `DATA_DIR/datasets/uploads`; writes are synced before the committed
-   offset is advanced. A process-abandoned lock is recoverable on Linux.
+   offset is advanced.
 
 4. Finalize:
 
-   `POST /datasets/<dataset-id>/items/<item-id>/uploads/<upload-id>/complete`
+   `POST /audio/<sha256>/uploads/<upload-id>/complete`
 
-   Finalization streams the staged file through the same full SHA-256,
-   WAV sample-payload, metadata and duration validation as the one-shot
-   endpoint. Only then is the content-addressed object and durable item
-   receipt published. Successful finalization removes the session staging
-   directory. Failed finalization retains the session so the client can
-   inspect/retry; it does not weaken the digest check.
+   The server checks the SHA-256 of the staged bytes, decodes the whole
+   recording and publishes the content-addressed object. The response is what
+   it read from it.
+
+A dataset takes a stored recording when its item is validated with
+`POST /datasets/validate` and then asked for with
+`GET /datasets/<dataset-id>/items/<item-id>/availability`, which checks the
+declared values against the audio and writes the item's receipt.
 
 All endpoints require the configured bearer token. Upload session paths are
 validated identifiers, each session is serialized against concurrent chunk
-writes, and the same 512 MiB per-item ceiling applies. Session expiration and
+writes, and the same 2 GiB per-item ceiling applies. Session expiration and
 automated cleanup of abandoned sessions are not yet implemented; operators
 should account for retained staging disk usage.
 
-The one-shot WAV endpoint remains supported. Both upload paths decode the supported formats above; resampling for
+The upload path decodes the supported formats above; resampling for
 EnCodec is a separate, versioned preparation step.
 
 
@@ -196,9 +199,14 @@ verifies rights: review both in the manifest before training.
 ## Deleting a dataset
 
 `DELETE /datasets/<dataset-id>` (authenticated) removes the manifest, upload
-records and sessions, tokens, training examples and every source recording that
+records and unfinished uploads, tokens, training examples and every source recording that
 no other dataset declares. Trained models and training-job checkpoints are kept.
 It returns 409 while training or other dataset work is running.
+
+`DELETE /audio/<sha256>` removes one recording and its unfinished uploads where
+no dataset declares it, and answers `{"removed": false}` where one does. The
+page sends it for a recording that is removed, and for every recording it sent
+when **Delete dataset from server** is used.
 
 At start-up the server also removes files that belong to no dataset: interrupted
 temporary files, and the shared audio copies, window indexes and token objects
