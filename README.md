@@ -39,6 +39,10 @@ Every NVIDIA card class, from Pascal on, runs matrix, attention and loss kernels
 
 **Settings → Check GPUs** runs `hmmly-ml`'s CUDA and Vulkan checks on the training server's cards and shows a log to copy. Where cuBLAS is installed (the server image has it), the log lists the result and speed of each way to compute the matrix products; tokenizing, training and generation use the one `hmmly-ml` expects to be fastest on the card (`Matmul::best`), cuBLAS included. It holds every card while it runs, so training and generation are refused until it ends or is cancelled. The API is `POST`/`GET /diagnostics/gpu-check` and `POST /diagnostics/gpu-check/cancel`, with the same bearer token as every other call.
 
+## Model size
+
+**Train** shows a new or existing Transformer's parameter count and estimated memory to train and to generate once a backend is chosen. **Create model and save to file** creates the untrained model and downloads it.
+
 ## Transformer generation
 
 **Generate** produces from the chosen model. With the Transformer it makes a fixed length of at most one hour, or continuously until stopped. A continuous song is made about a minute ahead of what plays, **Save audio** holds its last hour, and it stops by itself if the page has fetched nothing for ten minutes. The GPU samples the frames with `hmmly-ml`; its EnCodec decoder turns them into 48 kHz stereo audio on the same GPU, one WAV segment at a time. The server keeps only the newest song: use **Save audio**. API: `POST /models/transformer/generate`, `GET`/`POST` (cancel) `/models/transformer/generation-jobs/<job>`, `GET …/segments/<n>`. The image holds the `facebook/encodec_48khz` weights (`ENCODEC_WEIGHTS`), which carry their publisher's licence.

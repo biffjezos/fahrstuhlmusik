@@ -98,12 +98,14 @@
 <p id="machineStatus" class="panel-description"></p>
 <div class="button-row">
 <button id="startTraining" class="btn-primary-custom" type="button">Train ↗</button>
+<button id="createModel" class="btn-outline-custom" type="button">Create model and save to file</button>
 <button id="cancelTraining" class="btn-danger-quiet" type="button" hidden>Stop training</button>
 <button id="resumeTraining" class="btn-outline-custom" type="button" hidden>Resume training</button>
 <button id="downloadModel" class="btn-outline-custom" type="button" hidden>Download trained model</button>
 <button id="downloadCheckpoint" class="btn-outline-custom" type="button" hidden>Download latest checkpoint</button>
 </div>
 <div class="inline-status" data-cardhint="train"></div>
+<div id="transformerSize" class="inline-status" role="status"></div>
 <div id="transformerFit" class="inline-status" role="status"></div>
 <div id="transformerStatus" class="inline-status" role="status"></div>
 <div class="job-metrics" id="transformerJobMetrics"></div>

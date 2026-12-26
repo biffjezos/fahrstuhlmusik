@@ -27,6 +27,7 @@ use hmmly_ml_audio::train::{self, CpuTrainer, Data, RunEnd, TrainEngine};
 use hmmly_ml_audio::{
     artifact::MusicTransformer,
     config::{GeneratorConfig, Shape},
+    memory,
 };
 use hmmly_ml_audio_cuda::{CudaTrainer, Matmul};
 use hmmly_ml_audio_wgpu::WgpuTrainer;
@@ -107,7 +108,24 @@ struct FitRequest {
     cards: Vec<u32>,
 }
 
-/// Why the chosen cards cannot hold a model, before anything is started.
+/// How large a model is and what it takes, as estimates.
+#[derive(Serialize)]
+struct ModelSize {
+    parameter_count: u64,
+    training_bytes: u64,
+    generation_bytes: u64,
+}
+
+fn size_of(config: &GeneratorConfig) -> Result<ModelSize> {
+    Ok(ModelSize {
+        parameter_count: config.parameter_count()?,
+        training_bytes: memory::training_bytes(config)?,
+        generation_bytes: memory::generation_bytes(config)?,
+    })
+}
+
+/// The size of a model, and why the chosen cards cannot hold it, before
+/// anything is started.
 async fn fit(State(s): State<AppState>, ApiJson(request): ApiJson<FitRequest>) -> Response {
     if model_store::model_id(&request.model_id).is_err() {
         return invalid_id();
@@ -122,7 +140,7 @@ async fn fit(State(s): State<AppState>, ApiJson(request): ApiJson<FitRequest>) -
             Some(weights) => model_store::transformer(&weights)?.1,
             None => {
                 let Some(shape) = request.shape else {
-                    return Ok(());
+                    return Ok((None, None));
                 };
                 let precision = compute::new_model_precision(
                     compute::offers(),
@@ -132,13 +150,19 @@ async fn fit(State(s): State<AppState>, ApiJson(request): ApiJson<FitRequest>) -
                 GeneratorConfig::new(shape, precision)
             }
         };
-        capabilities::check_fits_all(&chosen, &config, request.work)
+        let size = size_of(&config)?;
+        let warning = capabilities::check_fits_all(&chosen, &config, request.work)
+            .err()
+            .map(|error| format!("{error:#}"));
+        Ok::<_, anyhow::Error>((Some(size), warning))
     })
     .await;
     match checked {
         Ok(checked) => {
-            let warning = checked.err().map(|error| format!("{error:#}"));
-            Json(json!({ "warning": warning })).into_response()
+            // A size the model cannot have is said like one that does not fit.
+            let (size, warning) =
+                checked.unwrap_or_else(|error| (None, Some(format!("{error:#}"))));
+            Json(json!({ "warning": warning, "size": size })).into_response()
         }
         Err(error) => api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
