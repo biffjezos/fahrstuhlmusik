@@ -55,7 +55,7 @@ Run it from the repository root; it needs no GPU. Commit and push the `models` f
 ## What this workflow does—and does not do
 
 - It trains the Transformer model from the dataset you selected.
-- Audio/video decoding and WAV conversion happen in the browser; EnCodec tokenization and model training happen on the GPU backend.
+- Audio/video decoding happens in the browser; EnCodec tokenization and model training happen on the GPU backend.
 - The manifest is generated automatically and remains editable in the app.
 - This guide does not cover music generation.
 - Transformer training runs in Rust on the GPU (`hmmly-ml`) and has not been run on a real card yet. A successful build does not prove a Vast.ai training run. Before a long experiment, run **Settings → Check GPUs** and a small training run that reaches a completed state and writes a checkpoint.
