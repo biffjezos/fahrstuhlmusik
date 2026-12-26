@@ -1,5 +1,5 @@
-// Generates on this computer, off the page's thread.
-import init, { codec_url as codecUrl, generate, generate_spectral as generateSpectral, webgpu_unavailable as webgpuUnavailable } from "./pkg-song/song_wasm.js";
+// Generates and tokenizes on this computer, off the page's thread.
+import init, { codec_url as codecUrl, generate, generate_spectral as generateSpectral, input_version as inputVersion, tokenize, webgpu_unavailable as webgpuUnavailable } from "./pkg-song/song_wasm.js";
 
 const CACHE = "encodec";
 
@@ -27,6 +27,13 @@ async function make({ trainer, backend, model, seconds, temperature, seed }) {
     (wav, report) => piece(wav, JSON.parse(report)));
 }
 
+async function tokens({ backend, pcm }) {
+  const codec = await codecWeights(codecUrl());
+  const file = await tokenize(backend, new Uint8Array(pcm), new Uint8Array(codec),
+    (segments) => self.postMessage({ segments }));
+  self.postMessage({ tokens: file, version: inputVersion() }, [file.buffer]);
+}
+
 self.addEventListener("message", async ({ data }) => {
   try {
     await init();
@@ -34,8 +41,11 @@ self.addEventListener("message", async ({ data }) => {
       self.postMessage({ webgpuUnavailable: await webgpuUnavailable() ?? null });
       return;
     }
-    await make(data);
-    self.postMessage({ done: true });
+    if (data.pcm) await tokens(data);
+    else {
+      await make(data);
+      self.postMessage({ done: true });
+    }
   } catch (error) {
     const message = String(error.message ?? error);
     // A bad download is not kept: the next song fetches it again.

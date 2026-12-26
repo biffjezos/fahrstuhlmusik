@@ -39,6 +39,10 @@ Every NVIDIA card class, from Pascal on, runs matrix, attention and loss kernels
 
 **Settings → Check GPUs** runs `hmmly-ml`'s CUDA and Vulkan checks on the training server's cards and shows a log to copy. Where cuBLAS is installed (the server image has it), the log lists the result and speed of each way to compute the matrix products; tokenizing, training and generation use the one `hmmly-ml` expects to be fastest on the card (`Matmul::best`), cuBLAS included. It holds every card while it runs, so training and generation are refused until it ends or is cancelled. The API is `POST`/`GET /diagnostics/gpu-check` and `POST /diagnostics/gpu-check/cancel`, with the same bearer token as every other call.
 
+## Tokenizing
+
+The Transformer trains on EnCodec tokens. **Recordings → Tokenize** says where they are made: on the training server, which takes the audio, or in this browser on the CPU or through WebGPU, which sends only the token files (`PUT /datasets/<dataset>/items/<item>/tokens`). In the browser it downloads the EnCodec weights (76 MB) once, and the CPU is slow. The Spectral model reads the audio in the browser either way.
+
 ## Model size
 
 **Train** shows a new or existing Transformer's parameter count and estimated memory to train and to generate once a backend is chosen. **Create model and save to file** creates the untrained model and downloads it.
