@@ -180,7 +180,7 @@ async function ensureModel(modelId) {
   if (!valid(Object.values(SHAPE_FIELDS))) throw new Error("Enter the size of the new model.");
   report(`Creating model ${modelId}…`);
   await request("/models/transformer/initialize", { method: "POST", json: {
-    model_id: modelId, seed: Number($("transformerSeed").value),
+    model_id: modelId, seed: Number($("transformerSeed").value), ...chosen("train"),
     shape: Object.fromEntries(Object.entries(SHAPE_FIELDS).map(([key, id]) => [key, Number($(id).value)])),
   } });
   emit("modelschanged");

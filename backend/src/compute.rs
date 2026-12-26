@@ -10,6 +10,7 @@ use hmmly_compute_cuda::CudaRuntime;
 use hmmly_compute_wgpu::WgpuDevice;
 use hmmly_ml_audio::{
     codec::{EncodecDecoder, EncodecEncoder, SegmentDecoder, SegmentEncoder},
+    config::Precision,
     spectral::{self, Engine as _, Frames, Model},
 };
 use hmmly_ml_audio_cuda::{CudaEncodecDecoder, CudaEncodecEncoder, Matmul};
@@ -42,6 +43,9 @@ pub(crate) struct Offer {
     pub name: &'static str,
     pub reason: Option<String>,
     pub cards: Vec<Card>,
+    /// The library's report; the CPU has none.
+    #[serde(skip)]
+    pub caps: Option<BackendCaps>,
 }
 
 /// What a library's report says about `backend`.
@@ -64,6 +68,7 @@ fn offer(backend: Backend, caps: &BackendCaps) -> Offer {
                 usable: !device.dtypes.is_empty(),
             })
             .collect(),
+        caps: Some(caps.clone()),
     }
 }
 
@@ -85,7 +90,25 @@ fn cpu(enabled: bool) -> Offer {
         name: label(Backend::Cpu),
         reason: (!enabled).then(|| "Not switched on: the server sets ENABLE_CPU=1.".to_owned()),
         cards,
+        caps: None,
     }
+}
+
+/// The format a new Transformer model is made in for the chosen `cards` of
+/// `backend`: what `hmmly-ml` says they compute in, and float32 on the CPU.
+pub(crate) fn new_model_precision(
+    offers: &[Offer],
+    backend: Backend,
+    cards: &[u32],
+) -> Result<Precision> {
+    let caps = offers
+        .iter()
+        .find(|offer| offer.backend == backend)
+        .and_then(|offer| offer.caps.as_ref());
+    Ok(match caps {
+        Some(caps) => Precision::for_new_model(caps, cards)?,
+        None => Precision::Float32,
+    })
 }
 
 /// Every backend of this machine. It does not change while the server runs.
@@ -289,6 +312,7 @@ mod tests {
                     usable,
                 })
                 .collect(),
+            caps: None,
         }]
     }
 

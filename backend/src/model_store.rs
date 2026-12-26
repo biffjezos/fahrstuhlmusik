@@ -7,7 +7,7 @@ use crate::claims::{Claim, Lease};
 use anyhow::{anyhow, Context, Result};
 use hmmly_ml_audio::{
     artifact::{self, ModelInfo},
-    config::{GeneratorConfig, Precision},
+    config::GeneratorConfig,
     spectral::SAMPLE_RATE as SPECTRAL_SAMPLE_RATE,
 };
 use hmmly_ml_server::scope;
@@ -190,18 +190,12 @@ pub(crate) fn add_version(store: &dyn ArtifactStore, name: &str, bytes: &[u8]) -
     Ok(version)
 }
 
-/// Check a model file of any type completely: its size, its contents and that
-/// a Transformer holds float32 weights.
+/// Check a model file of any type completely: its size and its contents.
 fn checked(bytes: &[u8]) -> Result<ModelInfo> {
     if bytes.len() as u64 > MAX_MODEL_BYTES {
         return Err(anyhow!("The model file is too large."));
     }
-    let info = artifact::inspect(bytes).context("Not a model file of a known type.")?;
-    if matches!(&info, ModelInfo::Transformer { config, .. } if config.precision != Precision::Float32)
-    {
-        return Err(anyhow!("A Transformer model must hold float32 weights."));
-    }
-    Ok(info)
+    artifact::inspect(bytes).context("Not a model file of a known type.")
 }
 
 /// Check a model file and describe it.

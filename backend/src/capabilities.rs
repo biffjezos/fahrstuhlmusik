@@ -108,18 +108,6 @@ pub(crate) fn check_fits(card: &Card, config: &GeneratorConfig, work: Work) -> R
     Ok(())
 }
 
-/// Refuse a model that fits on no usable card of `cards`.
-pub(crate) fn check_fits_any(cards: &[Card], config: &GeneratorConfig, work: Work) -> Result<()> {
-    let mut refusal = Ok(());
-    for card in cards.iter().filter(|card| card.usable) {
-        refusal = check_fits(card, config, work);
-        if refusal.is_ok() {
-            break;
-        }
-    }
-    refusal
-}
-
 fn reported(offer: &Offer) -> ReportedBackend {
     ReportedBackend {
         backend: offer.backend,
@@ -190,8 +178,6 @@ mod tests {
         let large = example_config();
         assert!(check_fits(&card(8), &large, Work::Train).is_ok());
         assert!(check_fits(&card(4), &large, Work::Train).is_err());
-        assert!(check_fits_any(&[card(4), card(8)], &large, Work::Train).is_ok());
-        assert!(check_fits_any(&[card(4)], &large, Work::Train).is_err());
         let small = GeneratorConfig {
             layers: 4,
             hidden_size: 256,
@@ -202,6 +188,5 @@ mod tests {
             ..large.clone()
         };
         assert!(check_fits(&card(4), &small, Work::Train).is_ok());
-        assert!(check_fits_any(&[], &large, Work::Train).is_ok());
     }
 }
