@@ -23,18 +23,24 @@ export function webgpuUnavailable() {
 export function browserTokenizer(backend) {
   const worker = spawn();
   return {
-    async tokens(pcm, onSecond) {
+    // `signal` ends the worker and the tokenizing in it at once.
+    async tokens(pcm, onSecond, signal) {
       const bytes = await pcm.arrayBuffer();
       const listening = new AbortController();
       try {
         return await new Promise((resolve, reject) => {
-          const { signal } = listening;
-          worker.addEventListener("error", (event) => reject(new Error(failed(event))), { signal });
+          const stop = () => {
+            worker.terminate();
+            reject(new Error("Stopped. What is done is kept."));
+          };
+          if (signal?.aborted) return stop();
+          signal?.addEventListener("abort", stop, { signal: listening.signal });
+          worker.addEventListener("error", (event) => reject(new Error(failed(event))), { signal: listening.signal });
           worker.addEventListener("message", ({ data }) => {
             if (data.tokens) resolve({ tokens: new Blob([data.tokens]), token_version: data.version });
             else if (data.error) reject(new Error(data.error));
             else onSecond(data.segments);
-          }, { signal });
+          }, { signal: listening.signal });
           worker.postMessage({ backend, pcm: bytes }, [bytes]);
         });
       } finally {

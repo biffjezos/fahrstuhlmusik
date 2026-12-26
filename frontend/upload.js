@@ -7,7 +7,9 @@
 self.uploadDataset = async (job, tell) => {
   const send = (path, options) => self.serverRequest(job.backend, job.token, path, options);
   const megabytes = (bytes) => (bytes / 1048576).toFixed(1);
+  const checkStop = () => { if (self.uploadStopped) throw new Error("Stopped."); };
   for (const [index, { item_id }] of job.items.entries()) {
+    checkStop();
     const item = `/datasets/${encodeURIComponent(job.datasetId)}/items/${encodeURIComponent(item_id)}`;
     const position = `${index + 1}/${job.items.length}`;
     if ((await send(`${item}/availability`)).available) {
@@ -30,6 +32,7 @@ self.uploadDataset = async (job, tell) => {
     let offset = Number(session.offset || 0);
     let conflicts = 0;
     while (offset < blob.size) {
+      checkStop();
       const began = performance.now();
       const before = offset;
       try {

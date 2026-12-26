@@ -20,7 +20,8 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
 };
 
-pub const MAX_AUDIO_BYTES: u64 = 512 * 1024 * 1024;
+/// The largest upload `hmmly-audio` writes: its payload limit and header.
+pub const MAX_AUDIO_BYTES: u64 = hmmly_audio::pcm::MAX_PAYLOAD_BYTES + 32;
 pub const UPLOAD_CHUNK_BYTES: usize = 4 * 1024 * 1024;
 pub const UPLOAD_PROTOCOL_VERSION: u32 = 1;
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -716,7 +717,7 @@ pub async fn ingest(
         if total > MAX_AUDIO_BYTES {
             drop(file);
             let _ = fs::remove_file(&temp).await;
-            return Err(anyhow!("Audio upload exceeds the 512 MiB per-item limit."));
+            return Err(anyhow!("Audio upload exceeds the 2 GiB per-item limit."));
         }
         hasher.update(&chunk);
         if let Err(error) = file.write_all(&chunk).await {

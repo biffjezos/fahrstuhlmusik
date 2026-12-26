@@ -108,7 +108,7 @@ the manifest digest remains authoritative.
 
    The authenticated response contains `upload_version: 1`, an opaque
    `upload_id`, `chunk_size: 4194304` (4 MiB), `offset: 0`, and the
-   `max_bytes: 536870912` (512 MiB).
+   `max_bytes: 2147483680` (2 GiB and the upload header).
 
 2. Send each chunk as raw bytes:
 
@@ -141,7 +141,7 @@ the manifest digest remains authoritative.
 
 All endpoints require the configured bearer token. Upload session paths are
 validated identifiers, each session is serialized against concurrent chunk
-writes, and the same 512 MiB per-item ceiling applies. Session expiration and
+writes, and the same 2 GiB per-item ceiling applies. Session expiration and
 automated cleanup of abandoned sessions are not yet implemented; operators
 should account for retained staging disk usage.
 
