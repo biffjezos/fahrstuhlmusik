@@ -457,29 +457,41 @@ fn read_manifest_file(root: &Path, dataset_id: &str) -> Result<DatasetManifest> 
 /// holds the dataset lock for writing. Says whether it is gone.
 pub fn remove_undeclared_audio(root: &Path, sha256: &str) -> Result<bool> {
     let digest = digest_key(sha256)?;
-    let manifests = root.join("manifests");
-    if manifests.try_exists()? {
-        for entry in std::fs::read_dir(manifests)? {
-            let entry = entry?;
-            if !entry.file_type()?.is_file() {
-                continue;
-            }
-            // A manifest that cannot be read may declare it, so nothing is removed.
-            let stored: DatasetManifest = serde_json::from_slice(&std::fs::read(entry.path())?)?;
-            if stored
-                .items
-                .iter()
-                .any(|item| item.audio_sha256.eq_ignore_ascii_case(&digest))
-            {
-                return Ok(false);
-            }
-        }
+    let declared = stored_manifests(root)?.iter().any(|(_, stored)| {
+        stored
+            .items
+            .iter()
+            .any(|item| item.audio_sha256.eq_ignore_ascii_case(&digest))
+    });
+    if declared {
+        return Ok(false);
     }
     remove_uploads(root, &digest)?;
     match std::fs::remove_file(root.join(object_key(&digest))) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
         _ => Ok(true),
     }
+}
+
+/// Every stored manifest with its file's name. A manifest that cannot be read
+/// is an error: it may declare audio that would otherwise be removed.
+fn stored_manifests(root: &Path) -> Result<Vec<(String, DatasetManifest)>> {
+    let directory = root.join("manifests");
+    let mut manifests = Vec::new();
+    if !directory.try_exists()? {
+        return Ok(manifests);
+    }
+    for entry in std::fs::read_dir(directory)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        manifests.push((
+            entry.file_name().to_string_lossy().into_owned(),
+            serde_json::from_slice(&std::fs::read(entry.path())?)?,
+        ));
+    }
+    Ok(manifests)
 }
 
 fn remove_uploads(root: &Path, digest: &str) -> Result<()> {
@@ -503,22 +515,8 @@ pub fn remove_unshared_sources(root: &Path, manifest: &DatasetManifest) -> Resul
         .collect();
     let own_file = format!("{}.json", manifest.dataset_id);
     let mut kept = std::collections::HashSet::new();
-    for entry in std::fs::read_dir(root.join("manifests"))? {
-        let entry = entry?;
-        if !entry.file_type()?.is_file() {
-            continue;
-        }
-        let own = entry.file_name().to_string_lossy() == own_file;
-        // A manifest that cannot be read may share audio, so nothing is removed.
-        let stored: DatasetManifest = std::fs::read(entry.path())
-            .map_err(anyhow::Error::from)
-            .and_then(|bytes| Ok(serde_json::from_slice(&bytes)?))
-            .map_err(|error| {
-                anyhow!(
-                    "Cannot read {}; no audio was removed: {error}",
-                    entry.path().display()
-                )
-            })?;
+    for (file, stored) in stored_manifests(root)? {
+        let own = file == own_file;
         for item in &stored.items {
             if !(own && covered.contains(&(item.item_id.as_str(), digest(item)))) {
                 kept.insert(digest(item));
