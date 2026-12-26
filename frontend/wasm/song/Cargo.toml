@@ -10,7 +10,11 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 fahrstuhlmusik-song = { path = "../../../crates/song" }
 hmmly-audio = { git = "https://github.com/biffjezos/hmmly-media", rev = "8ddced3e99316275cd0769789a7a2df47f9dcf26" }
+hmmly-compute = { git = "https://github.com/biffjezos/hmmly-ml", rev = "96c38e064a134dd51ae861c3c18d9c8a62ff4a9a" }
+hmmly-compute-wgpu = { git = "https://github.com/biffjezos/hmmly-ml", rev = "96c38e064a134dd51ae861c3c18d9c8a62ff4a9a" }
+hmmly-ml-audio-wgpu = { git = "https://github.com/biffjezos/hmmly-ml", rev = "96c38e064a134dd51ae861c3c18d9c8a62ff4a9a" }
 hmmly-ml-audio = { git = "https://github.com/biffjezos/hmmly-ml", rev = "96c38e064a134dd51ae861c3c18d9c8a62ff4a9a" }
+anyhow = "1"
 js-sys = "0.3"
 serde_json = "1"
 wasm-bindgen = "0.2"
