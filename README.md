@@ -41,7 +41,7 @@ Every NVIDIA card class, from Pascal on, runs matrix, attention and loss kernels
 
 ## Tokenizing
 
-The Transformer trains on EnCodec tokens. **Recordings → Tokenize** says where they are made: on the training server, which takes the audio, or in this browser on the CPU or through WebGPU, which sends only the token files (`PUT /datasets/<dataset>/items/<item>/tokens`). In the browser it downloads the EnCodec weights (76 MB) once, and the CPU is slow. The Spectral model reads the audio in the browser either way.
+The Transformer trains on EnCodec tokens. **Recordings → Tokenize** says where they are made: on the training server, which takes your original files or the audio decoded in the browser, or in this browser on the CPU or through WebGPU, which sends only the token files (`PUT /datasets/<dataset>/items/<item>/tokens`). In the browser it downloads the EnCodec weights (76 MB) once, and the CPU is slow. The server reads WAV, FLAC, MP3 and Ogg Vorbis; with original files chosen, a recording in another format (M4A, MP4) is sent decoded and named on the page. The Spectral model reads the audio in the browser either way.
 
 ## Model size
 
