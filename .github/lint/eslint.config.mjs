@@ -13,5 +13,6 @@ const rules = {
 export default [
   { files: ["frontend/*.js"], languageOptions: { ecmaVersion: 2024, sourceType: "module", globals: globals.browser }, rules },
   { files: ["frontend/trainers.js"], languageOptions: { sourceType: "script" } },
+  { files: ["frontend/api.js", "frontend/upload.js"], languageOptions: { sourceType: "script", globals: globals.serviceworker } },
   { files: ["frontend/sw.js"], languageOptions: { sourceType: "script", globals: globals.serviceworker } },
 ];
