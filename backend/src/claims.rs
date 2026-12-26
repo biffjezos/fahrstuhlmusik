@@ -169,7 +169,7 @@ mod tests {
 
     #[test]
     fn generating_pauses_a_card_in_use_and_holds_off_new_work() {
-        // A number no other test claims.
+        let _serial = GPU_TESTS.lock().unwrap();
         let training = Lease::acquire([Claim::on(Backend::Cuda, 7)]).unwrap();
         let song = Lease::acquire([Claim::generating(Backend::Cuda, 7)]).unwrap();
         assert!(generating_on(&Claim::on(Backend::Cuda, 7)));
