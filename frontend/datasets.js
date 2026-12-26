@@ -9,12 +9,12 @@ const STORE = "workspace";
 
 let items = [];
 let uploadComplete = false;
-let uploadQueue = null;
+let uploading = false;
+// The recording whose upload was broken off, so that it can go on there.
+let resume = null;
 const loaded = init();
 // Recordings are read one after the other, in the order they were chosen.
 let reading = Promise.resolve();
-// Who waits for the background upload to end.
-let waiting = [];
 
 const report = (message, bad = false) => status("datasetStatus", message, bad);
 const worker = "serviceWorker" in navigator
@@ -44,13 +44,10 @@ async function write() {
   const db = await database();
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(STORE, "readwrite");
-    const store = transaction.objectStore(STORE);
-    const get = store.get("current");
-    get.onsuccess = () => store.put({
+    transaction.objectStore(STORE).put({
       items,
       uploadComplete,
-      // The service worker records the upload's progress in the stored queue.
-      uploadQueue: uploadQueue && (get.result?.uploadQueue || uploadQueue),
+      resume,
       manifest: $("datasetManifestEditor").value,
       datasetId: $("transformerDatasetId").value,
       description: $("datasetDescription").value,
@@ -71,7 +68,9 @@ async function restore() {
   const state = await stored();
   items = (state.items || []).map((item) => ({ ...item, state: item.payload ? item.state || "PROCESSED" : "ADDED" }));
   uploadComplete = !!state.uploadComplete;
-  uploadQueue = state.uploadQueue || null;
+  resume = state.resume || null;
+  // Written by an earlier version with the server token in it.
+  if (state.uploadQueue) persist();
   $("datasetManifestEditor").value = state.manifest || "";
   $("transformerDatasetId").value = state.datasetId || "";
   if (state.description) $("datasetDescription").value = state.description;
@@ -113,7 +112,7 @@ function renderFiles() {
       ? ` · ${item.duration_seconds.toFixed(1)} s · ${item.sample_rate} Hz · ${item.channels} ch · ${formatBytes(item.payload.size)}`
       : "";
     const remove = button("Remove", () => removeItem(item.item_id));
-    remove.disabled = !!uploadQueue;
+    remove.disabled = uploading;
     return element("div", { className: "dataset-file-row" }, [
       element("div", {}, [
         element("strong", { textContent: item.original_filename }),
@@ -124,7 +123,7 @@ function renderFiles() {
     ]);
   }));
   for (const id of ["datasetManifestEditor", "datasetDescription", "datasetRightsBasis", "datasetRightsConfirmed", "datasetAutoSplits"]) {
-    $(id).disabled = !!uploadQueue;
+    $(id).disabled = uploading;
   }
   emit("datasetschanged", items.length);
 }
@@ -267,97 +266,76 @@ $("datasetAudioFiles").addEventListener("change", async (event) => {
   reading = reading.then(read).catch((error) => report(`Could not read the recordings: ${error.message}`, true));
 });
 
-async function uploadAudioChunked(datasetId, item, blob, fileIndex, totalFiles) {
-  const itemPath = `/datasets/${encodeURIComponent(datasetId)}/items/${encodeURIComponent(item.item_id)}`;
-  const availability = await request(`${itemPath}/availability`);
-  if (availability.available) {
-    item.state = "REUSED";
+// What the upload says while it runs.
+function uploadEvent(event) {
+  const item = items.find((entry) => entry.item_id === event.item_id);
+  if (item && event.state) {
+    item.state = event.state;
     renderFiles();
-    await persist();
-    report(`Already on server · reused ${item.original_filename} · no upload needed.`);
-    return;
   }
-  const session = await request(`${itemPath}/uploads`, {method:"POST"});
-  if (blob.size > session.max_bytes) throw new Error(`${item.item_id} exceeds the server's ${formatBytes(session.max_bytes)} per-file upload limit.`);
-  const uploadPath = `${itemPath}/uploads/${encodeURIComponent(session.upload_id)}`;
-  let offset = Number(session.offset || 0), retries = 0;
-  let lastOffset = offset, lastSampleAt = performance.now();
-  item.state = "UPLOADING";
-  renderFiles();
-  while (offset < blob.size) {
-    const end = Math.min(offset + session.chunk_size, blob.size);
-    const chunk = blob.slice(offset, end);
-    const headers = new Headers({"Content-Type":"application/octet-stream","Upload-Offset":String(offset)});
-    try {
-      const progress = await request(`${uploadPath}/chunks`, {method:"PUT",headers,body:chunk});
-      offset = Number(progress.offset);
-      retries = 0;
-    } catch (error) {
-      const expected = String(error.message).match(/(?:expects?|expected) byte\s+(\d+)/i);
-      if (!String(error.message).startsWith("409") || retries++ >= 3) throw error;
-      if (expected) offset = Number(expected[1]);
+  if (event.resume) resume = { backend: connection().base, ...event.resume };
+  if (event.message) report(event.message);
+  if (event.resume || event.state) persist();
+}
+
+// Run the job in the service worker. A browser may stop a worker that works for
+// long; it is then asked again and goes on where the upload stands.
+function inWorker(active, job) {
+  return new Promise((resolve, reject) => {
+    let watch;
+    const post = (message, heard) => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = ({ data }) => heard(data);
+      active.postMessage(message, [channel.port2]);
+    };
+    const end = (error) => {
+      clearInterval(watch);
+      if (error) reject(new Error(error));
+      else resolve();
+    };
+    const start = () => post({ type: "UPLOAD", job }, (event) => {
+      if (event.done) end();
+      else if (event.error) end(event.error);
       else {
-        const current = await request(uploadPath);
-        offset = Number(current.offset || 0);
+        job.resume = event.resume || job.resume;
+        uploadEvent(event);
       }
-      if (!Number.isFinite(offset) || offset < 0 || offset > blob.size) throw error;
-      continue;
-    }
-    const confirmed = await request(uploadPath);
-    const confirmedOffset = Number(confirmed.offset);
-    if (!Number.isFinite(confirmedOffset) || confirmedOffset < 0 || confirmedOffset > blob.size) throw new Error(`The server returned an invalid upload offset for ${item.item_id}.`);
-    offset = confirmedOffset;
-    const now = performance.now();
-    const elapsed = Math.max(0.001, (now - lastSampleAt) / 1000);
-    const speed = Math.max(0, offset - lastOffset) / elapsed;
-    const rate = speed >= 1024 * 1024 ? `${(speed / (1024 * 1024)).toFixed(2)} MB/s` : `${(speed / 1024).toFixed(1)} kB/s`;
-    lastOffset = offset; lastSampleAt = now;
-    report(`Uploading ${fileIndex + 1}/${totalFiles} · ${item.original_filename} · ${formatBytes(offset)} / ${formatBytes(blob.size)} · ${rate}`);
-  }
-  await request(`${uploadPath}/complete`, {method:"POST"});
-  item.state = "UPLOADED";
+    });
+    start();
+    watch = setInterval(() => post({ type: "ALIVE" }, ({ running }) => {
+      if (!running) start();
+    }), 15000);
+  });
+}
+
+// The token is only handed on in memory: to the service worker, which goes on
+// when the page is left, or to the upload run here.
+async function transfer(manifest) {
+  const { base, token } = connection();
+  const job = {
+    backend: base,
+    token,
+    datasetId: manifest.dataset_id,
+    items: manifest.items.map(({ item_id }) => ({ item_id })),
+    recordings: new Map(items.map((item) => [item.item_id, item.payload])),
+    resume: resume?.backend === base ? resume : null,
+  };
+  const active = await worker && (await navigator.serviceWorker.ready).active;
+  uploading = true;
   renderFiles();
-  await persist();
-}
-
-function finishUpload(error) {
-  for (const { resolve, reject } of waiting.splice(0)) {
-    if (error) reject(error);
-    else resolve();
+  try {
+    if (active) await inWorker(active, job);
+    else await self.uploadDataset(job, uploadEvent);
+  } finally {
+    uploading = false;
+    renderFiles();
   }
-}
-
-function uploaded() {
   uploadComplete = true;
-  uploadQueue = null;
+  resume = null;
   for (const item of items) item.state = "UPLOADED";
   renderFiles();
-  finishUpload();
-  return persist();
-}
-
-navigator.serviceWorker?.addEventListener("message", async (event) => {
-  if (event.data?.type !== "DATASET_UPLOAD_STATUS") return;
-  await restored;
-  report(event.data.message, !!event.data.bad);
-  if (event.data.bad) finishUpload(new Error(event.data.message));
-  else if (String(event.data.message).startsWith("Dataset ready")) await uploaded();
-});
-
-// Hand the queue to the service worker, which goes on when the page is closed,
-// and wait for it. False without a usable service worker.
-async function uploadInBackground() {
-  if (!worker) return false;
-  let registration = await worker;
-  if (!registration?.active) registration = await navigator.serviceWorker.ready;
-  if (!registration?.active) return false;
-  const done = new Promise((resolve, reject) => waiting.push({ resolve, reject }));
-  if (registration.sync) await registration.sync.register("fahrstuhlmusik-dataset-upload").catch(() => {});
-  const state = await stored();
-  if (state.uploadComplete && !state.uploadQueue) await uploaded();
-  else registration.active.postMessage({ type: "START_DATASET_UPLOAD" });
-  await done;
-  return true;
+  report(`Dataset ready · ${job.items.length} audio file(s) uploaded or reused and SHA-256 verified.`);
+  await persist();
 }
 
 // Whether the server still holds every recording of this dataset.
@@ -366,7 +344,7 @@ async function onServer(datasetId) {
     const state = await request(`/datasets/${encodeURIComponent(datasetId)}/status`);
     return state.missing_count === 0 && state.item_count === items.length;
   } catch (error) {
-    if (error.message.startsWith("404")) return false;
+    if (error.status === 404) return false;
     throw error;
   }
 }
@@ -400,17 +378,7 @@ async function upload() {
     .map((item) => ({ item_id: item.item_id, filename: item.metadata.source_filename, kind: "track" }));
   if (names.length) await request(`${path}/metadata/parse-filenames`, { method: "POST", json: { items: names } });
   report("Uploading…");
-  const { base, token } = connection();
-  uploadQueue = { backend: base, token, manifest, nextIndex: 0, uploadId: null, offset: 0, status: "pending" };
-  renderFiles();
-  await persist();
-  if (await uploadInBackground()) return;
-  uploadQueue = null;
-  for (const [index, entry] of manifest.items.entries()) {
-    const source = items.find((item) => item.item_id === entry.item_id);
-    await uploadAudioChunked(manifest.dataset_id, entry, source.payload, index, manifest.items.length);
-  }
-  await uploaded();
+  await transfer(manifest);
 }
 
 // The ID of a dataset the server holds completely, uploading what is missing.
@@ -426,11 +394,7 @@ export async function ensureDataset() {
   const unread = items.filter((item) => !item.payload);
   if (unread.length) throw new Error(`Remove what could not be read, or choose it again: ${unread.map((item) => item.original_filename).join(", ")}`);
   if (!$("datasetRightsConfirmed").checked) throw new Error("Confirm that you have permission to train on these recordings.");
-  const { base, token } = connection();
-  if (uploadQueue && (uploadQueue.backend !== base || uploadQueue.token !== token)) uploadQueue = null;
-  if (uploadQueue) {
-    await uploadInBackground();
-  } else if (!uploadComplete || !await onServer(datasetId)) {
+  if (!uploadComplete || !await onServer(datasetId)) {
     await upload();
   }
   return $("transformerDatasetId").value;
@@ -449,7 +413,7 @@ $("deleteDataset").addEventListener("click", async () => {
   if (!confirm(`Delete dataset "${id}" from the server? Its recordings, tokens and training examples cannot be restored. Trained models and the files in this browser are kept.`)) return;
   try {
     await request(`/datasets/${encodeURIComponent(id)}`, { method: "DELETE" });
-    uploadQueue = null;
+    resume = null;
     changed();
     renderFiles();
     await persist();

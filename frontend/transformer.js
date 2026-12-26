@@ -151,7 +151,7 @@ async function follow() {
     if (ACTIVE.includes(result.state)) timer = setTimeout(follow, 2500);
   } catch (error) {
     if (current !== watch) return;
-    if (error.message.startsWith("404")) {
+    if (error.status === 404) {
       // This server does not know the job.
       localStorage.removeItem(JOB_KEY);
       return show(null);
