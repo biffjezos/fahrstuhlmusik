@@ -330,6 +330,8 @@ mod tests {
             context_frames: 32,
             chunk_frames: 8,
             memory_tokens: 2,
+            // Half precision, as a new model on an Ampere card gets.
+            precision: hmmly_ml_audio::config::Precision::Bfloat16,
             ..crate::capabilities::example_config()
         };
         // A model the app initialized, as a job finds it.

@@ -27,7 +27,7 @@ use hmmly_dataset::DatasetManifest;
 use hmmly_ml_audio::train::{self, CpuTrainer, Data, RunEnd, TrainEngine};
 use hmmly_ml_audio::{
     artifact::MusicTransformer,
-    config::{GeneratorConfig, Precision, Shape},
+    config::{GeneratorConfig, Shape},
 };
 use hmmly_ml_audio_cuda::{CudaTrainer, Matmul};
 use hmmly_ml_audio_wgpu::WgpuTrainer;
@@ -139,6 +139,9 @@ struct InitializeRequest {
     model_id: String,
     seed: u64,
     shape: Shape,
+    /// What will train it, as the training request names it.
+    backend: Backend,
+    cards: Vec<u32>,
 }
 
 async fn initialize(
@@ -149,7 +152,16 @@ async fn initialize(
     let Ok(id) = model_store::model_id(&request.model_id) else {
         return invalid_id();
     };
-    let config = GeneratorConfig::new(request.shape, Precision::Float32);
+    let chosen = match compute::chosen(compute::offers(), request.backend, &request.cards) {
+        Ok(chosen) => chosen,
+        Err(message) => return compute::invalid(message),
+    };
+    let precision =
+        match compute::new_model_precision(compute::offers(), request.backend, &request.cards) {
+            Ok(precision) => precision,
+            Err(error) => return compute::invalid(format!("{error:#}")),
+        };
+    let config = GeneratorConfig::new(request.shape, precision);
     let store = s.jobs.artifacts();
     let lease = match Lease::acquire([Claim::Model(request.model_id.clone())]) {
         Ok(lease) => lease,
@@ -175,11 +187,9 @@ async fn initialize(
     let result = tokio::task::spawn_blocking(move || {
         let _lease = lease;
         let parameter_count = config.parameter_count()?;
-        let cards: Vec<_> = compute::offers()
-            .iter()
-            .flat_map(|offer| offer.cards.clone())
-            .collect();
-        capabilities::check_fits_any(&cards, &config, Work::Train)?;
+        for card in &chosen {
+            capabilities::check_fits(card, &config, Work::Train)?;
+        }
         let mut bytes = Vec::new();
         MusicTransformer::initialize(&request.model_id, config.clone(), request.seed)?
             .save(&mut bytes)?;

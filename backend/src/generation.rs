@@ -453,6 +453,8 @@ mod tests {
             context_frames: 300,
             chunk_frames: 100,
             memory_tokens: 8,
+            // What a model made for a Turing card holds; the CPU runs it too.
+            precision: hmmly_ml_audio::config::Precision::Float16,
             ..crate::capabilities::example_config()
         };
         let weights = crate::model_store::tests::model_file("tiny", config, 3).unwrap();
