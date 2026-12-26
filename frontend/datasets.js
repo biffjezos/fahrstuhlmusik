@@ -1,6 +1,7 @@
 // The recordings: read them in the browser, keep them between visits and upload
 // them to the server.
 import init, * as library from "./pkg/audio_preprocessor.js";
+import { browserTokens, webgpuUnavailable } from "./browser-song.js?v=dev";
 import { connection, request } from "./http.js?v=dev";
 import { $, button, element, emit, on, sha256Hex, status } from "./ui.js?v=dev";
 
@@ -86,6 +87,13 @@ async function restore() {
   ]);
   items = recordings.sort((a, b) => a.added - b.added)
     .map((item) => ({ ...item, state: item.payload ? "PROCESSED" : "ADDED" }));
+  // A record of the earlier layout still holds audio and upload state that
+  // nothing reads: it is written over once.
+  if (state.items || state.uploadQueue) {
+    delete state.items;
+    delete state.uploadQueue;
+    await transact("readwrite", (store) => [store.put(state, "current")]);
+  }
   uploadComplete = !!state.uploadComplete;
   resume = state.resume || null;
   $("datasetManifestEditor").value = state.manifest || "";
@@ -424,8 +432,59 @@ async function upload() {
   $("datasetManifestEditor").value = JSON.stringify(manifest, null, 2);
   report("Checking the manifest…");
   await request("/datasets/validate", { method: "POST", json: manifest });
-  report("Uploading…");
-  await transfer(manifest);
+  const backend = $("datasetTokenizer").value;
+  if (!backend) throw new Error("Choose on the Recordings tab where the recordings are tokenized.");
+  if (backend === "server") {
+    report("Uploading…");
+    await transfer(manifest);
+  } else {
+    await transferTokens(manifest, backend);
+  }
+}
+
+// The server gets token files made here instead of the audio.
+async function transferTokens(manifest, backend) {
+  uploading = true;
+  emit("busy", { source: "upload", running: true });
+  renderFiles();
+  try {
+    let done = 0;
+    for (const entry of manifest.items) {
+      const item = items.find((candidate) => candidate.item_id === entry.item_id);
+      const name = `${++done} of ${manifest.items.length}: ${item.original_filename}`;
+      if (!item.tokens) {
+        // The encoder takes the audio in steps of just under a second.
+        const seconds = Math.ceil(item.duration_seconds / 0.99);
+        report(`Tokenizing ${name}…`);
+        Object.assign(item, await browserTokens(backend, item.payload,
+          (second) => report(`Tokenizing ${name} · ${second}/${seconds} s…`)));
+        await persistItem(item);
+      }
+      report(`Sending the tokens of ${name}…`);
+      await request(`/datasets/${encodeURIComponent(manifest.dataset_id)}/items/${encodeURIComponent(entry.item_id)}/tokens`, {
+        method: "PUT",
+        headers: { "Source-Sha256": entry.audio_sha256, "Input-Version": item.token_version },
+        body: item.tokens,
+      }).catch(async (error) => {
+        // Tokens of an older build of the page are made again next time.
+        if (error.status === 409) {
+          delete item.tokens;
+          await persistItem(item);
+        }
+        throw error;
+      });
+    }
+  } finally {
+    emit("busy", { source: "upload", running: false });
+    uploading = false;
+    renderFiles();
+  }
+  uploadComplete = true;
+  resume = null;
+  for (const item of items) item.state = "UPLOADED";
+  renderFiles();
+  report(`Dataset ready · the tokens of ${manifest.items.length} recording(s) are on the server.`);
+  await persist();
 }
 
 // The ID of a dataset the server holds completely, uploading what is missing.
@@ -479,6 +538,14 @@ $("deleteDataset").addEventListener("click", async () => {
   } catch (error) {
     report(error.message, true);
   }
+});
+
+webgpuUnavailable().then((reason) => {
+  if (!reason) return;
+  const option = $("datasetTokenizer").querySelector('[value="webgpu"]');
+  option.disabled = true;
+  option.textContent += ` (${reason})`;
+  if (option.selected) $("datasetTokenizer").value = "";
 });
 
 on("viewshown", (view) => {

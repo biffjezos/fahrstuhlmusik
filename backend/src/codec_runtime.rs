@@ -5,10 +5,13 @@ use crate::{
     audio_decode::decode_to_float_wav,
     codec_training_data::TokenizedItemRef,
     compute::{Backend, Device},
+    dataset_ingest::temporary_path,
     digest,
 };
 use anyhow::{anyhow, Context, Result};
-use hmmly_dataset::DatasetManifest;
+use hmmly_audio::encodec::SAMPLE_RATE;
+use hmmly_codec_tokens::{TokenFile, CODEBOOKS, MAX_FRAMES, MAX_HEADER_BYTES};
+use hmmly_dataset::{DatasetItem, DatasetManifest};
 use hmmly_ml_audio::codec::{EncodecEncoder, SegmentEncoder, Tokenization, INPUT_VERSION};
 use serde::Serialize;
 use std::cell::OnceCell;
@@ -105,10 +108,30 @@ fn tokenize_item(
         }
     };
 
-    let token_digest = match digest::sha256_file(&temporary) {
+    publish(
+        root,
+        dataset_id,
+        item_id,
+        source_digest,
+        &temporary,
+        encoded,
+    )
+}
+
+/// Move a finished token file to its content-addressed place and describe it.
+/// The temporary file is gone afterwards, whatever happens.
+fn publish(
+    root: &Path,
+    dataset_id: &str,
+    item_id: &str,
+    source_digest: &str,
+    temporary: &Path,
+    encoded: Encoded,
+) -> Result<TokenizedAudioReceipt> {
+    let token_digest = match digest::sha256_file(temporary) {
         Ok(value) => value,
         Err(error) => {
-            let _ = fs::remove_file(&temporary);
+            let _ = fs::remove_file(temporary);
             return Err(error);
         }
     };
@@ -123,14 +146,14 @@ fn tokenize_item(
         fs::create_dir_all(parent)?;
     }
     if destination.exists() {
-        fs::remove_file(&temporary)?;
-    } else if let Err(error) = fs::rename(&temporary, &destination) {
-        let _ = fs::remove_file(&temporary);
+        fs::remove_file(temporary)?;
+    } else if let Err(error) = fs::rename(temporary, &destination) {
+        let _ = fs::remove_file(temporary);
         return Err(error.into());
     }
     let bytes = fs::metadata(&destination)?.len();
 
-    Ok(TokenizedAudioReceipt {
+    let receipt = TokenizedAudioReceipt {
         item_id: item_id.to_owned(),
         source_sha256: source_digest.to_owned(),
         preprocessing_version: INPUT_VERSION.to_owned(),
@@ -140,7 +163,80 @@ fn tokenize_item(
         token_sha256: token_digest,
         token_object_key: object_key,
         bytes,
-    })
+    };
+    write_receipt(root, dataset_id, &receipt)?;
+    Ok(receipt)
+}
+
+/// Replace an item's receipt at once: two requests may write it, and a reader
+/// finds either one whole.
+fn write_receipt(root: &Path, dataset_id: &str, receipt: &TokenizedAudioReceipt) -> Result<()> {
+    let receipts = receipts_dir(root, dataset_id);
+    fs::create_dir_all(&receipts)?;
+    let temporary = temporary_path(&receipts);
+    let written = fs::write(&temporary, serde_json::to_vec(receipt)?).and_then(|()| {
+        fs::rename(
+            &temporary,
+            receipts.join(format!("{}.json", receipt.item_id)),
+        )
+    });
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    Ok(written?)
+}
+
+/// The largest token file there is: every frame, and the longest header.
+pub const MAX_TOKEN_FILE_BYTES: usize = MAX_HEADER_BYTES + MAX_FRAMES * CODEBOOKS * 2 + 12;
+
+fn receipts_dir(root: &Path, dataset_id: &str) -> PathBuf {
+    root.join("codec-tokens").join(dataset_id).join("receipts")
+}
+
+/// Keep a token file made elsewhere for the manifest item it belongs to, where
+/// training finds it. It is read whole first, and its length has to be that of
+/// the item.
+pub fn store_tokens(
+    root: &Path,
+    dataset_id: &str,
+    item: &DatasetItem,
+    bytes: &[u8],
+) -> Result<TokenizedAudioReceipt> {
+    let file = TokenFile::read(bytes)?;
+    let milliseconds = file.sample_count / u64::from(SAMPLE_RATE / 1000);
+    if milliseconds.abs_diff(item.duration_ms) > 100 {
+        return Err(anyhow!(
+            "The tokens are for {milliseconds} ms of audio, the manifest declares {} ms.",
+            item.duration_ms
+        ));
+    }
+    let staging = root.join("codec-staging");
+    fs::create_dir_all(&staging)?;
+    let nonce = WORKER_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temporary = staging.join(format!("upload-{}-{nonce}.fsc", std::process::id()));
+    if let Err(error) = fs::write(&temporary, bytes) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error.into());
+    }
+    let encoded = Encoded {
+        segment_count: file.segments.len(),
+        token_frame_count: file.segments.iter().map(|s| s.frames.len() as u64).sum(),
+        audio_sample_count: file.sample_count,
+    };
+    publish(
+        root,
+        dataset_id,
+        &item.item_id,
+        &item.audio_sha256,
+        &temporary,
+        encoded,
+    )
+}
+
+/// Whether training would find usable tokens for `item`.
+pub fn has_tokens(root: &Path, dataset_id: &str, item: &DatasetItem) -> bool {
+    let receipt = receipts_dir(root, dataset_id).join(format!("{}.json", item.item_id));
+    stored_tokens(root, &receipt, &item.audio_sha256.to_ascii_lowercase()).is_some()
 }
 
 /// Ensure every manifest item has stored EnCodec tokens and return references
@@ -156,11 +252,7 @@ pub fn tokenize_dataset(
     manifest
         .validate()
         .map_err(|error| anyhow!("Invalid dataset manifest: {error}"))?;
-    let receipts = root
-        .join("codec-tokens")
-        .join(&manifest.dataset_id)
-        .join("receipts");
-    fs::create_dir_all(&receipts)?;
+    let receipts = receipts_dir(root, &manifest.dataset_id);
     let mut items = Vec::with_capacity(manifest.items.len());
     // Loaded for the first item that has no stored tokens.
     let (host, device) = (OnceCell::new(), OnceCell::new());
@@ -217,7 +309,6 @@ pub fn tokenize_dataset(
         })();
         let _ = fs::remove_file(&decoded_path);
         let receipt = result?;
-        fs::write(&receipt_path, serde_json::to_vec(&receipt)?)?;
         items.push(TokenizedItemRef {
             item_id: receipt.item_id,
             source_sha256: receipt.source_sha256,
@@ -252,7 +343,6 @@ fn stored_tokens(root: &Path, receipt: &Path, source_digest: &str) -> Option<Tok
 mod tests {
     use super::*;
     use hmmly_audio::Planar;
-    use hmmly_codec_tokens::TokenFile;
     use hmmly_compute::ComputeError;
     use hmmly_ml_audio::{codec::DeviceCodecError, model::Frame};
 

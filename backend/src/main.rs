@@ -150,6 +150,8 @@ async fn main() -> Result<()> {
             axum::http::header::CONTENT_TYPE,
             axum::http::header::AUTHORIZATION,
             axum::http::HeaderName::from_static("upload-offset"),
+            axum::http::HeaderName::from_static("source-sha256"),
+            axum::http::HeaderName::from_static("input-version"),
         ]);
 
     let app = api(Arc::new(token), &state.jobs, proxies)?

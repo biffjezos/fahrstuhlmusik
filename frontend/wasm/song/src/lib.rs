@@ -1,19 +1,22 @@
-//! Generation in the browser, on its CPU or through WebGPU, with the model and
-//! `EnCodec` code of `hmmly-ml`. The person names the backend; neither stands
+//! Generation and tokenizing in the browser, on its CPU or through WebGPU, with
+//! the model and `EnCodec` code of `hmmly-ml`. The person names the backend; neither stands
 //! in for the other.
 use fahrstuhlmusik_song::{
     render, spectral_wav, stereo, wav_bytes, Report, CODEC_URL, DEFAULT_TOP_K,
 };
+use hmmly_audio::pcm;
 use hmmly_compute::Role;
 use hmmly_compute_wgpu::WgpuDevice;
 use hmmly_ml_audio::{
     artifact,
-    codec::{EncodecDecoder, SegmentDecoder},
+    codec::{
+        EncodecDecoder, EncodecEncoder, SegmentDecoder, SegmentEncoder, Tokenization, INPUT_VERSION,
+    },
     generate::{CpuEngine, Engine, GenerateOptions},
     model::Frame,
     spectral::{self, Engine as _, Model},
 };
-use hmmly_ml_audio_wgpu::{SpectralEngine, WgpuEncodecDecoder, WgpuEngine};
+use hmmly_ml_audio_wgpu::{SpectralEngine, WgpuEncodecDecoder, WgpuEncodecEncoder, WgpuEngine};
 use std::{ops::ControlFlow, sync::atomic::AtomicBool, time::Duration};
 use wasm_bindgen::prelude::*;
 
@@ -33,7 +36,7 @@ async fn open(backend: &str) -> Result<Backend, JsError> {
         "webgpu" => Ok(Backend::Webgpu(Box::new(
             WgpuDevice::request(0).await.map_err(error)?,
         ))),
-        _ => Err(error("Choose what generates: CPU or WebGPU.")),
+        _ => Err(error("Choose what computes: CPU or WebGPU.")),
     }
 }
 
@@ -50,6 +53,63 @@ pub async fn webgpu_unavailable() -> Option<String> {
 #[wasm_bindgen]
 pub fn codec_url() -> String {
     CODEC_URL.to_owned()
+}
+
+/// How audio reaches the encoder; the server takes only tokens of its own.
+#[wasm_bindgen]
+pub fn input_version() -> String {
+    INPUT_VERSION.to_owned()
+}
+
+/// Tokenize the audio of an upload file with `encoder`, a second at a time.
+async fn tokens(
+    encoder: impl SegmentEncoder,
+    pcm: &[u8],
+    progress: &js_sys::Function,
+) -> Result<Vec<u8>, JsError> {
+    let mut reader = pcm::Reader::new(pcm).map_err(error)?;
+    let mut run =
+        Tokenization::new(encoder, reader.sample_rate(), reader.channels()).map_err(error)?;
+    let mut told = |segments: usize| {
+        // A page that stops listening ends the work.
+        progress
+            .call1(&JsValue::NULL, &JsValue::from(segments as u32))
+            .is_ok()
+    };
+    while let Some(piece) = reader.next_chunk().map_err(error)? {
+        run.push(&piece, &mut told).await.map_err(error)?;
+    }
+    let mut file = Vec::new();
+    run.finish(told)
+        .await
+        .map_err(error)?
+        .write(&mut file)
+        .map_err(error)?;
+    Ok(file)
+}
+
+/// The token file of a recording's upload file, made on `backend`.
+/// `progress(segments)` is called before each second of audio. The CPU does
+/// not yield while it works, so run it in a worker.
+#[wasm_bindgen]
+pub async fn tokenize(
+    backend: String,
+    pcm: Vec<u8>,
+    codec: Vec<u8>,
+    progress: js_sys::Function,
+) -> Result<Vec<u8>, JsError> {
+    // The page drops its stored copy when it sees this prefix.
+    let encoder = EncodecEncoder::load(codec.as_slice())
+        .map_err(|cause| error(format!("EnCodec weights: {cause}")))?;
+    match open(&backend).await? {
+        Backend::Cpu => tokens(&encoder, &pcm, &progress).await,
+        Backend::Webgpu(device) => {
+            let encoder = WgpuEncodecEncoder::new(&device, &encoder)
+                .await
+                .map_err(error)?;
+            tokens(&encoder, &pcm, &progress).await
+        }
+    }
 }
 
 /// Run `engine` to the end of the song, handing each piece to `piece`.
