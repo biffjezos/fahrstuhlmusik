@@ -17,15 +17,23 @@ const inBrowser = (backend) => backend === "cpu" || backend === "webgpu";
 // the server, or the audio this browser made its tokens of. Decoded audio itself
 // is never kept.
 const factsAt = (item, backend) => (inBrowser(backend) ? item.pcm : item.sent);
+// The server's address; null while none is set.
+function serverBase() {
+  try {
+    return connection().base;
+  } catch {
+    return null;
+  }
+}
 function doneAt(item, backend) {
   if (!backend) return false;
   if (inBrowser(backend)) return !!item.tokens && !!item.pcm;
-  if (!item.sent || item.sent.base !== connection().base) return false;
+  if (!item.sent || item.sent.base !== serverBase()) return false;
   return item.sent.tokens === true && sentFor(item, backend);
 }
 // Whether the audio this choice sends is on the server.
 function sentFor(item, backend) {
-  if (!item.sent || item.sent.base !== connection().base) return false;
+  if (!item.sent || item.sent.base !== serverBase()) return false;
   // A container the server cannot read goes decoded at either server choice.
   return item.sent.from === "container" || item.sent.from === (backend === "original" ? "file" : "decoded");
 }
@@ -164,8 +172,10 @@ function discard(gone) {
   return deleteDiscarded();
 }
 
+// What a server holds is deleted when that server is set; until then it is
+// kept in the list. Browser processing never needs one.
 async function deleteDiscarded() {
-  const { base } = connection();
+  const base = serverBase();
   let failure = null;
   for (const entry of discarded.filter((known) => known.base === base)) {
     try {
@@ -618,7 +628,7 @@ async function processRecordings() {
   const backend = chosen();
   if (!backend) return report("Choose where to process the recordings first.", true);
   if (!inBrowser(backend)) {
-    if (!connection().base) return report("Connect a server in Settings, or choose to process in this browser.", true);
+    if (!serverBase()) return report("Connect a server in Settings, or choose to process in this browser.", true);
     if (!$("datasetRightsConfirmed").checked) return report("Confirm that you have permission to train on these recordings: processing on the server sends them to it.", true);
   }
   goOn();
@@ -638,6 +648,9 @@ async function processRecordings() {
     const failed = items.filter((item) => item.error).map((item) => item.original_filename);
     const rest = `${failed.length ? `. Failed: ${failed.join(", ")}` : ""}${stop.signal.aborted && done + failed.length < items.length ? ". Stopped" : ""}`;
     report(`${done} of ${items.length} recording(s) processed${rest}.`, !!failed.length);
+  } catch (error) {
+    // Process never ends without saying why.
+    report(`Processing ended: ${error.message}`, true);
   } finally {
     emit("busy", { source: "upload", running: false });
     runAsked = false;
