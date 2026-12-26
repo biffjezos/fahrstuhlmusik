@@ -17,7 +17,7 @@ const api = (path, options) => request(path, { ...options, server: "generate" })
 
 // What each trainer allows: its length and temperature.
 const LIMITS = {
-  transformer: { generateSeconds: [1, "", 30], generateTemperature: [0.001, "", 1] },
+  transformer: { generateSeconds: [1, "", 30], generateTemperature: ["", "", 1] },
   spectral: { generateSeconds: [2, 600, 12], generateTemperature: [0.1, 2, 0.8] },
 };
 // Every segment is a 16-bit stereo WAV with this header length.

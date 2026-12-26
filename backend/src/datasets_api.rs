@@ -14,7 +14,7 @@ use axum::{
     routing::{delete, get, post, put},
     Json, Router,
 };
-use hmmly_dataset::DatasetManifest;
+use hmmly_dataset::{DatasetItem, DatasetManifest};
 use hmmly_ml_audio::codec::INPUT_VERSION;
 use serde::Deserialize;
 
@@ -225,26 +225,13 @@ async fn put_dataset_tokens(
     }
     let source = source.to_owned();
     // Not held while the client sends: see the chunks of an upload.
-    let guard = s.dataset_lock.clone().read_owned().await;
-    let item = match dataset_ingest::load_manifest_item(&s.dataset_dir, &dataset_id, &item_id).await
-    {
-        Ok(item) => item,
-        Err(error) => {
-            return api_error(
-                StatusCode::NOT_FOUND,
-                "DATASET_ITEM_NOT_REGISTERED",
-                format!("{error:#}"),
-            )
+    let item = {
+        let _guard = s.dataset_lock.clone().read_owned().await;
+        match token_item(&s.dataset_dir, &dataset_id, &item_id, &source).await {
+            Ok(item) => item,
+            Err(refused) => return refused,
         }
     };
-    if !item.audio_sha256.eq_ignore_ascii_case(&source) {
-        return api_error(
-            StatusCode::CONFLICT,
-            "TOKEN_SOURCE_MISMATCH",
-            "These tokens were made from other audio than the manifest declares.",
-        );
-    }
-    drop(guard);
     let bytes = match to_bytes(body, codec_runtime::token_file_bound(item.duration_ms)).await {
         Ok(value) => value,
         Err(error) => {
@@ -255,7 +242,49 @@ async fn put_dataset_tokens(
             )
         }
     };
+    store_token_file(&s, dataset_id, &item_id, &source, bytes.to_vec()).await
+}
+
+/// The item tokens of `source` are for, as the dataset declares it now.
+async fn token_item(
+    root: &std::path::Path,
+    dataset_id: &str,
+    item_id: &str,
+    source: &str,
+) -> Result<DatasetItem, Response> {
+    let item = dataset_ingest::load_manifest_item(root, dataset_id, item_id)
+        .await
+        .map_err(|error| {
+            api_error(
+                StatusCode::NOT_FOUND,
+                "DATASET_ITEM_NOT_REGISTERED",
+                format!("{error:#}"),
+            )
+        })?;
+    if !item.audio_sha256.eq_ignore_ascii_case(source) {
+        return Err(api_error(
+            StatusCode::CONFLICT,
+            "TOKEN_SOURCE_MISMATCH",
+            "These tokens were made from other audio than the manifest declares.",
+        ));
+    }
+    Ok(item)
+}
+
+/// Keep a received token file. The item is looked up again: the dataset may
+/// have changed while the file arrived.
+async fn store_token_file(
+    s: &AppState,
+    dataset_id: String,
+    item_id: &str,
+    source: &str,
+    bytes: Vec<u8>,
+) -> Response {
     let guard = s.dataset_lock.clone().read_owned().await;
+    let item = match token_item(&s.dataset_dir, &dataset_id, item_id, source).await {
+        Ok(item) => item,
+        Err(refused) => return refused,
+    };
     let root = s.dataset_dir.clone();
     let stored = tokio::task::spawn_blocking(move || {
         let _guard = guard;
@@ -505,6 +534,46 @@ mod tests {
                 .expect("a dataset request waited for the upload"),
         );
         upload.abort();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn tokens_arriving_after_the_dataset_changed_are_not_kept() {
+        let root = std::env::temp_dir().join(format!("late-tokens-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let state = AppState {
+            jobs: crate::jobs::test_jobs(&root),
+            spectral_engines: Arc::default(),
+            dataset_dir: root.clone(),
+            training_sessions: Arc::default(),
+            dataset_lock: Arc::default(),
+            tokenizing: crate::tokenization::Queue::new(root.clone(), Arc::default()),
+        };
+        std::fs::create_dir_all(root.join("manifests")).unwrap();
+        let declare = |digest: &str| {
+            let manifest = serde_json::json!({
+                "manifest_version": 1, "dataset_id": "d", "description": "test",
+                "items": [{"item_id": "i", "audio_sha256": digest, "duration_ms": 1000,
+                    "sample_rate": 48000, "channels": 2, "split": "train",
+                    "provenance": "test", "rights_basis": "test"}],
+            });
+            std::fs::write(root.join("manifests/d.json"), manifest.to_string()).unwrap();
+        };
+        let (sent, other) = ("a".repeat(64), "b".repeat(64));
+        let store = |source: String| {
+            let state = state.clone();
+            async move {
+                store_token_file(&state, "d".into(), "i", &source, b"tokens".to_vec())
+                    .await
+                    .status()
+            }
+        };
+        // Declared with other audio meanwhile, then deleted.
+        declare(&other);
+        assert_eq!(store(sent.clone()).await, StatusCode::CONFLICT);
+        std::fs::remove_file(root.join("manifests/d.json")).unwrap();
+        assert_eq!(store(sent).await, StatusCode::NOT_FOUND);
+        assert!(!root.join("codec-tokens").exists());
         let _ = std::fs::remove_dir_all(root);
     }
 
