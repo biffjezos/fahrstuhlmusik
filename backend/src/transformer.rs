@@ -400,6 +400,10 @@ impl TrainingJob {
             checkpoints,
             || self.settings_now(),
             || self.run.cancelled(),
+            || {
+                let mut cards = self.cards.iter();
+                cards.any(|&card| claims::generating_on(&Claim::on(self.backend, card)))
+            },
             |state, mut progress| {
                 training::set_field(&mut progress, "matmul", json!(matmul));
                 self.status(state, progress)

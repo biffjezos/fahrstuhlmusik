@@ -11,7 +11,7 @@ const JOB_KEY = "transformerJob";
 const HISTORY_KEY = "transformerHistory";
 // The curve keeps at most this many points; older ones are thinned out.
 const HISTORY_POINTS = 600;
-const ACTIVE = ["queued", "preparing", "running", "validating", "checkpointing"];
+const ACTIVE = ["queued", "preparing", "running", "paused", "validating", "checkpointing"];
 const RESUMABLE = ["interrupted", "failed", "cancelled"];
 const LIVE_FIELDS = ["transformerEpochs", "transformerLearningRate", "checkpointEvery"];
 // The dimensions of a new model, by the names the server takes.
@@ -66,6 +66,7 @@ function showButtons(checkpoint) {
 function detail(current) {
   if (current.state === "preparing") return ` · tokenizing ${current.items_done ?? 0}/${current.items_total ?? "?"} files`;
   if (current.error) return ` · ${current.error}`;
+  if (current.state === "paused") return " · waiting while audio is generated on its device";
   if (current.state === "interrupted") return " · the server restarted; press Resume training";
   const parts = [];
   if (current.total_chunks) parts.push(`chunk ${current.completed_chunks}/${current.total_chunks}`);

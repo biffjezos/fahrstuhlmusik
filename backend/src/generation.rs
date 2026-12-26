@@ -315,7 +315,7 @@ async fn start(State(s): State<AppState>, ApiJson(request): ApiJson<GenerateRequ
             )
         }
     };
-    let lease = match Lease::acquire([Claim::on(backend, card), Claim::Song]) {
+    let lease = match Lease::acquire([Claim::generating(backend, card), Claim::Song]) {
         Ok(lease) => lease,
         Err(taken) => return claims::busy_response(taken),
     };
