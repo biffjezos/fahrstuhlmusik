@@ -366,14 +366,15 @@ function inWorker(active, job) {
 
 // The token is only handed on in memory: to the service worker, which goes on
 // when the page is left, or to the upload run here.
-async function transfer(manifest) {
+// `files` replaces the decoded audio of the recordings it holds.
+async function transfer(manifest, files) {
   const { base, token } = connection();
   const job = {
     backend: base,
     token,
     datasetId: manifest.dataset_id,
     items: manifest.items.map(({ item_id }) => ({ item_id })),
-    recordings: new Map(items.map((item) => [item.item_id, item.payload])),
+    recordings: new Map(items.map((item) => [item.item_id, files.get(item.item_id) || item.payload])),
     resume: resume?.backend === base ? resume : null,
   };
   const active = await worker && (await navigator.serviceWorker.ready).active;
@@ -429,17 +430,44 @@ async function upload() {
   }
   if ($("datasetAutoSplits").checked) assignInitialSplits(manifest.items, manifest.dataset_id);
   $("transformerDatasetId").value = manifest.dataset_id;
+  const backend = $("datasetTokenizer").value;
+  if (!backend) throw new Error("Choose on the Recordings tab where the recordings are tokenized.");
+  const { files, decodedOnly } = backend === "original" ? await originals(manifest) : { files: new Map(), decodedOnly: [] };
   $("datasetManifestEditor").value = JSON.stringify(manifest, null, 2);
   report("Checking the manifest…");
   await request("/datasets/validate", { method: "POST", json: manifest });
-  const backend = $("datasetTokenizer").value;
-  if (!backend) throw new Error("Choose on the Recordings tab where the recordings are tokenized.");
-  if (backend === "server") {
+  if (backend === "server" || backend === "original") {
     report("Uploading…");
-    await transfer(manifest);
+    await transfer(manifest, files);
+    if (decodedOnly.length) {
+      report(`Dataset ready · the server cannot read the format of ${decodedOnly.join(", ")}: sent as decoded audio.`);
+    }
   } else {
     await transferTokens(manifest, backend);
   }
+}
+
+// Describes each entry by the recording's own file and returns what to send for
+// it. A format the server cannot read goes as decoded audio, and is named.
+async function originals(manifest) {
+  const files = new Map();
+  const decodedOnly = [];
+  for (const [index, entry] of manifest.items.entries()) {
+    const item = items.find((candidate) => candidate.item_id === entry.item_id);
+    report(`Reading ${index + 1} of ${manifest.items.length}: ${item.original_filename}…`);
+    // The page is not repainted while the file is decoded.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    let facts;
+    try {
+      facts = JSON.parse(library.audio_facts(new Uint8Array(await item.sourceFile.arrayBuffer())));
+    } catch {
+      decodedOnly.push(item.original_filename);
+      continue;
+    }
+    Object.assign(entry, facts, { audio_sha256: await sha256Hex(item.sourceFile) });
+    files.set(item.item_id, item.sourceFile);
+  }
+  return { files, decodedOnly };
 }
 
 // The server gets token files made here instead of the audio.
