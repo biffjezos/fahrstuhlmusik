@@ -1,57 +1,63 @@
-// The one upload of a dataset's recordings, run by the service worker so that
-// it goes on when the page is left, or by the page where there is none.
+// Sends recordings to the server, run by the service worker so that it goes on
+// when the page is left, or by the page where there is none.
 //
-// `job` holds the server's address and token, the dataset ID, the manifest's
-// items, the recordings by item ID and, to go on with a recording that was
-// broken off, its item and upload IDs. `tell` hears what happens.
-self.uploadDataset = async (job, tell) => {
+// `job` holds the server's address and token, the recordings ({ id, name, blob,
+// sha256 }) and, to go on with one that was broken off, its digest and upload
+// ID. `tell` hears what happens: each recording ends with what the server read
+// from it (`facts`) or with why it did not take it (`failed`).
+self.uploadRecordings = async (job, tell) => {
   const send = (path, options) => self.serverRequest(job.backend, job.token, path, options);
   const megabytes = (bytes) => (bytes / 1048576).toFixed(1);
   const checkStop = () => { if (self.uploadStopped) throw new Error("Stopped."); };
-  for (const [index, { item_id }] of job.items.entries()) {
+  // What is wrong with one file does not stop the others.
+  const ofTheFile = new Set([400, 413, 422]);
+  for (const [index, { id, name, blob, sha256 }] of job.recordings.entries()) {
     checkStop();
-    const item = `/datasets/${encodeURIComponent(job.datasetId)}/items/${encodeURIComponent(item_id)}`;
-    const position = `${index + 1}/${job.items.length}`;
-    if ((await send(`${item}/availability`)).available) {
-      tell({ item_id, state: "REUSED", message: `Already on server · reused ${position} · ${item_id}` });
-      continue;
-    }
-    const blob = job.recordings.get(item_id);
-    if (!blob) throw new Error(`Prepared PCM data is missing for ${item_id}.`);
-    // A session the server no longer knows is replaced by a new one.
-    let session = job.resume?.item_id === item_id
-      ? await send(`${item}/uploads/${encodeURIComponent(job.resume.upload_id)}`).catch(() => null)
-      : null;
-    session ||= await send(`${item}/uploads`, { method: "POST" });
-    if (blob.size > session.max_bytes) {
-      throw new Error(`${item_id} exceeds the server's ${megabytes(session.max_bytes)} MB per-file upload limit.`);
-    }
-    const upload = `${item}/uploads/${encodeURIComponent(session.upload_id)}`;
-    job.resume = { item_id, upload_id: session.upload_id };
-    tell({ item_id, state: "UPLOADING", resume: job.resume });
-    let offset = Number(session.offset || 0);
-    let conflicts = 0;
-    while (offset < blob.size) {
-      checkStop();
-      const began = performance.now();
-      const before = offset;
-      try {
-        ({ offset } = await send(`${upload}/chunks`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/octet-stream", "Upload-Offset": String(offset) },
-          body: blob.slice(offset, offset + session.chunk_size),
-        }));
-        conflicts = 0;
-      } catch (error) {
-        // The server has another offset than we do: ask for it and go on there.
-        if (error.status !== 409 || conflicts++ >= 3) throw error;
-        ({ offset } = await send(upload));
+    const audio = `/audio/${sha256}/uploads`;
+    const position = `${index + 1} of ${job.recordings.length}: ${name}`;
+    try {
+      // A session the server no longer knows is replaced by a new one.
+      let session = job.resume?.sha256 === sha256
+        ? await send(`${audio}/${encodeURIComponent(job.resume.upload_id)}`).catch(() => null)
+        : null;
+      session ||= await send(audio, { method: "POST" });
+      if (session.stored) {
+        tell({ id, facts: session.stored, message: `Already on the server · ${position}` });
+        continue;
       }
-      if (!(offset >= 0 && offset <= blob.size)) throw new Error(`The server returned an invalid upload offset for ${item_id}.`);
-      const speed = Math.max(0, offset - before) / Math.max(1, performance.now() - began) / 1000; // MB/s
-      tell({ message: `Uploading ${position} · ${item_id} · ${megabytes(offset)} / ${megabytes(blob.size)} MB · ${speed.toFixed(2)} MB/s` });
+      if (blob.size > session.max_bytes) {
+        throw Object.assign(new Error(`It exceeds the server's ${megabytes(session.max_bytes)} MB limit for one recording.`), { status: 413 });
+      }
+      const upload = `${audio}/${encodeURIComponent(session.upload_id)}`;
+      job.resume = { sha256, upload_id: session.upload_id };
+      tell({ id, resume: job.resume });
+      let offset = Number(session.offset || 0);
+      let conflicts = 0;
+      while (offset < blob.size) {
+        checkStop();
+        const began = performance.now();
+        const before = offset;
+        try {
+          ({ offset } = await send(`${upload}/chunks`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/octet-stream", "Upload-Offset": String(offset) },
+            body: blob.slice(offset, offset + session.chunk_size),
+          }));
+          conflicts = 0;
+        } catch (error) {
+          // The server has another offset than we do: ask for it and go on there.
+          if (error.status !== 409 || conflicts++ >= 3) throw error;
+          ({ offset } = await send(upload));
+        }
+        if (!(offset >= 0 && offset <= blob.size)) throw new Error(`The server returned an invalid upload offset for ${name}.`);
+        const speed = Math.max(0, offset - before) / Math.max(1, performance.now() - began) / 1000; // MB/s
+        tell({ message: `Uploading ${position} · ${megabytes(offset)} / ${megabytes(blob.size)} MB · ${speed.toFixed(2)} MB/s` });
+      }
+      tell({ message: `The server is reading ${position}…` });
+      tell({ id, facts: await send(`${upload}/complete`, { method: "POST" }) });
+    } catch (error) {
+      if (!ofTheFile.has(error.status)) throw error;
+      tell({ id, failed: error.message });
     }
-    await send(`${upload}/complete`, { method: "POST" });
-    tell({ item_id, state: "UPLOADED" });
   }
 };

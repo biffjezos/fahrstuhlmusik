@@ -144,7 +144,7 @@ on("datasetschanged", ({ total, processed, seconds, size, artists }) => {
     ["RECORDINGS", total],
     ["PROCESSED", processed],
     ["AUDIO", duration(seconds)],
-    ["PROCESSED SIZE", size],
+    ["FILE SIZE", size],
     ["ARTISTS", artists],
   ];
   tiles($("dashboardRecordings"), total ? figures : []);

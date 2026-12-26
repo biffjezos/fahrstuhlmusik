@@ -29,21 +29,18 @@ pub(crate) fn routes() -> Router<AppState> {
             "/datasets/{dataset_id}/items/{item_id}/tokens",
             put(put_dataset_tokens),
         )
+        .route("/audio/{sha256}/uploads", post(create_audio_upload))
         .route(
-            "/datasets/{dataset_id}/items/{item_id}/uploads",
-            post(create_dataset_upload),
+            "/audio/{sha256}/uploads/{upload_id}",
+            get(audio_upload_progress),
         )
         .route(
-            "/datasets/{dataset_id}/items/{item_id}/uploads/{upload_id}",
-            get(dataset_upload_progress),
+            "/audio/{sha256}/uploads/{upload_id}/chunks",
+            put(append_audio_upload_chunk),
         )
         .route(
-            "/datasets/{dataset_id}/items/{item_id}/uploads/{upload_id}/chunks",
-            put(append_dataset_upload_chunk),
-        )
-        .route(
-            "/datasets/{dataset_id}/items/{item_id}/uploads/{upload_id}/complete",
-            post(finalize_dataset_upload),
+            "/audio/{sha256}/uploads/{upload_id}/complete",
+            post(finalize_audio_upload),
         )
 }
 
@@ -265,37 +262,35 @@ async fn put_dataset_tokens(
     }
 }
 
-async fn create_dataset_upload(
-    State(s): State<AppState>,
-    Path((dataset_id, item_id)): Path<(String, String)>,
-) -> Response {
+/// Either what the server already holds of this audio, or a session to send it.
+async fn create_audio_upload(State(s): State<AppState>, Path(sha256): Path<String>) -> Response {
     let _guard = s.dataset_lock.clone().read_owned().await;
-    let item = match dataset_ingest::load_manifest_item(&s.dataset_dir, &dataset_id, &item_id).await
-    {
-        Ok(item) => item,
+    match dataset_ingest::stored_audio(&s.dataset_dir, &sha256).await {
+        Ok(Some(facts)) => return Json(serde_json::json!({ "stored": facts })).into_response(),
+        Ok(None) => {}
         Err(error) => {
             return api_error(
-                StatusCode::NOT_FOUND,
-                "DATASET_ITEM_NOT_REGISTERED",
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "EXISTING_AUDIO_OBJECT_INVALID",
                 format!("{error:#}"),
             )
         }
-    };
-    match dataset_ingest::create_upload_session(&s.dataset_dir, &dataset_id, &item).await {
+    }
+    match dataset_ingest::create_upload_session(&s.dataset_dir, &sha256).await {
         Ok(session) => (StatusCode::CREATED, Json(session)).into_response(),
         Err(error) => api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::BAD_REQUEST,
             "UPLOAD_SESSION_CREATE_FAILED",
             format!("{error:#}"),
         ),
     }
 }
 
-async fn dataset_upload_progress(
+async fn audio_upload_progress(
     State(s): State<AppState>,
-    Path((dataset_id, item_id, upload_id)): Path<(String, String, String)>,
+    Path((sha256, upload_id)): Path<(String, String)>,
 ) -> Response {
-    match dataset_ingest::upload_progress(&s.dataset_dir, &dataset_id, &item_id, &upload_id).await {
+    match dataset_ingest::upload_progress(&s.dataset_dir, &sha256, &upload_id).await {
         Ok(progress) => Json(progress).into_response(),
         Err(error) => api_error(
             StatusCode::NOT_FOUND,
@@ -305,10 +300,10 @@ async fn dataset_upload_progress(
     }
 }
 
-async fn append_dataset_upload_chunk(
+async fn append_audio_upload_chunk(
     State(s): State<AppState>,
     headers: HeaderMap,
-    Path((dataset_id, item_id, upload_id)): Path<(String, String, String)>,
+    Path((sha256, upload_id)): Path<(String, String)>,
     body: Body,
 ) -> Response {
     let offset = match headers
@@ -338,15 +333,8 @@ async fn append_dataset_upload_chunk(
     // Only now: a lock held while the client sends would stall every writer,
     // and all that queue behind one.
     let _guard = s.dataset_lock.clone().read_owned().await;
-    match dataset_ingest::append_upload_chunk(
-        &s.dataset_dir,
-        &dataset_id,
-        &item_id,
-        &upload_id,
-        offset,
-        bytes,
-    )
-    .await
+    match dataset_ingest::append_upload_chunk(&s.dataset_dir, &sha256, &upload_id, offset, bytes)
+        .await
     {
         Ok(progress) => Json(progress).into_response(),
         Err(error) => {
@@ -360,29 +348,13 @@ async fn append_dataset_upload_chunk(
     }
 }
 
-async fn finalize_dataset_upload(
+async fn finalize_audio_upload(
     State(s): State<AppState>,
-    Path((dataset_id, item_id, upload_id)): Path<(String, String, String)>,
+    Path((sha256, upload_id)): Path<(String, String)>,
 ) -> Response {
     let _guard = s.dataset_lock.clone().read_owned().await;
-    let item = match dataset_ingest::load_manifest_item(&s.dataset_dir, &dataset_id, &item_id).await
-    {
-        Ok(item) => item,
-        Err(error) => {
-            return api_error(
-                StatusCode::NOT_FOUND,
-                "DATASET_ITEM_NOT_REGISTERED",
-                format!("{error:#}"),
-            )
-        }
-    };
-    match dataset_ingest::finalize_upload(&s.dataset_dir, &dataset_id, &item_id, &upload_id, &item)
-        .await
-    {
-        Ok(mut receipt) => {
-            receipt.dataset_id = dataset_id;
-            (StatusCode::CREATED, Json(receipt)).into_response()
-        }
+    match dataset_ingest::finalize_upload(&s.dataset_dir, &sha256, &upload_id).await {
+        Ok(facts) => (StatusCode::CREATED, Json(facts)).into_response(),
         Err(error) => api_error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "UPLOAD_FINALIZE_FAILED",
@@ -410,8 +382,8 @@ mod tests {
         let body = Body::from_stream(futures_util::stream::pending::<Result<Vec<u8>, String>>());
         let mut headers = HeaderMap::new();
         headers.insert("upload-offset", 0.into());
-        let path = Path(("d".to_owned(), "i".to_owned(), "u".to_owned()));
-        let upload = tokio::spawn(append_dataset_upload_chunk(
+        let path = Path(("a".repeat(64), "u".to_owned()));
+        let upload = tokio::spawn(append_audio_upload_chunk(
             State(state.clone()),
             headers,
             path,

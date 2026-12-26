@@ -8,7 +8,7 @@ async function run(job, port) {
   running = true;
   self.uploadStopped = false;
   try {
-    await self.uploadDataset(job, (event) => port.postMessage(event));
+    await self.uploadRecordings(job, (event) => port.postMessage(event));
     port.postMessage({ done: true });
   } catch (error) {
     port.postMessage({ error: error.message });

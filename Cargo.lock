@@ -62,6 +62,7 @@ dependencies = [
  "hmmly-audio",
  "hmmly-dataset",
  "serde_json",
+ "sha2",
  "wasm-bindgen",
 ]
 

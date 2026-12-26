@@ -45,7 +45,7 @@ The Transformer trains on EnCodec tokens. **Recordings → Where to process** sa
 
 ## Processing recordings
 
-On the Recordings tab choose where to process, add recordings and press **Process**: each one is decoded and, in the browser, tokenized; for a server they are then uploaded. Nothing starts by itself. **Stop** ends the work and keeps what is done. A recording that cannot be processed says why and is tried again only when asked. A removed recording is not worked on or sent. **Train** does not process. A recording of more than an hour is still refused.
+On the Recordings tab choose where to process, add recordings and press **Process**: one recording at a time goes to its result: in the browser it is decoded and tokenized; **your original files** go to the server as they are (only MP4/M4A, which the server cannot read, are decoded here); **decoded audio** is decoded here and sent. Decoded audio is not stored. Nothing starts by itself. **Stop** ends the work and keeps what is done. A recording that cannot be processed says why and is tried again only when asked. A removed recording is not worked on or sent. **Train** does not process. A recording of more than an hour is still refused.
 
 ## Model size
 
@@ -76,9 +76,9 @@ The app shows one trainer at a time, chosen in the top bar, with only that train
 ## Dataset and training workflow
 
 1. Select multiple audio/video files in the Datasets workspace.
-2. The browser decodes the media locally. For video files, only the audio track is used. Original video files are not uploaded.
+2. Choose where to process and press **Process** (see above). For video files, only the audio track is used.
 3. The app creates an editable manifest automatically. Review provenance, rights declarations, metadata and splits.
-4. Validate the manifest and upload the decoded audio. The backend verifies SHA-256 digests.
+4. **Train** validates the manifest and sends the tokens made in the browser, or ties the dataset to the audio already on the server. The backend verifies SHA-256 digests.
 5. Initialize a model in a size the GPU can hold and start training. Tokenizing and packing run as part of the job.
 6. Watch progress, change checkpoint and sample settings while it runs, and download the model. See `docs/QUICKGUIDE_TRAINING.md`.
 
