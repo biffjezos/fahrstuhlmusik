@@ -24,6 +24,10 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
+use std::time::Duration;
+
+/// How often a waiting batch looks whether generating has ended.
+const PAUSE_POLL: Duration = Duration::from_millis(250);
 
 /// Sets the flag when the request is dropped, which is when its client has
 /// gone: the card stops at its next launch.
@@ -180,6 +184,10 @@ async fn train(State(s): State<AppState>, Path(session_id): Path<String>, body: 
     if let Err(error) = model_store::model_id(&session.model_id) {
         return api_error(StatusCode::BAD_REQUEST, "INVALID_ID", format!("{error:#}"));
     }
+    // Training waits for audio being generated on its device.
+    while claims::generating_on(&Claim::on(session.backend, session.card)) {
+        tokio::time::sleep(PAUSE_POLL).await;
+    }
     let claims = [
         Claim::on(session.backend, session.card),
         Claim::Model(session.model_id.clone()),
@@ -259,7 +267,7 @@ async fn generate(State(s): State<AppState>, ApiJson(req): ApiJson<GenerateReque
     let seconds = req.seconds.unwrap_or(12.0).clamp(2.0, 600.0);
     let temperature = req.temperature.unwrap_or(0.8).clamp(0.1, 2.0);
 
-    let lease = match Lease::acquire([Claim::on(req.backend, req.card)]) {
+    let lease = match Lease::acquire([Claim::generating(req.backend, req.card)]) {
         Ok(lease) => lease,
         Err(taken) => return claims::busy_response(taken),
     };

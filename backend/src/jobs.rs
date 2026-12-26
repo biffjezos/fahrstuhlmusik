@@ -346,6 +346,7 @@ impl Jobs {
                 .map_or("running", |phase| match phase {
                     "preparing" => "preparing",
                     "validating" => "validating",
+                    "paused" => "paused",
                     _ => "running",
                 }),
             JobState::Completed => "completed",

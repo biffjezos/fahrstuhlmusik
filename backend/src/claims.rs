@@ -24,6 +24,9 @@ pub(crate) enum Claim {
     Job(PathBuf),
     /// A dataset's tokens and source audio.
     Dataset(String),
+    /// Generation on a device. Training on it may hold its claim meanwhile,
+    /// and pauses until this one is dropped.
+    Generates(Box<Claim>),
     /// The one song that is being generated.
     Song,
     /// An upload session's folder.
@@ -40,17 +43,47 @@ impl Claim {
         }
     }
 
+    /// Generating with `card` of `backend`.
+    pub(crate) fn generating(backend: Backend, card: u32) -> Self {
+        Self::Generates(Box::new(Self::on(backend, card)))
+    }
+
     fn computes(&self) -> bool {
-        matches!(self, Self::Card(_) | Self::Wgpu | Self::Cpu)
+        matches!(
+            self,
+            Self::Card(_) | Self::Wgpu | Self::Cpu | Self::Generates(_)
+        )
+    }
+
+    /// Whether two computing claims may mean the same hardware.
+    fn same_device(&self, other: &Self) -> bool {
+        self == other
+            || matches!(
+                (self, other),
+                (Self::Card(_), Self::Wgpu) | (Self::Wgpu, Self::Card(_))
+            )
+    }
+
+    /// Whether a held claim generates on the device of `self`.
+    fn generation_in(&self, held: &HashSet<Self>) -> bool {
+        held.iter()
+            .any(|claim| matches!(claim, Self::Generates(on) if self.same_device(on)))
     }
 
     fn clashes(&self, held: &HashSet<Self>) -> bool {
-        let card = |claim: &Self| matches!(claim, Self::Card(_));
-        held.contains(self)
+        // Generating does not clash with a device that is computing already:
+        // that work pauses. The other way round it does.
+        let taken = match self {
+            Self::Generates(on) => on.generation_in(held),
+            _ => {
+                held.iter()
+                    .any(|claim| !matches!(claim, Self::Generates(_)) && self.same_device(claim))
+                    || self.generation_in(held)
+            }
+        };
+        taken
             || (self.computes() && held.contains(&Self::EveryCard))
             || (*self == Self::EveryCard && held.iter().any(Self::computes))
-            || (card(self) && held.contains(&Self::Wgpu))
-            || (*self == Self::Wgpu && held.iter().any(card))
     }
 
     fn describe(&self) -> String {
@@ -68,10 +101,16 @@ impl Claim {
             Self::Model(model) => format!("The model '{model}' is being written."),
             Self::Job(path) => format!("The job '{}' is running.", name(path)),
             Self::Dataset(id) => format!("The dataset '{id}' is in use by another job."),
+            Self::Generates(_) => "Audio is being generated on that device.".to_owned(),
             Self::Song => "A song is already being generated.".to_owned(),
             Self::Upload(_) => "The upload session is busy.".to_owned(),
         }
     }
+}
+
+/// Whether audio is being generated on the device of `claim`.
+pub(crate) fn generating_on(claim: &Claim) -> bool {
+    claim.generation_in(&held())
 }
 
 static HELD: LazyLock<Mutex<HashSet<Claim>>> = LazyLock::new(Mutex::default);
@@ -114,7 +153,7 @@ pub(crate) fn any_card_in_use() -> bool {
 
 pub(crate) fn busy_response(taken: Claim) -> Response {
     let code = match taken {
-        Claim::Card(_) | Claim::Wgpu | Claim::EveryCard => "GPU_BUSY",
+        Claim::Card(_) | Claim::Wgpu | Claim::EveryCard | Claim::Generates(_) => "GPU_BUSY",
         _ => "BUSY",
     };
     api_error(StatusCode::CONFLICT, code, taken.describe())
@@ -127,6 +166,20 @@ pub(crate) static GPU_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generating_pauses_a_card_in_use_and_holds_off_new_work() {
+        // A number no other test claims.
+        let training = Lease::acquire([Claim::on(Backend::Cuda, 7)]).unwrap();
+        let song = Lease::acquire([Claim::generating(Backend::Cuda, 7)]).unwrap();
+        assert!(generating_on(&Claim::on(Backend::Cuda, 7)));
+        assert!(!generating_on(&Claim::on(Backend::Cuda, 8)));
+        assert!(Lease::acquire([Claim::generating(Backend::Cuda, 7)]).is_err());
+        drop(training);
+        assert!(Lease::acquire([Claim::on(Backend::Cuda, 7)]).is_err());
+        drop(song);
+        assert!(!generating_on(&Claim::on(Backend::Cuda, 7)));
+    }
 
     #[test]
     fn a_card_has_one_holder_and_others_stay_free() {
