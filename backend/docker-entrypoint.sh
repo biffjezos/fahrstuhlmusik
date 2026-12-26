@@ -26,18 +26,25 @@ if [ "$CLOUDFLARE_TUNNEL" = "quick" ]; then
   TRUSTED_PROXY_HOPS=1
   export TRUSTED_PROXY_HOPS
   (
-    env -u API_TOKEN cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$PORT" 2>&1 \
+    # The exit status would be lost in the pipe, so it follows as the last line.
+    { env -u API_TOKEN cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$PORT" 2>&1; echo "exit-status $?"; } \
       | while IFS= read -r line; do
+          # api.trycloudflare.com is where the address is asked for, not the address.
+          address="$(echo "$line" | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | grep -v '//api\.' | head -n 1)"
+          if [ -n "$address" ]; then
+            if [ "$address" != "$shown" ]; then
+              shown="$address"
+              echo "Server address: $address"
+            fi
+            continue
+          fi
           case "$line" in
-            *https://*trycloudflare.com*)
-              address="$(echo "$line" | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | head -n 1)"
-              if [ -n "$address" ] && [ "$address" != "$shown" ]; then
-                shown="$address"
-                echo "Server address: $address"
-              fi ;;
+            "exit-status "*) echo "The Cloudflare tunnel stopped: cloudflared ended with status ${line#exit-status }" >&2 ;;
+            # Everything but its routine messages: the warnings and why it failed.
+            *' INF '*) ;;
+            *) echo "cloudflared: $line" >&2 ;;
           esac
         done
-    echo 'The Cloudflare tunnel stopped' >&2
   ) &
 fi
 exec /app/fahrstuhlmusik-backend
