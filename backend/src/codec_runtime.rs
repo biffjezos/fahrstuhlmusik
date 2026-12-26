@@ -8,16 +8,8 @@ use crate::{
     digest,
 };
 use anyhow::{anyhow, Context, Result};
-use hmmly_audio::{
-    encodec::{self, Framer, InputConverter},
-    Planar,
-};
-use hmmly_codec_tokens::{Segment, TokenFile};
 use hmmly_dataset::DatasetManifest;
-use hmmly_ml_audio::{
-    codec::{EncodecEncoder, SegmentEncoder},
-    model::Frame,
-};
+use hmmly_ml_audio::codec::{EncodecEncoder, SegmentEncoder, Tokenization, INPUT_VERSION};
 use serde::Serialize;
 use std::cell::OnceCell;
 use std::{
@@ -28,9 +20,6 @@ use std::{
 };
 
 static WORKER_COUNTER: AtomicU64 = AtomicU64::new(0);
-/// Change this whenever the audio given to the encoder would differ: tokens
-/// stored under another version are not reused.
-const CODEC_INPUT_VERSION: &str = "stereo-48000-hmmly-v2";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TokenizedAudioReceipt {
@@ -51,60 +40,35 @@ struct Encoded {
     audio_sample_count: u64,
 }
 
-/// Write the token file for a float WAV, which `InputConverter` turns into the
-/// encoder's 48 kHz stereo. The audio is read a second at a time.
-fn write_container(
-    input: &Path,
-    output: &Path,
-    encode: &impl Fn(&Planar) -> Result<Vec<Frame>>,
-) -> Result<Encoded> {
+/// Write the token file for a float WAV; `hmmly-ml` tokenizes it. The audio is
+/// read a second at a time.
+fn write_container(input: &Path, output: &Path, encoder: &dyn SegmentEncoder) -> Result<Encoded> {
     let mut reader = hound::WavReader::new(BufReader::new(fs::File::open(input)?))?;
     let wav = reader.spec();
     if wav.sample_format != hound::SampleFormat::Float {
         return Err(anyhow!("Codec input must be a float WAV."));
     }
     let channels = usize::from(wav.channels);
-    let mut converter = InputConverter::new(wav.sample_rate, channels)?;
-    let mut tokens = TokenFile {
-        sample_count: 0,
-        segments: Vec::new(),
-    };
-    let mut add = |segment: encodec::Frame| -> Result<()> {
-        tokens.segments.push(Segment {
-            scale: f64::from(segment.scale),
-            frames: encode(&segment.samples)?,
-        });
-        Ok(())
-    };
-    let mut framer = Framer::new();
-    let mut samples = 0u64;
-    let mut push = |audio: Planar, add: &mut dyn FnMut(encodec::Frame) -> Result<()>| {
-        samples += audio.frames() as u64;
-        framer.push(&audio)?.into_iter().try_for_each(add)
-    };
+    let mut run = Tokenization::new(encoder, wav.sample_rate, channels)?;
     let mut source = reader.samples::<f32>();
     loop {
         let piece = source
             .by_ref()
-            .take(encodec::SEGMENT * channels)
+            .take(wav.sample_rate as usize * channels)
             .collect::<std::result::Result<Vec<_>, _>>()?;
         if piece.is_empty() {
             break;
         }
-        push(converter.push_interleaved(&piece)?, &mut add)?;
+        pollster::block_on(run.push(&piece, |_| true))?;
     }
-    push(converter.finish()?, &mut add)?;
-    for segment in framer.finish() {
-        add(segment)?;
-    }
-    tokens.sample_count = samples;
+    let tokens = pollster::block_on(run.finish(|_| true))?;
     let mut file = BufWriter::new(fs::File::create_new(output)?);
     tokens.write(&mut file)?;
     file.into_inner()?.sync_all()?;
     Ok(Encoded {
         segment_count: tokens.segments.len(),
         token_frame_count: tokens.segments.iter().map(|s| s.frames.len() as u64).sum(),
-        audio_sample_count: samples,
+        audio_sample_count: tokens.sample_count,
     })
 }
 
@@ -132,9 +96,7 @@ fn tokenize_item(
     let nonce = WORKER_COUNTER.fetch_add(1, Ordering::Relaxed);
     let temporary = staging.join(format!("encodec-{}-{nonce}.fsc", std::process::id()));
 
-    let encoded = write_container(decoded_path, &temporary, &|audio| {
-        Ok(pollster::block_on(encoder.encode_segment(audio))?)
-    });
+    let encoded = write_container(decoded_path, &temporary, encoder);
     let encoded = match encoded {
         Ok(value) => value,
         Err(error) => {
@@ -171,7 +133,7 @@ fn tokenize_item(
     Ok(TokenizedAudioReceipt {
         item_id: item_id.to_owned(),
         source_sha256: source_digest.to_owned(),
-        preprocessing_version: CODEC_INPUT_VERSION.to_owned(),
+        preprocessing_version: INPUT_VERSION.to_owned(),
         segment_count: encoded.segment_count,
         token_frame_count: encoded.token_frame_count,
         audio_sample_count: encoded.audio_sample_count,
@@ -277,7 +239,7 @@ fn stored_tokens(root: &Path, receipt: &Path, source_digest: &str) -> Option<Tok
         item: TokenizedItemRef,
     }
     let receipt: StoredReceipt = serde_json::from_slice(&fs::read(receipt).ok()?).ok()?;
-    if receipt.preprocessing_version != CODEC_INPUT_VERSION {
+    if receipt.preprocessing_version != INPUT_VERSION {
         return None;
     }
     let stored = receipt.item;
@@ -289,10 +251,29 @@ fn stored_tokens(root: &Path, receipt: &Path, source_digest: &str) -> Option<Tok
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hmmly_audio::Planar;
+    use hmmly_codec_tokens::TokenFile;
+    use hmmly_compute::ComputeError;
+    use hmmly_ml_audio::{codec::DeviceCodecError, model::Frame};
+
+    /// One frame for every 320 samples, numbered within its segment.
+    struct Counting;
+
+    #[async_trait::async_trait(?Send)]
+    impl SegmentEncoder for Counting {
+        async fn encode_segment(
+            &self,
+            audio: &Planar,
+        ) -> std::result::Result<Vec<Frame>, DeviceCodecError<ComputeError>> {
+            Ok((0..audio.frames().div_ceil(320))
+                .map(|i| [i as u16, 1, 2, 3])
+                .collect())
+        }
+    }
 
     #[test]
-    fn other_audio_reaches_the_encoder_as_48_khz_stereo() {
-        let root = std::env::temp_dir().join(format!("token-input-{}", std::process::id()));
+    fn a_wav_becomes_a_token_file() {
+        let root = std::env::temp_dir().join(format!("token-container-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let input = root.join("mono.wav");
@@ -307,48 +288,13 @@ mod tests {
             writer.write_sample(0.25f32).unwrap();
         }
         writer.finalize().unwrap();
-        let encoded = write_container(&input, &root.join("tokens.fsc"), &|audio| {
-            Ok(vec![[0; 4]; audio.frames().div_ceil(320)])
-        })
-        .unwrap();
-        assert_eq!(encoded.audio_sample_count, 48_000);
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn the_token_container_reads_back() {
-        let root = std::env::temp_dir().join(format!("token-container-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        let input = root.join("input.wav");
-        let wav = hound::WavSpec {
-            channels: 2,
-            sample_rate: 48_000,
-            bits_per_sample: 32,
-            sample_format: hound::SampleFormat::Float,
-        };
-        let mut writer = hound::WavWriter::create(&input, wav).unwrap();
-        for _ in 0..2 * 50_000 {
-            writer.write_sample(0.25f32).unwrap();
-        }
-        writer.finalize().unwrap();
         let output = root.join("tokens.fsc");
-        let encoded = write_container(&input, &output, &|audio| {
-            Ok((0..audio.frames().div_ceil(320))
-                .map(|i| [i as u16, 1, 2, 3])
-                .collect())
-        })
-        .unwrap();
-        // A full segment, and the rest from one stride on.
-        assert_eq!(
-            (encoded.segment_count, encoded.audio_sample_count),
-            (2, 50_000)
-        );
-        assert_eq!(encoded.token_frame_count, 150 + 8);
+        let encoded = write_container(&input, &output, &Counting).unwrap();
+        // One second, converted to the encoder's 48 kHz.
+        assert_eq!(encoded.audio_sample_count, 48_000);
         let tokens = TokenFile::read(fs::File::open(&output).unwrap()).unwrap();
-        let segments: Vec<_> = tokens.segments.into_iter().map(|s| s.frames).collect();
-        assert_eq!(segments.iter().map(Vec::len).collect::<Vec<_>>(), [150, 8]);
-        assert_eq!(segments[1][7], [7, 1, 2, 3]);
+        assert_eq!(tokens.sample_count, 48_000);
+        assert_eq!(encoded.segment_count, tokens.segments.len());
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -367,7 +313,7 @@ mod tests {
             }
             fs::write(&receipt, value.to_string()).unwrap();
         };
-        write(Some(CODEC_INPUT_VERSION));
+        write(Some(INPUT_VERSION));
         assert!(stored_tokens(&root, &receipt, "a").is_some());
         for stale in [None, Some("older")] {
             write(stale);
