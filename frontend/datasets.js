@@ -2,7 +2,7 @@
 // visits and upload them to the server.
 import init, * as library from "./pkg/audio_preprocessor.js";
 import { connection, request } from "./http.js?v=dev";
-import { $, button, element, emit, on, status } from "./ui.js?v=dev";
+import { $, button, element, emit, on, sha256Hex, status } from "./ui.js?v=dev";
 
 const DATABASE = "fahrstuhlmusik-dataset-workspace";
 const STORE = "workspace";
@@ -145,10 +145,6 @@ function pcmFromAudioBuffer(buffer) {
   const file = library.pcm_file(buffer.sampleRate, planar, buffer.numberOfChannels);
   return new Blob([file], { type: "application/vnd.fahrstuhlmusik.pcm" });
 }
-async function sha256(blob) {
-  const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
-  return [...new Uint8Array(digest)].map(x => x.toString(16).padStart(2, "0")).join("");
-}
 // Keeps each artist in one split. With fewer than three artists everything is
 // for training and false is returned: the recordings can still be uploaded.
 function assignInitialSplits(entries, seed) {
@@ -214,7 +210,7 @@ async function read() {
         renderFiles();
         const decoded = await context.decodeAudioData(await item.sourceFile.arrayBuffer());
         const payload = pcmFromAudioBuffer(decoded);
-        item.audio_sha256 = await sha256(payload);
+        item.audio_sha256 = await sha256Hex(payload);
         item.duration_seconds = decoded.duration;
         item.duration_ms = Math.max(1, Math.round(decoded.duration * 1000));
         item.sample_rate = decoded.sampleRate;
@@ -365,18 +361,11 @@ async function upload() {
     entry.provenance = entry.provenance?.trim() || `Imported locally: ${entry.item_id}`;
     Object.assign(entry, { audio_sha256: source.audio_sha256, duration_ms: source.duration_ms, sample_rate: source.sample_rate, channels: source.channels });
   }
-  const splitsAssigned = $("datasetAutoSplits").checked && assignInitialSplits(manifest.items, manifest.dataset_id);
+  if ($("datasetAutoSplits").checked) assignInitialSplits(manifest.items, manifest.dataset_id);
   $("transformerDatasetId").value = manifest.dataset_id;
   $("datasetManifestEditor").value = JSON.stringify(manifest, null, 2);
   report("Checking the manifest…");
-  const path = `/datasets/${encodeURIComponent(manifest.dataset_id)}`;
   await request("/datasets/validate", { method: "POST", json: manifest });
-  if (splitsAssigned) {
-    await request(`${path}/splits/assign`, { method: "POST", json: { seed: manifest.dataset_id, train_ratio: 0.8, validation_ratio: 0.1, test_ratio: 0.1 } });
-  }
-  const names = manifest.items.filter((item) => String(item.metadata?.source_filename || "").includes(" - "))
-    .map((item) => ({ item_id: item.item_id, filename: item.metadata.source_filename, kind: "track" }));
-  if (names.length) await request(`${path}/metadata/parse-filenames`, { method: "POST", json: { items: names } });
   report("Uploading…");
   await transfer(manifest);
 }

@@ -9,17 +9,17 @@ use crate::{
     capabilities::{self, Work},
     claims::{self, Claim, Lease},
     compute::{self, Backend, Device},
-    http::api_error,
-    jobs::{Kind, Run},
+    http::{api_error, cancel_job, file_response, invalid_id, job_not_found, job_status, ApiJson},
+    jobs::{new_id, Kind, Run},
     model_store,
     model_store::safe_id,
     training,
     training::replace,
-    transformer, AppState,
+    AppState,
 };
 use anyhow::{anyhow, Context, Result};
 use axum::{
-    extract::{rejection::JsonRejection, Path, State},
+    extract::{Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -268,14 +268,7 @@ fn jobs_dir(state: &AppState) -> PathBuf {
     state.dataset_dir.join("generation-jobs")
 }
 
-async fn start(
-    State(s): State<AppState>,
-    payload: std::result::Result<Json<GenerateRequest>, JsonRejection>,
-) -> Response {
-    let request = match payload {
-        Ok(Json(value)) => value,
-        Err(error) => return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", error.to_string()),
-    };
+async fn start(State(s): State<AppState>, ApiJson(request): ApiJson<GenerateRequest>) -> Response {
     let options = match request.options() {
         Ok(value) => value,
         Err(error) => {
@@ -287,7 +280,7 @@ async fn start(
         }
     };
     if !safe_id(&request.model_id) {
-        return transformer::invalid_id();
+        return invalid_id();
     }
     let (backend, card) = (request.backend, request.card);
     let chosen = match compute::chosen(compute::offers(), backend, &[card]) {
@@ -295,7 +288,7 @@ async fn start(
         Err(message) => return compute::invalid(message),
     };
     if model_store::model_id(&request.model_id).is_err() {
-        return transformer::invalid_id();
+        return invalid_id();
     }
     let (store, name) = (s.jobs.artifacts(), request.model_id.clone());
     let checked = tokio::task::spawn_blocking(move || {
@@ -327,7 +320,7 @@ async fn start(
         Err(taken) => return claims::busy_response(taken),
     };
     let jobs = jobs_dir(&s);
-    let job_id = transformer::new_id("song");
+    let job_id = new_id("song");
     // Only the newest song is kept; the client saves what it wants to keep.
     let prepared = (|| -> Result<Output> {
         if jobs.exists() {
@@ -389,20 +382,20 @@ fn job_dir(state: &AppState, job_id: &str) -> Option<PathBuf> {
 
 async fn status(State(s): State<AppState>, Path(job_id): Path<String>) -> Response {
     let Some(directory) = job_dir(&s, &job_id) else {
-        return transformer::invalid_id();
+        return invalid_id();
     };
     // Its audio goes when the next song starts.
     if !directory.is_dir() {
-        return transformer::job_not_found();
+        return job_not_found();
     }
-    transformer::job_status(&s, Kind::Song, &job_id)
+    job_status(&s.jobs, Kind::Song, &job_id)
 }
 
 async fn cancel(State(s): State<AppState>, Path(job_id): Path<String>) -> Response {
     if !safe_id(&job_id) {
-        return transformer::invalid_id();
+        return invalid_id();
     }
-    transformer::cancel_job(&s, Kind::Song, &job_id)
+    cancel_job(&s.jobs, Kind::Song, &job_id)
 }
 
 async fn segment(
@@ -410,7 +403,7 @@ async fn segment(
     Path((job_id, index)): Path<(String, u32)>,
 ) -> Response {
     let Some(directory) = job_dir(&s, &job_id) else {
-        return transformer::invalid_id();
+        return invalid_id();
     };
     // What a continuous song paces itself by.
     if directory.is_dir() {
@@ -418,7 +411,7 @@ async fn segment(
             eprintln!("Cannot record the fetched segment: {error}");
         }
     }
-    transformer::file_response(directory.join(format!("segment-{index}.wav")), "audio/wav").await
+    file_response(directory.join(format!("segment-{index}.wav")), "audio/wav").await
 }
 
 #[cfg(test)]

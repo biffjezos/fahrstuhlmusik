@@ -1,7 +1,11 @@
-//! Digests of stored files.
+//! SHA-256 as the server writes it: lower-case hex.
 use anyhow::Result;
 use sha2::{Digest, Sha256};
 use std::{fs::File, io::Read, path::Path};
+
+pub fn hex(digest: &[u8]) -> String {
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
 
 pub fn sha256_file(path: &Path) -> Result<String> {
     let mut file = File::open(path)?;
@@ -14,5 +18,5 @@ pub fn sha256_file(path: &Path) -> Result<String> {
         }
         hash.update(buffer.get(..count).unwrap_or_default());
     }
-    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(hex(&hash.finalize()))
 }

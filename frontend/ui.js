@@ -22,6 +22,11 @@ export function button(text, onClick, className = "btn-quiet") {
   return node;
 }
 
+export async function sha256Hex(blob) {
+  const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export function status(id, message, bad = false) {
   const node = $(id);
   if (!node) return;
