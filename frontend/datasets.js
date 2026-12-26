@@ -32,6 +32,10 @@ let uploadComplete = false;
 let uploading = false;
 // The recording whose upload was broken off, so that it can go on there.
 let resume = null;
+// What the upload run in this page is asked to leave out.
+let halted = false;
+const dropped = new Set();
+const halt = { stopped: () => halted, dropped: (id) => dropped.has(id) };
 const loaded = init();
 // The person stopped the work: nothing goes on until they ask for it.
 let stop = new AbortController();
@@ -160,8 +164,14 @@ function showControls() {
 
 // The upload may be running in the service worker.
 function stopUpload() {
-  self.uploadStopped = true;
+  halted = true;
   navigator.serviceWorker?.controller?.postMessage({ type: "STOP" });
+}
+
+// A removed recording is left out of an upload that runs.
+function dropUpload(id) {
+  dropped.add(id);
+  navigator.serviceWorker?.controller?.postMessage({ type: "DROP", id });
 }
 
 function stopWork() {
@@ -199,8 +209,7 @@ async function working(work) {
 
 // A removed recording is not worked on or sent again.
 function removeItem(id) {
-  // A service worker may still be sending from before a reload.
-  stopUpload();
+  dropUpload(id);
   if (current?.id === id) current.abort.abort();
   items = items.filter((item) => item.item_id !== id);
   changed();
@@ -616,10 +625,10 @@ async function sendRecordings(recordings, from) {
   const heard = (event) => events.push(uploadEvent(event, from, base));
   const active = await worker && (await navigator.serviceWorker.ready).active;
   checkStop();
-  self.uploadStopped = false;
+  halted = false;
   try {
     if (active) await inWorker(active, job, heard);
-    else await self.uploadRecordings(job, heard);
+    else await self.uploadRecordings(job, heard, halt);
   } catch (error) {
     // The upload does not go through request(); the status light hears it here.
     if (stop.signal.aborted) throw stopped();

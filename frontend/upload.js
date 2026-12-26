@@ -3,16 +3,18 @@
 //
 // `job` holds the server's address and token, the recordings ({ id, name, blob,
 // sha256 }) and, to go on with one that was broken off, its digest and upload
-// ID. `tell` hears what happens: each recording ends with what the server read
+// ID. `halt.stopped()` ends the run, `halt.dropped(id)` leaves one recording out;
+// `tell` hears what happens: each recording ends with what the server read
 // from it (`facts`) or with why it did not take it (`failed`).
-self.uploadRecordings = async (job, tell) => {
+self.uploadRecordings = async (job, tell, halt) => {
   const send = (path, options) => self.serverRequest(job.backend, job.token, path, options);
   const megabytes = (bytes) => (bytes / 1048576).toFixed(1);
-  const checkStop = () => { if (self.uploadStopped) throw new Error("Stopped."); };
+  const checkStop = () => { if (halt.stopped()) throw new Error("Stopped."); };
   // What is wrong with one file does not stop the others.
   const ofTheFile = new Set([400, 413, 422]);
   for (const [index, { id, name, blob, sha256 }] of job.recordings.entries()) {
     checkStop();
+    if (halt.dropped(id)) continue;
     const audio = `/audio/${sha256}/uploads`;
     const position = `${index + 1} of ${job.recordings.length}: ${name}`;
     try {
@@ -33,7 +35,7 @@ self.uploadRecordings = async (job, tell) => {
       tell({ id, resume: job.resume });
       let offset = Number(session.offset || 0);
       let conflicts = 0;
-      while (offset < blob.size) {
+      while (offset < blob.size && !halt.dropped(id)) {
         checkStop();
         const began = performance.now();
         const before = offset;
@@ -53,6 +55,7 @@ self.uploadRecordings = async (job, tell) => {
         const speed = Math.max(0, offset - before) / Math.max(1, performance.now() - began) / 1000; // MB/s
         tell({ message: `Uploading ${position} · ${megabytes(offset)} / ${megabytes(blob.size)} MB · ${speed.toFixed(2)} MB/s` });
       }
+      if (halt.dropped(id)) continue;
       tell({ message: `The server is reading ${position}…` });
       tell({ id, facts: await send(`${upload}/complete`, { method: "POST" }) });
     } catch (error) {
