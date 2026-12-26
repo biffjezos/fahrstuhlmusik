@@ -1,8 +1,12 @@
 //! Manifest-bound streaming WAV ingestion with SHA-256 verification.
-use crate::audio_decode::decode_to_float_wav;
+use crate::{
+    audio_decode::decode_to_float_wav,
+    claims::{Claim, Lease},
+    digest,
+};
 use anyhow::{anyhow, Result};
-use axum::body::{Body, Bytes};
-use futures_util::StreamExt;
+use axum::body::Bytes;
+use futures_util::{Stream, StreamExt};
 use hmmly_dataset::{DatasetItem, DatasetManifest};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -41,50 +45,36 @@ pub struct UploadProgress {
     pub max_bytes: u64,
 }
 
-struct UploadLock(PathBuf);
-impl Drop for UploadLock {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+/// Why a chunk was not taken, where the client can do something about it.
+#[derive(Debug)]
+pub enum UploadRefused {
+    /// The server expects another byte next.
+    Offset {
+        expected: u64,
+    },
+    TooLarge,
+    /// Another request is using the session.
+    Busy,
+}
+
+impl std::fmt::Display for UploadRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Offset { expected } => {
+                write!(f, "Upload offset conflict: server expects byte {expected}.")
+            }
+            Self::TooLarge => write!(f, "Upload exceeds the 512 MiB per-item limit."),
+            Self::Busy => write!(f, "Upload session is busy or locked."),
+        }
     }
 }
 
-async fn lock_upload(dir: &Path) -> Result<UploadLock> {
-    let path = dir.join(".lock");
-    match fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .await
-    {
-        Ok(mut file) => {
-            file.write_all(std::process::id().to_string().as_bytes())
-                .await?;
-            file.sync_all().await?;
-            Ok(UploadLock(path))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            // Recover abandoned locks after a process restart. On Linux, a
-            // live owner has a /proc entry; empty/unknown locks remain busy.
-            if let Ok(owner) = fs::read_to_string(&path).await {
-                if let Ok(pid) = owner.parse::<u32>() {
-                    if !Path::new("/proc").join(pid.to_string()).exists() {
-                        let _ = fs::remove_file(&path).await;
-                        let mut file = fs::OpenOptions::new()
-                            .write(true)
-                            .create_new(true)
-                            .open(&path)
-                            .await?;
-                        file.write_all(std::process::id().to_string().as_bytes())
-                            .await?;
-                        file.sync_all().await?;
-                        return Ok(UploadLock(path));
-                    }
-                }
-            }
-            Err(anyhow!("Upload session is busy or locked."))
-        }
-        Err(error) => Err(error.into()),
-    }
+impl std::error::Error for UploadRefused {}
+
+/// One request at a time uses an upload session. The claim lives in the server
+/// process, so a restart leaves nothing behind.
+fn lock_upload(dir: &Path) -> Result<Lease> {
+    Lease::acquire([Claim::Upload(dir.to_owned())]).map_err(|_| UploadRefused::Busy.into())
 }
 
 fn upload_dir(root: &Path, dataset_id: &str, item_id: &str, upload_id: &str) -> Result<PathBuf> {
@@ -163,7 +153,7 @@ pub async fn upload_progress(
     upload_id: &str,
 ) -> Result<UploadProgress> {
     let dir = upload_dir(root, dataset_id, item_id, upload_id)?;
-    let _lock = lock_upload(&dir).await?;
+    let _lock = lock_upload(&dir)?;
     let session = read_upload_session(&dir).await?;
     if session.dataset_id != dataset_id
         || session.item_id != item_id
@@ -202,7 +192,7 @@ pub async fn append_upload_chunk(
         ));
     }
     let dir = upload_dir(root, dataset_id, item_id, upload_id)?;
-    let _lock = lock_upload(&dir).await?;
+    let _lock = lock_upload(&dir)?;
     let mut session = read_upload_session(&dir).await?;
     if session.dataset_id != dataset_id
         || session.item_id != item_id
@@ -211,17 +201,17 @@ pub async fn append_upload_chunk(
         return Err(anyhow!("Upload session identity does not match request."));
     }
     if offset != session.offset {
-        return Err(anyhow!(
-            "Upload offset conflict: server expects byte {}.",
-            session.offset
-        ));
+        return Err(UploadRefused::Offset {
+            expected: session.offset,
+        }
+        .into());
     }
     let next = session
         .offset
         .checked_add(bytes.len() as u64)
         .ok_or_else(|| anyhow!("Upload size overflow."))?;
     if next > session.max_bytes {
-        return Err(anyhow!("Upload exceeds the 512 MiB per-item limit."));
+        return Err(UploadRefused::TooLarge.into());
     }
     let part = dir.join("payload.part");
     let existing = fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
@@ -262,7 +252,7 @@ pub async fn finalize_upload(
     item: &DatasetItem,
 ) -> Result<IngestReceipt> {
     let dir = upload_dir(root, dataset_id, item_id, upload_id)?;
-    let _lock = lock_upload(&dir).await?;
+    let _lock = lock_upload(&dir)?;
     let session = read_upload_session(&dir).await?;
     if session.dataset_id != dataset_id
         || session.item_id != item_id
@@ -300,7 +290,7 @@ pub async fn finalize_upload(
             Ok::<Option<(Bytes, fs::File)>, std::io::Error>(Some((Bytes::from(buffer), file)))
         }
     });
-    let receipt = ingest(Body::from_stream(stream), root, dataset_id, item).await?;
+    let receipt = ingest(stream, root, dataset_id, item).await?;
     fs::remove_dir_all(&dir).await?;
     Ok(receipt)
 }
@@ -327,9 +317,6 @@ fn valid_id(value: &str) -> bool {
 }
 fn valid_sha256(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
-}
-fn hex_digest(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 fn temporary_path(parent: &Path) -> PathBuf {
     let nonce = SystemTime::now()
@@ -391,17 +378,9 @@ pub async fn load_manifest_item(
 }
 
 async fn object_matches_digest(path: &Path, expected: &str) -> Result<bool> {
-    let mut file = fs::File::open(path).await?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0u8; 64 * 1024];
-    loop {
-        let read = file.read(&mut buffer).await?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(buffer.get(..read).unwrap_or_default());
-    }
-    Ok(hex_digest(&hasher.finalize()).eq_ignore_ascii_case(expected))
+    let path = path.to_owned();
+    let digest = tokio::task::spawn_blocking(move || digest::sha256_file(&path)).await??;
+    Ok(digest.eq_ignore_ascii_case(expected))
 }
 
 /// Reuse a previously ingested content-addressed object for another dataset item.
@@ -694,7 +673,7 @@ pub async fn dataset_status(root: &Path, dataset_id: &str) -> Result<DatasetStat
 /// Stream bytes to a temporary file, verify manifest digest and WAV metadata,
 /// decode/validate its audio stream, then atomically publish the object and receipt.
 pub async fn ingest(
-    body: Body,
+    bytes: impl Stream<Item = std::io::Result<Bytes>>,
     root: &Path,
     dataset_id: &str,
     item: &DatasetItem,
@@ -713,7 +692,7 @@ pub async fn ingest(
         .create_new(true)
         .open(&temp)
         .await?;
-    let mut stream = body.into_data_stream();
+    let mut stream = std::pin::pin!(bytes);
     let mut hasher = Sha256::new();
     let mut total = 0u64;
     while let Some(chunk) = stream.next().await {
@@ -746,7 +725,7 @@ pub async fn ingest(
     file.flush().await?;
     file.sync_all().await?;
     drop(file);
-    let digest = hex_digest(&hasher.finalize());
+    let digest = digest::hex(&hasher.finalize());
     if !digest.eq_ignore_ascii_case(&item.audio_sha256) {
         let _ = fs::remove_file(&temp).await;
         return Err(anyhow!(
@@ -816,6 +795,10 @@ mod tests {
     use hmmly_dataset::{DatasetSplit, DATASET_MANIFEST_VERSION};
     use std::collections::BTreeMap;
 
+    fn one_chunk(bytes: Vec<u8>) -> impl Stream<Item = std::io::Result<Bytes>> {
+        futures_util::stream::iter([Ok(Bytes::from(bytes))])
+    }
+
     fn fixture_item(digest: String) -> DatasetItem {
         DatasetItem {
             item_id: "wav-fixture".into(),
@@ -857,7 +840,7 @@ mod tests {
         }
         writer.finalize().unwrap();
         let source = fs::read(&wav_path).await.unwrap();
-        let digest = hex_digest(&Sha256::digest(&source));
+        let digest = digest::hex(&Sha256::digest(&source));
         let item = fixture_item(digest.clone());
         let session = create_upload_session(&root, "fixture-set", &item)
             .await
@@ -946,7 +929,7 @@ mod tests {
         }
         writer.finalize().unwrap();
         let bytes = fs::read(&wav_path).await.unwrap();
-        let digest = hex_digest(&Sha256::digest(&bytes));
+        let digest = digest::hex(&Sha256::digest(&bytes));
         let item = fixture_item(digest);
         let manifest = DatasetManifest {
             manifest_version: DATASET_MANIFEST_VERSION,
@@ -973,7 +956,7 @@ mod tests {
         let declared = load_manifest_item(&root, "fixture-set", "wav-fixture")
             .await
             .unwrap();
-        let receipt = ingest(Body::from(bytes.clone()), &root, "fixture-set", &declared)
+        let receipt = ingest(one_chunk(bytes.clone()), &root, "fixture-set", &declared)
             .await
             .unwrap();
         assert_eq!(receipt.bytes, bytes.len() as u64);
@@ -999,7 +982,7 @@ mod tests {
             audio_sha256: "0".repeat(64),
             ..item.clone()
         };
-        assert!(ingest(Body::from(bytes), &root, "fixture-set", &bad)
+        assert!(ingest(one_chunk(bytes), &root, "fixture-set", &bad)
             .await
             .is_err());
         let _ = fs::remove_dir_all(root).await;
@@ -1014,7 +997,7 @@ mod tests {
         fs::create_dir_all(&root).await.unwrap();
         let path = root.join("object.wav");
         fs::write(&path, b"verified audio bytes").await.unwrap();
-        let digest = hex_digest(&Sha256::digest(b"verified audio bytes"));
+        let digest = digest::hex(&Sha256::digest(b"verified audio bytes"));
         assert!(object_matches_digest(&path, &digest).await.unwrap());
         fs::write(&path, b"corrupted audio bytes").await.unwrap();
         assert!(!object_matches_digest(&path, &digest).await.unwrap());

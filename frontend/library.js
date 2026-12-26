@@ -1,6 +1,6 @@
 // The models on the server and the published models.
 import { modelBlob, request, save, separate, SERVERS } from "./http.js?v=dev";
-import { $, button, element, emit, on, status } from "./ui.js?v=dev";
+import { $, button, element, emit, on, sha256Hex, status } from "./ui.js?v=dev";
 
 // The server whose models are listed, and the other one.
 const shown = () => (separate() ? $("libraryServer").value : "train");
@@ -23,7 +23,6 @@ function changed(message) {
 // is only shown.
 const path = (model) => `/models/${encodeURIComponent(model.model_id)}`;
 const typeName = (type) => window.Trainers.list.find((trainer) => trainer.id === type)?.name ?? type;
-const isName = (name) => /^[A-Za-z0-9_-]{1,95}$/.test(name);
 
 const modelFile = (model) => modelBlob(model.model_id, { server: shown() });
 
@@ -42,7 +41,6 @@ async function sendModel(model) {
 async function copyModel(model) {
   const name = prompt("Name of the copy:", `${model.model_id}-copy`)?.trim();
   if (!name) return;
-  if (!isName(name)) throw new Error("A name may hold letters, digits, - and _.");
   await api(`${path(model)}/copy`, { method: "POST", json: { model_id: name } });
   changed(`Copied to ${name}.`);
 }
@@ -124,11 +122,6 @@ async function fetchChecked(url) {
   return response;
 }
 
-async function sha256Hex(blob) {
-  const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
 async function download(entry) {
   const chunks = [];
   for (const [index, part] of entry.parts.entries()) {
@@ -204,7 +197,7 @@ async function loadPublished() {
     const url = new URL(address, location.href);
     const index = await readIndex(url);
     const models = index.models.filter((entry) =>
-      isName(entry.id) && Array.isArray(entry.parts) && entry.parts.length);
+      typeof entry.id === "string" && Array.isArray(entry.parts) && entry.parts.length);
     published = { url, models };
     showPublished();
   } catch (error) {

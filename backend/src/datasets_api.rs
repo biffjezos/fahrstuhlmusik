@@ -1,30 +1,25 @@
 //! Dataset routes.
-use crate::{claims, dataset_ingest, http::api_error, AppState};
+use crate::{
+    claims,
+    dataset_ingest::{self, UploadRefused},
+    http::{api_error, ApiJson},
+    AppState,
+};
 use axum::{
     body::{to_bytes, Body},
-    extract::{rejection::JsonRejection, Path, State},
+    extract::{Path, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
     Json, Router,
 };
 use hmmly_dataset::DatasetManifest;
-use serde::Deserialize;
-use std::sync::Arc;
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/datasets/validate", post(validate_dataset_manifest))
         .route("/datasets/{dataset_id}", delete(delete_dataset))
         .route("/datasets/{dataset_id}/status", get(dataset_status))
-        .route(
-            "/datasets/{dataset_id}/splits/assign",
-            post(assign_dataset_splits),
-        )
-        .route(
-            "/datasets/{dataset_id}/metadata/parse-filenames",
-            post(parse_dataset_filenames),
-        )
         .route(
             "/datasets/{dataset_id}/items/{item_id}/availability",
             get(dataset_item_availability),
@@ -47,35 +42,11 @@ pub(crate) fn routes() -> Router<AppState> {
         )
 }
 
-#[derive(Deserialize)]
-pub(crate) struct ParseFilenameMetadataRequest {
-    items: Vec<ParseFilenameMetadataItem>,
-}
-#[derive(Deserialize)]
-pub(crate) struct ParseFilenameMetadataItem {
-    item_id: String,
-    filename: String,
-    kind: hmmly_dataset::FilenameKind,
-}
-#[derive(Deserialize)]
-pub(crate) struct AssignDatasetSplitsRequest {
-    seed: String,
-    train_ratio: f64,
-    validation_ratio: f64,
-    test_ratio: f64,
-}
-
 async fn validate_dataset_manifest(
     State(s): State<AppState>,
-    payload: std::result::Result<Json<DatasetManifest>, JsonRejection>,
+    ApiJson(mut manifest): ApiJson<DatasetManifest>,
 ) -> Response {
     let _guard = s.dataset_lock.clone().read_owned().await;
-    let Json(mut manifest) = match payload {
-        Ok(value) => value,
-        Err(error) => {
-            return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}"))
-        }
-    };
     // Submitting more tracks for an existing dataset adds them to it.
     if let Ok(stored) = dataset_ingest::load_manifest(&s.dataset_dir, &manifest.dataset_id).await {
         if let Err(error) = manifest.add_stored_items(stored) {
@@ -127,195 +98,6 @@ async fn validate_dataset_manifest(
         },
         "rights_review_required": true,
         "note": "Validation checks declarations and metadata only; it does not verify licenses or inspect audio bytes."
-    })).into_response()
-}
-
-async fn parse_dataset_filenames(
-    State(s): State<AppState>,
-    Path(dataset_id): Path<String>,
-    payload: std::result::Result<Json<ParseFilenameMetadataRequest>, JsonRejection>,
-) -> Response {
-    let _guard = s.dataset_lock.clone().read_owned().await;
-    let Json(request) = match payload {
-        Ok(value) => value,
-        Err(error) => {
-            return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}"))
-        }
-    };
-    if request.items.is_empty() {
-        return api_error(
-            StatusCode::BAD_REQUEST,
-            "EMPTY_FILENAME_BATCH",
-            "Provide at least one item filename.",
-        );
-    }
-    let mut manifest = match dataset_ingest::load_manifest(&s.dataset_dir, &dataset_id).await {
-        Ok(value) => value,
-        Err(error) => {
-            return api_error(
-                StatusCode::NOT_FOUND,
-                "DATASET_MANIFEST_NOT_FOUND",
-                format!("{error:#}"),
-            )
-        }
-    };
-    let mut seen = std::collections::HashSet::new();
-    let mut parsed_count = 0usize;
-    for entry in request.items {
-        if !seen.insert(entry.item_id.clone()) {
-            return api_error(
-                StatusCode::BAD_REQUEST,
-                "DUPLICATE_FILENAME_ITEM",
-                format!("Item '{}' appears more than once.", entry.item_id),
-            );
-        }
-        let item = match manifest
-            .items
-            .iter_mut()
-            .find(|item| item.item_id == entry.item_id)
-        {
-            Some(value) => value,
-            None => {
-                return api_error(
-                    StatusCode::NOT_FOUND,
-                    "DATASET_ITEM_NOT_FOUND",
-                    format!("Item '{}' is not in this manifest.", entry.item_id),
-                )
-            }
-        };
-        let parsed = match hmmly_dataset::parse_filename_metadata(&entry.filename, entry.kind) {
-            Ok(value) => value,
-            Err(error) => {
-                return api_error(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "FILENAME_METADATA_PARSE_FAILED",
-                    format!("{}: {error}", entry.item_id),
-                )
-            }
-        };
-        for (key, value) in parsed {
-            item.metadata.entry(key).or_insert(value);
-        }
-        parsed_count += 1;
-    }
-    if let Err(error) = manifest.validate() {
-        return api_error(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "UPDATED_MANIFEST_INVALID",
-            error.to_string(),
-        );
-    }
-    if let Err(error) = dataset_ingest::save_manifest(&s.dataset_dir, &manifest).await {
-        return api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "DATASET_MANIFEST_STORE_FAILED",
-            format!("{error:#}"),
-        );
-    }
-    Json(serde_json::json!({
-        "updated": true,
-        "dataset_id": manifest.dataset_id,
-        "parsed_item_count": parsed_count,
-        "note": "Filename-derived descriptive metadata was added only where keys were absent; artist names are not stable artist IDs."
-    })).into_response()
-}
-
-async fn assign_dataset_splits(
-    State(s): State<AppState>,
-    Path(dataset_id): Path<String>,
-    payload: std::result::Result<Json<AssignDatasetSplitsRequest>, JsonRejection>,
-) -> Response {
-    let guard = Arc::new(s.dataset_lock.clone().read_owned().await);
-    let Json(request) = match payload {
-        Ok(value) => value,
-        Err(error) => {
-            return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}"))
-        }
-    };
-    let mut manifest = match dataset_ingest::load_manifest(&s.dataset_dir, &dataset_id).await {
-        Ok(value) => value,
-        Err(error) => {
-            return api_error(
-                StatusCode::NOT_FOUND,
-                "DATASET_MANIFEST_NOT_FOUND",
-                format!("{error:#}"),
-            )
-        }
-    };
-
-    // Keep the CPU-only grouping/sorting work outside the async request future.
-    // Besides avoiding executor stalls on large manifests, this keeps all
-    // synchronous assignment temporaries within the blocking task.
-    let seed = request.seed.clone();
-    let train_ratio = request.train_ratio;
-    let validation_ratio = request.validation_ratio;
-    let test_ratio = request.test_ratio;
-    let assignment = tokio::task::spawn_blocking(move || {
-        let _guard = guard;
-        hmmly_dataset::assign_splits(
-            &mut manifest.items,
-            &seed,
-            train_ratio,
-            validation_ratio,
-            test_ratio,
-        )
-        .map_err(|error| error.to_string())?;
-        manifest.validate().map_err(|error| error.to_string())?;
-
-        let mut counts = [0usize; 3];
-        for item in &manifest.items {
-            match item.split {
-                hmmly_dataset::DatasetSplit::Train => counts[0] += 1,
-                hmmly_dataset::DatasetSplit::Validation => counts[1] += 1,
-                hmmly_dataset::DatasetSplit::Test => counts[2] += 1,
-            }
-        }
-        Ok::<_, String>((manifest, counts))
-    })
-    .await;
-
-    let (manifest, counts) = match assignment {
-        Ok(Ok(value)) => value,
-        Ok(Err(error)) => {
-            return api_error(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "DATASET_SPLIT_ASSIGNMENT_FAILED",
-                error,
-            )
-        }
-        Err(error) => {
-            return api_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "DATASET_SPLIT_ASSIGNMENT_TASK_FAILED",
-                format!("{error}"),
-            )
-        }
-    };
-    if let Err(error) = dataset_ingest::save_manifest(&s.dataset_dir, &manifest).await {
-        return api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "DATASET_MANIFEST_STORE_FAILED",
-            format!("{error:#}"),
-        );
-    }
-
-    Json(serde_json::json!({
-        "assigned": true,
-        "dataset_id": manifest.dataset_id,
-        "seed": request.seed,
-        "ratios": {
-            "train": request.train_ratio,
-            "validation": request.validation_ratio,
-            "test": request.test_ratio
-        },
-        "item_count": manifest.items.len(),
-        "splits": {
-            "train": counts[0],
-            "validation": counts[1],
-            "test": counts[2]
-        },
-        "rights_review_required": true,
-        "note": "Assignments are persisted, but artist identity and rights declarations still require human review before training."
     })).into_response()
 }
 
@@ -488,17 +270,12 @@ async fn append_dataset_upload_chunk(
     {
         Ok(progress) => Json(progress).into_response(),
         Err(error) => {
-            let message = format!("{error:#}");
-            let status = if message.contains("offset conflict") {
-                StatusCode::CONFLICT
-            } else if message.contains("exceeds the 512 MiB") {
-                StatusCode::PAYLOAD_TOO_LARGE
-            } else if message.contains("busy or locked") {
-                StatusCode::CONFLICT
-            } else {
-                StatusCode::BAD_REQUEST
+            let status = match error.downcast_ref::<UploadRefused>() {
+                Some(UploadRefused::Offset { .. } | UploadRefused::Busy) => StatusCode::CONFLICT,
+                Some(UploadRefused::TooLarge) => StatusCode::PAYLOAD_TOO_LARGE,
+                None => StatusCode::BAD_REQUEST,
             };
-            api_error(status, "UPLOAD_CHUNK_FAILED", message)
+            api_error(status, "UPLOAD_CHUNK_FAILED", format!("{error:#}"))
         }
     }
 }
@@ -537,7 +314,7 @@ async fn finalize_dataset_upload(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+    use std::{sync::Arc, time::Duration};
 
     #[tokio::test]
     async fn a_stalled_chunk_upload_holds_no_dataset_lock() {

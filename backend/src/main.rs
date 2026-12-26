@@ -1,5 +1,4 @@
 mod audio_decode;
-mod audio_preprocess;
 mod auth;
 mod capabilities;
 mod claims;
@@ -7,6 +6,7 @@ mod codec_runtime;
 mod codec_training_data;
 mod compute;
 mod dataset_ingest;
+mod digest;
 mod generation;
 mod gpu_check;
 mod model_publish;

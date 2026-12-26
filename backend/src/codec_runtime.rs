@@ -3,9 +3,9 @@
 //! stored as `hmmly-codec-tokens` files.
 use crate::{
     audio_decode::decode_to_float_wav,
-    audio_preprocess,
     codec_training_data::TokenizedItemRef,
     compute::{Backend, Device},
+    digest,
 };
 use anyhow::{anyhow, Context, Result};
 use hmmly_audio::{
@@ -143,7 +143,7 @@ fn tokenize_item(
         }
     };
 
-    let token_digest = match audio_preprocess::sha256_file(&temporary) {
+    let token_digest = match digest::sha256_file(&temporary) {
         Ok(value) => value,
         Err(error) => {
             let _ = fs::remove_file(&temporary);
@@ -219,7 +219,7 @@ pub fn tokenize_dataset(
             continue;
         }
         let source_path = root.join(format!("objects/{}/{}", &digest[..2], digest));
-        if audio_preprocess::sha256_file(&source_path).ok().as_deref() != Some(digest.as_str()) {
+        if digest::sha256_file(&source_path).ok().as_deref() != Some(digest.as_str()) {
             return Err(anyhow!("Audio for item '{}' is not on the server and it has no stored tokens. Upload the file again.", item.item_id));
         }
         if encoder.is_none() {
@@ -282,8 +282,7 @@ fn stored_tokens(root: &Path, receipt: &Path, source_digest: &str) -> Option<Tok
     }
     let stored = receipt.item;
     let intact = stored.source_sha256.eq_ignore_ascii_case(source_digest)
-        && audio_preprocess::sha256_file(&root.join(&stored.token_object_key)).ok()?
-            == stored.token_sha256;
+        && digest::sha256_file(&root.join(&stored.token_object_key)).ok()? == stored.token_sha256;
     intact.then_some(stored)
 }
 
@@ -358,7 +357,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("stored-tokens-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("tokens.fsc"), b"tokens").unwrap();
-        let token_digest = audio_preprocess::sha256_file(&root.join("tokens.fsc")).unwrap();
+        let token_digest = digest::sha256_file(&root.join("tokens.fsc")).unwrap();
         let receipt = root.join("item.json");
         let write = |version: Option<&str>| {
             let mut value = serde_json::json!({"item_id": "item", "source_sha256": "a",

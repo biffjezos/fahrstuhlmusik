@@ -26,6 +26,8 @@ pub(crate) enum Claim {
     Dataset(String),
     /// The one song that is being generated.
     Song,
+    /// An upload session's folder.
+    Upload(PathBuf),
 }
 
 impl Claim {
@@ -67,6 +69,7 @@ impl Claim {
             Self::Job(path) => format!("The job '{}' is running.", name(path)),
             Self::Dataset(id) => format!("The dataset '{id}' is in use by another job."),
             Self::Song => "A song is already being generated.".to_owned(),
+            Self::Upload(_) => "The upload session is busy.".to_owned(),
         }
     }
 }

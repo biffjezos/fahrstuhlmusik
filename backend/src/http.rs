@@ -1,15 +1,18 @@
 //! Errors, authentication and origins shared by every route.
+use crate::jobs::{self, Jobs, Kind};
 use anyhow::{anyhow, Result};
 use axum::{
-    extract::Request,
-    http::{HeaderValue, StatusCode},
+    body::Body,
+    extract::{FromRequest, Request},
+    http::{header, HeaderValue, StatusCode},
     middleware::{from_fn, Next},
     response::{IntoResponse, Response},
     Json, Router,
 };
 use hmmly_ml_server::{require_bearer, Authenticator, Principal, PrincipalKind};
-use serde::Serialize;
-use std::sync::Arc;
+use serde::{de::DeserializeOwned, Serialize};
+use serde_json::json;
+use std::{path::PathBuf, sync::Arc};
 
 /// Largest request body a handler reads.
 pub(crate) const MAX_BODY_BYTES: usize = 512 * 1024 * 1024;
@@ -42,6 +45,87 @@ pub(crate) fn api_error(
         }),
     )
         .into_response()
+}
+
+/// A JSON body, refused as every other request is.
+pub(crate) struct ApiJson<T>(pub(crate) T);
+
+impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for ApiJson<T> {
+    type Rejection = Response;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Response> {
+        match Json::<T>::from_request(request, state).await {
+            Ok(Json(value)) => Ok(Self(value)),
+            Err(error) => Err(api_error(
+                StatusCode::BAD_REQUEST,
+                "INVALID_JSON",
+                error.to_string(),
+            )),
+        }
+    }
+}
+
+pub(crate) fn invalid_id() -> Response {
+    api_error(
+        StatusCode::BAD_REQUEST,
+        "INVALID_ID",
+        "IDs use letters, digits, '-' and '_' only.",
+    )
+}
+
+pub(crate) async fn file_response(path: PathBuf, content_type: &'static str) -> Response {
+    match tokio::fs::read(&path).await {
+        Ok(bytes) => {
+            let mut response = Response::new(Body::from(bytes));
+            let headers = response.headers_mut();
+            headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response
+        }
+        Err(_) => api_error(
+            StatusCode::NOT_FOUND,
+            "FILE_NOT_FOUND",
+            "That file does not exist (yet).",
+        ),
+    }
+}
+
+/// Answer with what the newest run of `name` last reported.
+pub(crate) fn job_status(jobs: &Jobs, kind: Kind, name: &str) -> Response {
+    match jobs.status(kind, name) {
+        Ok(Some(status)) => Json(status).into_response(),
+        Ok(None) => job_not_found(),
+        Err(error) => store_failed(&error),
+    }
+}
+
+pub(crate) fn cancel_job(jobs: &Jobs, kind: Kind, name: &str) -> Response {
+    match jobs.cancel(kind, name) {
+        Ok(jobs::Cancel::Requested) => Json(json!({"cancel_requested": true})).into_response(),
+        Ok(jobs::Cancel::Ended) => api_error(
+            StatusCode::CONFLICT,
+            "JOB_NOT_ACTIVE",
+            "The job has already ended.",
+        ),
+        Ok(jobs::Cancel::Missing) => job_not_found(),
+        Err(error) => store_failed(&error),
+    }
+}
+
+pub(crate) fn job_not_found() -> Response {
+    api_error(
+        StatusCode::NOT_FOUND,
+        "JOB_NOT_FOUND",
+        "Job does not exist.",
+    )
+}
+
+fn store_failed(error: &anyhow::Error) -> Response {
+    api_error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "JOB_STORE_FAILED",
+        format!("{error:#}"),
+    )
 }
 
 /// Lets only a user past. `require_bearer` says who is calling, not what kind.

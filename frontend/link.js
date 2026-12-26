@@ -70,10 +70,11 @@ async function ping(server) {
   const state = link(server);
   if (!state || state.pinging) return show();
   state.pinging = true;
-  const { base, token } = connection(server);
+  const { base } = connection(server);
   const began = performance.now();
   try {
-    await self.serverRequest(base, token, "/health", { signal: AbortSignal.timeout(PING_LIMIT) });
+    // The route is public: the token is not sent.
+    await self.serverRequest(base, "", "/health", { signal: AbortSignal.timeout(PING_LIMIT) });
     Object.assign(state, { answered: true, misses: 0, ping: performance.now() - began });
   } catch (error) {
     state.misses += 1;
