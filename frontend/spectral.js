@@ -43,8 +43,10 @@ async function prepare(files, settings) {
 }
 
 $("train").addEventListener("click", async () => {
-  const files = await recordingFiles();
-  if (!files.length) return status("trainStatus", "Add recordings on the Recordings tab first.", true);
+  const { files, without } = await recordingFiles();
+  // Recordings loaded from a library hold tokens, which this model cannot use.
+  const leftOut = without ? ` ${without} recording(s) from a library have no audio here and were left out.` : "";
+  if (!files.length) return status("trainStatus", `Add recordings on the Recordings tab first.${leftOut}`, true);
   if (!$("spectralModelId").reportValidity()) return status("trainStatus", "Enter a model name.", true);
   const settings = getSettings();
   const bins = settings.fftSize / 2 + 1;
@@ -81,7 +83,7 @@ $("train").addEventListener("click", async () => {
       version = result.version;
       $("progress").style.width = `${Math.round(sent / total * 100)}%`;
     }
-    status("trainStatus", `Training complete · ${sent} frames · ${rate()} frames/s · model version ${version}.`);
+    status("trainStatus", `Training complete · ${sent} frames · ${rate()} frames/s · model version ${version}.${leftOut}`);
     emit("modelschanged");
   } catch (error) {
     status("trainStatus", `Training failed after ${sent} frames: ${error.message}`, true);

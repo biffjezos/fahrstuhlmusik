@@ -4,6 +4,8 @@ use hmmly_audio::{decode::Decoder, pcm, spectrogram};
 use hmmly_dataset::{DatasetItem, FilenameKind};
 use wasm_bindgen::prelude::*;
 
+mod library;
+
 fn error(error: impl std::fmt::Display) -> JsError {
     JsError::new(&error.to_string())
 }

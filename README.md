@@ -43,6 +43,10 @@ Every NVIDIA card class, from Pascal on, runs matrix, attention and loss kernels
 
 The Transformer trains on EnCodec tokens. **Recordings → Tokenize** says where they are made: on the training server, which takes your original files or the audio decoded in the browser, or in this browser on the CPU or through WebGPU, which sends only the token files (`PUT /datasets/<dataset>/items/<item>/tokens`). In the browser it downloads the EnCodec weights (76 MB) once, and the CPU is slow. The server reads WAV, FLAC, MP3 and Ogg Vorbis; with original files chosen, a recording in another format (M4A, MP4) is sent decoded and named on the page. The Spectral model reads the audio in the browser either way.
 
+## Recording libraries
+
+**Libraries → Recordings** saves the recordings in the browser to a library file (`.hmlib`, `hmmly-library`): their tokens and descriptions, not their audio. Loading one adds its recordings to the list; a file that is already there, told by the SHA-256 of its bytes, is skipped, when loading and when adding files. Tokens that are missing are made in the browser (**Tokenize**: CPU or WebGPU) before saving. The Spectral model needs the audio and leaves out recordings that came from a library.
+
 ## Model size
 
 **Train** shows a new or existing Transformer's parameter count and estimated memory to train and to generate once a backend is chosen. **Create model and save to file** creates the untrained model and downloads it.

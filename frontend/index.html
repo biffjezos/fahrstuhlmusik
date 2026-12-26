@@ -183,7 +183,11 @@
 <div class="panel">
 <div class="panel-kicker">IN THIS BROWSER</div>
 <div class="job-metrics" id="libraryRecordings"></div>
-<p class="panel-description">Saving recordings to a library file and loading it is not available yet.</p>
+<p class="panel-description">A library file keeps the recordings' tokens and descriptions, not their audio. Loading one adds its recordings to those in this browser; save again to keep them together.</p>
+<label class="field-label" for="libraryName">Library name</label><input type="text" id="libraryName" class="form-control dark-input" maxlength="64" data-save>
+<div class="button-row"><button id="saveLibrary" class="btn-outline-custom" type="button">Save library</button></div>
+<label class="field-label" for="loadLibraryFile">Load a library file</label><input id="loadLibraryFile" class="form-control file-input" type="file" accept=".hmlib">
+<div id="recordingLibraryStatus" class="inline-status" role="status"></div>
 <a class="text-link" href="#recordings">Add recordings ↗</a>
 </div>
 </div>
