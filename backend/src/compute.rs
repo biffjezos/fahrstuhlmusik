@@ -4,14 +4,12 @@
 use crate::http::api_error;
 use anyhow::{Context, Result};
 use axum::{http::StatusCode, response::Response};
-use hmmly_audio::Planar;
 pub(crate) use hmmly_compute::ComputeBackend as Backend;
 use hmmly_compute::{BackendCaps, Role};
 use hmmly_compute_cuda::CudaRuntime;
 use hmmly_compute_wgpu::WgpuDevice;
 use hmmly_ml_audio::{
-    codec::{EncodecDecoder, EncodecEncoder, SegmentDecoder as _, SegmentEncoder as _},
-    model::Frame,
+    codec::{EncodecDecoder, EncodecEncoder, SegmentDecoder, SegmentEncoder},
     spectral::{self, Engine as _, Frames, Model},
 };
 use hmmly_ml_audio_cuda::{CudaEncodecDecoder, CudaEncodecEncoder, Matmul};
@@ -178,59 +176,33 @@ impl Device {
         }
     }
 
-    pub(crate) fn encoder<'a>(&'a self, host: &'a EncodecEncoder) -> Result<Encoder<'a>> {
+    pub(crate) fn encoder<'a>(
+        &'a self,
+        host: &'a EncodecEncoder,
+    ) -> Result<Box<dyn SegmentEncoder + 'a>> {
         Ok(match self {
-            Self::Cpu => Encoder::Cpu(host),
-            Self::Cuda { runtime, matmul } => Encoder::Cuda(Box::new(
-                CudaEncodecEncoder::with_matmul(runtime, host, *matmul)?,
-            )),
-            Self::Wgpu(device) => Encoder::Wgpu(Box::new(pollster::block_on(
-                WgpuEncodecEncoder::new(device, host),
-            )?)),
+            Self::Cpu => Box::new(host),
+            Self::Cuda { runtime, matmul } => {
+                Box::new(CudaEncodecEncoder::with_matmul(runtime, host, *matmul)?)
+            }
+            Self::Wgpu(device) => {
+                Box::new(pollster::block_on(WgpuEncodecEncoder::new(device, host))?)
+            }
         })
     }
 
-    pub(crate) fn decoder<'a>(&'a self, host: &'a EncodecDecoder) -> Result<Decoder<'a>> {
+    pub(crate) fn decoder<'a>(
+        &'a self,
+        host: &'a EncodecDecoder,
+    ) -> Result<Box<dyn SegmentDecoder + 'a>> {
         Ok(match self {
-            Self::Cpu => Decoder::Cpu(host),
-            Self::Cuda { runtime, matmul } => Decoder::Cuda(Box::new(
-                CudaEncodecDecoder::with_matmul(runtime, host, *matmul)?,
-            )),
-            Self::Wgpu(device) => Decoder::Wgpu(Box::new(pollster::block_on(
-                WgpuEncodecDecoder::new(device, host),
-            )?)),
-        })
-    }
-}
-
-pub(crate) enum Encoder<'a> {
-    Cpu(&'a EncodecEncoder),
-    Cuda(Box<CudaEncodecEncoder<'a>>),
-    Wgpu(Box<WgpuEncodecEncoder<'a>>),
-}
-
-impl Encoder<'_> {
-    pub(crate) fn encode_segment(&self, audio: &Planar) -> Result<Vec<Frame>> {
-        Ok(match self {
-            Self::Cpu(host) => host.encode_segment(audio)?,
-            Self::Cuda(encoder) => pollster::block_on(encoder.encode_segment(audio))?,
-            Self::Wgpu(encoder) => pollster::block_on(encoder.encode_segment(audio))?,
-        })
-    }
-}
-
-pub(crate) enum Decoder<'a> {
-    Cpu(&'a EncodecDecoder),
-    Cuda(Box<CudaEncodecDecoder<'a>>),
-    Wgpu(Box<WgpuEncodecDecoder<'a>>),
-}
-
-impl Decoder<'_> {
-    pub(crate) fn decode_segment(&self, frames: &[Frame]) -> Result<[Vec<f32>; 2]> {
-        Ok(match self {
-            Self::Cpu(host) => host.decode_segment(frames)?,
-            Self::Cuda(decoder) => pollster::block_on(decoder.decode_segment(frames))?,
-            Self::Wgpu(decoder) => pollster::block_on(decoder.decode_segment(frames))?,
+            Self::Cpu => Box::new(host),
+            Self::Cuda { runtime, matmul } => {
+                Box::new(CudaEncodecDecoder::with_matmul(runtime, host, *matmul)?)
+            }
+            Self::Wgpu(device) => {
+                Box::new(pollster::block_on(WgpuEncodecDecoder::new(device, host))?)
+            }
         })
     }
 }

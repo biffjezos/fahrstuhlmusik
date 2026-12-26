@@ -209,7 +209,7 @@ fn run(weights: &[u8], options: GenerateOptions, output: &mut Output) -> Result<
     ))?;
     let device = Device::open(output.backend, output.card)?;
     let decoder = device.decoder(&decoder)?;
-    let decode = |frames: &[Frame]| stereo(decoder.decode_segment(frames)?);
+    let decode = |frames: &[Frame]| stereo(pollster::block_on(decoder.decode_segment(frames))?);
     output.matmul = device.matmul();
     match &device {
         Device::Cpu => produce(&mut CpuEngine::new(&model), decode, options, output),
