@@ -488,7 +488,15 @@ fn stored_manifests(root: &Path) -> Result<Vec<(String, DatasetManifest)>> {
         }
         manifests.push((
             entry.file_name().to_string_lossy().into_owned(),
-            serde_json::from_slice(&std::fs::read(entry.path())?)?,
+            std::fs::read(entry.path())
+                .map_err(anyhow::Error::from)
+                .and_then(|bytes| Ok(serde_json::from_slice(&bytes)?))
+                .map_err(|error| {
+                    anyhow!(
+                        "Cannot read {}; no audio was removed: {error}",
+                        entry.path().display()
+                    )
+                })?,
         ));
     }
     Ok(manifests)
