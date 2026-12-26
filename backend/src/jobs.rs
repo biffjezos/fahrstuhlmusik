@@ -17,7 +17,10 @@ use serde_json::{json, Value};
 use std::{
     fs,
     path::Path,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, MutexGuard, PoisonError,
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -52,6 +55,16 @@ impl Kind {
             Self::Song => format!("song.{name}"),
         }
     }
+}
+
+/// An ID that no earlier job or song of this server has.
+pub(crate) fn new_id(prefix: &str) -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!("{prefix}-{now}-{}", COUNTER.fetch_add(1, Ordering::Relaxed))
 }
 
 pub(crate) enum Cancel {

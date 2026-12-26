@@ -6,7 +6,7 @@ use crate::{
     codec_runtime, codec_training_data,
     compute::{self, Backend, Device},
     dataset_ingest,
-    http::api_error,
+    http::{api_error, cancel_job, invalid_id, job_status, ApiJson},
     jobs::{self, Run},
     model_store,
     model_store::safe_id,
@@ -15,9 +15,8 @@ use crate::{
 };
 use anyhow::{anyhow, Context, Result};
 use axum::{
-    body::Body,
-    extract::{rejection::JsonRejection, Path, State},
-    http::{header, HeaderValue, StatusCode},
+    extract::{Path, State},
+    http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -63,36 +62,6 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
-macro_rules! json_body {
-    ($payload:expr) => {
-        match $payload {
-            Ok(Json(value)) => value,
-            Err(error) => {
-                return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}"))
-            }
-        }
-    };
-}
-
-pub(crate) fn invalid_id() -> Response {
-    api_error(
-        StatusCode::BAD_REQUEST,
-        "INVALID_ID",
-        "IDs use letters, digits, '-' and '_' only.",
-    )
-}
-
-pub(crate) fn new_id(prefix: &str) -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    format!(
-        "{prefix}-{now}-{}",
-        JOB_COUNTER.fetch_add(1, Ordering::Relaxed)
-    )
-}
-
 pub(crate) fn write_json(path: &FsPath, value: &impl Serialize) -> Result<()> {
     let temporary = path.with_extension(format!(
         "tmp{}",
@@ -105,23 +74,6 @@ pub(crate) fn write_json(path: &FsPath, value: &impl Serialize) -> Result<()> {
 
 fn read_json(path: &FsPath) -> Option<Value> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
-}
-
-pub(crate) async fn file_response(path: PathBuf, content_type: &'static str) -> Response {
-    match tokio::fs::read(&path).await {
-        Ok(bytes) => {
-            let mut response = Response::new(Body::from(bytes));
-            let headers = response.headers_mut();
-            headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
-            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-            response
-        }
-        Err(_) => api_error(
-            StatusCode::NOT_FOUND,
-            "FILE_NOT_FOUND",
-            "That file does not exist (yet).",
-        ),
-    }
 }
 
 async fn capabilities_report() -> Response {
@@ -156,11 +108,7 @@ struct FitRequest {
 }
 
 /// Why the chosen cards cannot hold a model, before anything is started.
-async fn fit(
-    State(s): State<AppState>,
-    payload: std::result::Result<Json<FitRequest>, JsonRejection>,
-) -> Response {
-    let request = json_body!(payload);
+async fn fit(State(s): State<AppState>, ApiJson(request): ApiJson<FitRequest>) -> Response {
     if model_store::model_id(&request.model_id).is_err() {
         return invalid_id();
     }
@@ -202,9 +150,8 @@ async fn fit(
 
 async fn initialize(
     State(s): State<AppState>,
-    payload: std::result::Result<Json<InitializeRequest>, JsonRejection>,
+    ApiJson(request): ApiJson<InitializeRequest>,
 ) -> Response {
-    let request = json_body!(payload);
     let Ok(id) = model_store::model_id(&request.model_id) else {
         return invalid_id();
     };
@@ -525,9 +472,8 @@ fn remove_trained_sources(
 
 async fn start_training(
     State(s): State<AppState>,
-    payload: std::result::Result<Json<TrainingRequest>, JsonRejection>,
+    ApiJson(request): ApiJson<TrainingRequest>,
 ) -> Response {
-    let request = json_body!(payload);
     let chosen = match compute::chosen(compute::offers(), request.backend, &request.cards) {
         Ok(chosen) => chosen,
         Err(message) => return compute::invalid(message),
@@ -544,7 +490,7 @@ async fn start_training(
     let job_id = request
         .job_id
         .filter(|id| !id.is_empty())
-        .unwrap_or_else(|| new_id("job"));
+        .unwrap_or_else(|| jobs::new_id("job"));
     if !safe_id(&job_id) || !safe_id(&request.model_id) {
         return invalid_id();
     }
@@ -686,56 +632,18 @@ fn training_dir(state: &AppState, job_id: &str) -> Option<PathBuf> {
     safe_id(job_id).then(|| state.dataset_dir.join("training-jobs").join(job_id))
 }
 
-/// Answer with what the newest run of `name` last reported.
-pub(crate) fn job_status(state: &AppState, kind: jobs::Kind, name: &str) -> Response {
-    match state.jobs.status(kind, name) {
-        Ok(Some(status)) => Json(status).into_response(),
-        Ok(None) => job_not_found(),
-        Err(error) => store_failed(&error),
-    }
-}
-
-pub(crate) fn cancel_job(state: &AppState, kind: jobs::Kind, name: &str) -> Response {
-    match state.jobs.cancel(kind, name) {
-        Ok(jobs::Cancel::Requested) => Json(json!({"cancel_requested": true})).into_response(),
-        Ok(jobs::Cancel::Ended) => api_error(
-            StatusCode::CONFLICT,
-            "JOB_NOT_ACTIVE",
-            "The job has already ended.",
-        ),
-        Ok(jobs::Cancel::Missing) => job_not_found(),
-        Err(error) => store_failed(&error),
-    }
-}
-
-pub(crate) fn job_not_found() -> Response {
-    api_error(
-        StatusCode::NOT_FOUND,
-        "JOB_NOT_FOUND",
-        "Job does not exist.",
-    )
-}
-
-fn store_failed(error: &anyhow::Error) -> Response {
-    api_error(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "JOB_STORE_FAILED",
-        format!("{error:#}"),
-    )
-}
-
 async fn training_status(State(s): State<AppState>, Path(job_id): Path<String>) -> Response {
     if !safe_id(&job_id) {
         return invalid_id();
     }
-    job_status(&s, jobs::Kind::Training, &job_id)
+    job_status(&s.jobs, jobs::Kind::Training, &job_id)
 }
 
 async fn cancel_training(State(s): State<AppState>, Path(job_id): Path<String>) -> Response {
     if !safe_id(&job_id) {
         return invalid_id();
     }
-    cancel_job(&s, jobs::Kind::Training, &job_id)
+    cancel_job(&s.jobs, jobs::Kind::Training, &job_id)
 }
 
 #[derive(Deserialize)]
@@ -763,9 +671,8 @@ impl SettingsUpdate {
 async fn update_training_settings(
     State(s): State<AppState>,
     Path(job_id): Path<String>,
-    payload: std::result::Result<Json<SettingsUpdate>, JsonRejection>,
+    ApiJson(update): ApiJson<SettingsUpdate>,
 ) -> Response {
-    let update = json_body!(payload);
     let Some(directory) = training_dir(&s, &job_id) else {
         return invalid_id();
     };

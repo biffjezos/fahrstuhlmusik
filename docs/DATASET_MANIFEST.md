@@ -66,7 +66,6 @@ actual source audio before using the manifest.
 - Item IDs must be unique. Audio digests must be 64 hexadecimal characters.
 - Identical audio digests may not appear in different splits.
 - When `metadata.artist_id` is supplied, all recordings with that artist ID must remain in one split. IDs are trimmed and compared case-insensitively; missing or blank IDs are ignored.
-- The backend exposes `assign_splits` for deterministic, seed-based split construction. It groups known artist IDs together and falls back to source audio digest for items without an artist ID. It accepts train/validation/test ratios that must be positive, finite, and sum to 1; assignment requires at least three independent groups and guarantees at least one group per split. Larger groups are placed first and remaining groups are assigned to the split furthest below its target item count. This approximates item ratios without splitting groups. The helper does not identify artists, verify rights, or replace subsequent manifest validation.
 - Duration must be 1 ms–1 hour, sample rate 8–192 kHz, and channel count 1–2.
 - Every item must declare non-empty provenance and a rights/license basis.
 
@@ -178,67 +177,21 @@ Training input for EnCodec is prepared with `hmmly-audio`: 48 kHz stereo float
 prepared audio is kept. Stored tokens record their preprocessing version and are
 made again when it differs.
 
-## Deterministic split assignment helper
+## Splits and file name metadata
 
-The backend manifest module also exposes a deterministic split-assignment helper
-for corpus preparation. It accepts a non-empty seed and positive train,
-validation, and test ratios that sum to 1.0. It groups items by normalized
-`metadata.artist_id`; items without a usable artist ID are grouped by their
-source audio digest. Groups are assigned as indivisible units, with larger
-groups placed first and seeded SHA-256 ordering used to break equal-size ties.
-The helper requires at least three independent groups so all three splits can
-be populated.
+The page prepares both before it sends the manifest, with `hmmly-media`
+(`hmmly-dataset`, compiled to WebAssembly).
 
-The helper is integrated into the authenticated corpus-preparation API:
+Splits are 80/10/10 for train, validation and test, seeded by the dataset ID,
+so the same recordings give the same splits. Recordings of one
+`metadata.artist_id` stay together; one without an artist ID is grouped by its
+audio digest. Fewer than three such groups cannot fill all three splits, and
+everything is then in `train`.
 
-`POST /datasets/<dataset-id>/splits/assign`
-
-Send JSON containing a non-empty `seed` and numeric `train_ratio`,
-`validation_ratio`, and `test_ratio` values (for example
-`{"seed":"corpus-v1","train_ratio":0.8,"validation_ratio":0.1,"test_ratio":0.1}`).
-The endpoint loads the previously validated manifest, assigns groups, validates
-the resulting manifest again, and atomically persists the updated split labels.
-Its response reports the seed, requested ratios, and resulting item counts.
-Invalid ratios, too few independent groups, or a resulting invalid manifest
-are rejected without saving a partial assignment.
-
-This is a deterministic preparation step, not an automatic corpus approval
-process. It cannot infer artist identity, resolve aliases/collaborations,
-verify rights, or guarantee close item-count ratios when artist groups are
-large. Review artist IDs, source/rights evidence, and resulting split counts
-before training. Repeating the request with the same manifest, seed, and ratios
-reproduces the same assignments.
-
-
-## Filename-derived artist and title metadata
-
-The authenticated endpoint
-`POST /datasets/<dataset-id>/metadata/parse-filenames` can populate descriptive
-metadata for a batch of manifest items. Each entry supplies the manifest
-`item_id`, original filename, and whether the file represents a `track` or
-an `album`. Example:
-
-```json
-{
-  "items": [
-    {"item_id":"track-001","filename":"Massive Attack - Teardrop (Live Version).flac","kind":"track"},
-    {"item_id":"album-001","filename":"Portishead - Dummy Remastered (1994).wav","kind":"album"}
-  ]
-}
-```
-
-Track entries produce `artist_name`, `track_name`, and, when present,
-`track_version` or `release_year`. Album entries produce `artist_name`,
-`album_name`, and optional `album_variation` and `release_year`.
-The parser accepts a filename with an extension and requires the first
-` - ` separator. It handles common trailing variation labels such as
-Remix, Remastered, Live, Deluxe, and Instrumental. It does not split album
-audio into tracks, query external music catalogs, or infer tracklists.
-
-Existing metadata values are preserved; parsed values only fill missing keys.
-The endpoint validates and persists the updated manifest. Filename-derived
-`artist_name` is descriptive metadata only and is deliberately not copied to
-`artist_id`, which remains an independently supplied grouping identifier.
+A file name of the form `Artist - Title` gives `artist_name` and `track_name`,
+and where present `track_version` or `release_year`. `artist_name` only
+describes; grouping uses `artist_id`. Neither step identifies artists or
+verifies rights: review both in the manifest before training.
 
 ## Deleting a dataset
 

@@ -1,16 +1,16 @@
 //! The Transformer's training examples: a dataset's token files, cut into
 //! chunks by `hmmly-codec-tokens` and labelled with their split.
+use crate::digest;
 use anyhow::{anyhow, Context, Result};
 use hmmly_codec_tokens::{chunks, Frame, SpecialTokens, TokenFile};
 use hmmly_dataset::conditioning;
 use hmmly_ml_audio::model::{BOS, EOS};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs::{self, File},
-    io::{BufReader, BufWriter, Read, Write},
+    io::{BufReader, BufWriter, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -128,7 +128,7 @@ pub fn prepare(
             return Err(anyhow!("Unsafe token object key."));
         }
         let token_path = root.join(relative);
-        let digest = hex_digest(&token_path)?;
+        let digest = digest::sha256_file(&token_path)?;
         if digest != reference.token_sha256 {
             return Err(anyhow!(
                 "Token artifact digest mismatch for '{}'.",
@@ -230,24 +230,6 @@ pub fn prepare(
         examples,
     })
 }
-fn hex_digest(path: &Path) -> Result<String> {
-    let mut file = File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0u8; 64 * 1024];
-    loop {
-        let n = file.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(buffer.get(..n).unwrap_or_default());
-    }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

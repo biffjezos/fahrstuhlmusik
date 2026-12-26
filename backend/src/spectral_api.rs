@@ -4,13 +4,13 @@
 use crate::{
     claims::{self, Claim, Lease},
     compute::{self, Backend},
-    http::{api_error, MAX_BODY_BYTES},
+    http::{api_error, ApiJson, MAX_BODY_BYTES},
     model_store, AppState,
 };
 use anyhow::Result;
 use axum::{
     body::{to_bytes, Body},
-    extract::{rejection::JsonRejection, Path, State},
+    extract::{Path, State},
     http::{header, StatusCode},
     response::{IntoResponse, Response},
     routing::post,
@@ -105,14 +105,8 @@ pub(crate) fn routes() -> Router<AppState> {
 
 async fn create_training_session(
     State(s): State<AppState>,
-    payload: std::result::Result<Json<CreateTrainingSessionRequest>, JsonRejection>,
+    ApiJson(request): ApiJson<CreateTrainingSessionRequest>,
 ) -> Response {
-    let Json(request) = match payload {
-        Ok(value) => value,
-        Err(error) => {
-            return api_error(StatusCode::BAD_REQUEST, "INVALID_JSON", format!("{error}"))
-        }
-    };
     if let Err(message) = compute::chosen(compute::offers(), request.backend, &[request.card]) {
         return compute::invalid(message);
     }
@@ -250,21 +244,7 @@ fn write_wav(samples: &[f32]) -> anyhow::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-async fn generate(
-    State(s): State<AppState>,
-    payload: std::result::Result<Json<GenerateRequest>, JsonRejection>,
-) -> Response {
-    let Json(req) = match payload {
-        Ok(payload) => payload,
-        Err(error) => {
-            return api_error(
-                StatusCode::BAD_REQUEST,
-                "INVALID_JSON",
-                format!("Invalid JSON request body: {error}"),
-            )
-        }
-    };
-
+async fn generate(State(s): State<AppState>, ApiJson(req): ApiJson<GenerateRequest>) -> Response {
     if let Err(message) = compute::chosen(compute::offers(), req.backend, &[req.card]) {
         return compute::invalid(message);
     }
