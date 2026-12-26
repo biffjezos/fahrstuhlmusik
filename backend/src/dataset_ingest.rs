@@ -318,7 +318,7 @@ fn valid_id(value: &str) -> bool {
 fn valid_sha256(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
-fn temporary_path(parent: &Path) -> PathBuf {
+pub(crate) fn temporary_path(parent: &Path) -> PathBuf {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

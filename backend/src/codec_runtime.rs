@@ -5,6 +5,7 @@ use crate::{
     audio_decode::decode_to_float_wav,
     codec_training_data::TokenizedItemRef,
     compute::{Backend, Device},
+    dataset_ingest::temporary_path,
     digest,
 };
 use anyhow::{anyhow, Context, Result};
@@ -152,7 +153,7 @@ fn publish(
     }
     let bytes = fs::metadata(&destination)?.len();
 
-    Ok(TokenizedAudioReceipt {
+    let receipt = TokenizedAudioReceipt {
         item_id: item_id.to_owned(),
         source_sha256: source_digest.to_owned(),
         preprocessing_version: INPUT_VERSION.to_owned(),
@@ -162,7 +163,27 @@ fn publish(
         token_sha256: token_digest,
         token_object_key: object_key,
         bytes,
-    })
+    };
+    write_receipt(root, dataset_id, &receipt)?;
+    Ok(receipt)
+}
+
+/// Replace an item's receipt at once: two requests may write it, and a reader
+/// finds either one whole.
+fn write_receipt(root: &Path, dataset_id: &str, receipt: &TokenizedAudioReceipt) -> Result<()> {
+    let receipts = receipts_dir(root, dataset_id);
+    fs::create_dir_all(&receipts)?;
+    let temporary = temporary_path(&receipts);
+    let written = fs::write(&temporary, serde_json::to_vec(receipt)?).and_then(|()| {
+        fs::rename(
+            &temporary,
+            receipts.join(format!("{}.json", receipt.item_id)),
+        )
+    });
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    Ok(written?)
 }
 
 /// The largest token file there is: every frame, and the longest header.
@@ -202,21 +223,14 @@ pub fn store_tokens(
         token_frame_count: file.segments.iter().map(|s| s.frames.len() as u64).sum(),
         audio_sample_count: file.sample_count,
     };
-    let receipt = publish(
+    publish(
         root,
         dataset_id,
         &item.item_id,
         &item.audio_sha256,
         &temporary,
         encoded,
-    )?;
-    let receipts = receipts_dir(root, dataset_id);
-    fs::create_dir_all(&receipts)?;
-    fs::write(
-        receipts.join(format!("{}.json", item.item_id)),
-        serde_json::to_vec(&receipt)?,
-    )?;
-    Ok(receipt)
+    )
 }
 
 /// Whether training would find usable tokens for `item`.
@@ -239,7 +253,6 @@ pub fn tokenize_dataset(
         .validate()
         .map_err(|error| anyhow!("Invalid dataset manifest: {error}"))?;
     let receipts = receipts_dir(root, &manifest.dataset_id);
-    fs::create_dir_all(&receipts)?;
     let mut items = Vec::with_capacity(manifest.items.len());
     // Loaded for the first item that has no stored tokens.
     let (host, device) = (OnceCell::new(), OnceCell::new());
@@ -296,7 +309,6 @@ pub fn tokenize_dataset(
         })();
         let _ = fs::remove_file(&decoded_path);
         let receipt = result?;
-        fs::write(&receipt_path, serde_json::to_vec(&receipt)?)?;
         items.push(TokenizedItemRef {
             item_id: receipt.item_id,
             source_sha256: receipt.source_sha256,

@@ -87,6 +87,13 @@ async function restore() {
   ]);
   items = recordings.sort((a, b) => a.added - b.added)
     .map((item) => ({ ...item, state: item.payload ? "PROCESSED" : "ADDED" }));
+  // A record of the earlier layout still holds audio and upload state that
+  // nothing reads: it is written over once.
+  if (state.items || state.uploadQueue) {
+    delete state.items;
+    delete state.uploadQueue;
+    await transact("readwrite", (store) => [store.put(state, "current")]);
+  }
   uploadComplete = !!state.uploadComplete;
   resume = state.resume || null;
   $("datasetManifestEditor").value = state.manifest || "";
