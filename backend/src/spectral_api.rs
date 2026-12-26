@@ -16,6 +16,7 @@ use axum::{
     routing::post,
     Json, Router,
 };
+use hmmly_audio::{wav, Planar};
 use hmmly_ml_audio::spectral::{Frames, Model, Preprocessing, SAMPLE_RATE};
 use hmmly_ml_session::SessionError;
 use serde::{Deserialize, Serialize};
@@ -242,20 +243,11 @@ fn train_batch(s: &AppState, session: &TrainingSession, frames: &Frames) -> Resp
     .into_response()
 }
 
-fn write_wav(samples: &[f32], sample_rate: u32) -> Result<Vec<u8>> {
-    let mut cursor = std::io::Cursor::new(Vec::new());
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut writer = hound::WavWriter::new(&mut cursor, spec)?;
-    for x in samples {
-        writer.write_sample((x.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16)?;
-    }
-    writer.finalize()?;
-    Ok(cursor.into_inner())
+fn write_wav(samples: &[f32]) -> anyhow::Result<Vec<u8>> {
+    let audio = Planar::from_channels(vec![samples.to_vec()])?;
+    let mut bytes = Vec::new();
+    wav::write(&mut bytes, &audio, SAMPLE_RATE, wav::SampleFormat::Pcm16)?;
+    Ok(bytes)
 }
 
 async fn generate(
@@ -319,7 +311,7 @@ async fn generate(
 }
 
 fn wav_response(audio: &[f32]) -> Response {
-    match write_wav(audio, SAMPLE_RATE) {
+    match write_wav(audio) {
         Ok(wav) => ([(header::CONTENT_TYPE, "audio/wav")], wav).into_response(),
         Err(error) => api_error(
             StatusCode::INTERNAL_SERVER_ERROR,

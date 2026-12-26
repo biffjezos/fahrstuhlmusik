@@ -1,6 +1,6 @@
 # fahrstuhlmusik
 
-Fahrstuhlmusik is an experimental music-model workspace: a web page, and a server that trains and generates with CUDA, Vulkan or, when switched on, its CPU. The page can also generate on your own CPU.
+Fahrstuhlmusik is a music-model workspace: a web page and a server. Train a model on your own recordings and generate music with it, on a server with CUDA, Vulkan or its CPU, or in the browser on your own computer with WebGPU or the CPU.
 
 ## User guide
 
@@ -25,11 +25,15 @@ The server speaks plain HTTP and listens on `127.0.0.1` only. The image reaches 
 
 Training and generation can use different machines. **Settings → Training server** takes the backend for datasets and training; **Generation server** takes a second one, with its own API token, and stays empty to use the training server for both. Both need the app's address in `ALLOWED_ORIGINS`. Under **Model Library** choose a server, and **Send to …** copies a model to the other one through your browser. 
 
-**Generate → Run on: This browser** makes a Transformer song on this computer's CPU, from a model on the server or a model file, without any server in the latter case. The browser downloads the EnCodec weights (76 MB) from their publisher once. It is slow: on a 4-core test machine a 7 M parameter model made audio at a third of real time and a 129 M parameter model at a twentieth, so use it for short samples. WebGPU is not available yet.
+Training and generation can also run in the browser, on this computer: choose **This browser** as the location and then WebGPU or the CPU. Both model types work there, from a model on a server or from a model file; with a file, no server is needed. The browser downloads the EnCodec weights (76 MB) from their publisher once. A graphics card is much faster than the CPU, so keep the CPU for small models and short samples.
 
 ## Graphics cards
 
 **Settings** lists what each server computes on: CUDA, Vulkan and CPU, with their cards, or why a backend is not available. Choose what trains (several CUDA cards for the Transformer, each taking one chunk of a step; otherwise one card) and what generates. Nothing is chosen for you unless a server has a single usable card, and no backend stands in for another. Each card does one thing at a time, so training and generation can run together on different cards; Vulkan's card may be any of the CUDA ones, so it is not used while one of them is. One song is generated at a time, and two jobs never write the same model, job or dataset: the second is refused with 409 at once. The GPU check and deleting a model wait until nothing computes. A model must fit on every card that trains it; the Train and Generate pages say so as soon as the model and the cards are chosen. A new Transformer model holds its weights in the format those cards compute in (bfloat16, fp16 or fp32; bfloat16 on Vulkan, fp32 on the CPU); a card without it computes in fp32. API: `GET /capabilities` lists the backends and cards; creating a Transformer model and training take `backend` and `cards` (numbers), generation and Spectral training `backend` and `card`. There is no default.
+
+## Kernels and benchmarks
+
+Every NVIDIA card class, from Pascal on, runs matrix, attention and loss kernels written for it. The app picks the fastest one for the card, and **Settings → Check GPUs** benchmarks them side by side.
 
 ## GPU check
 
@@ -60,18 +64,18 @@ The app shows one trainer at a time, chosen in the top bar, with only that train
 ## Dataset and training workflow
 
 1. Select multiple audio/video files in the Datasets workspace.
-2. The browser decodes the media locally and the Rust/WASM preprocessor converts decoded audio to WAV. For video files, only the audio track is used. Original video files are not uploaded.
+2. The browser decodes the media locally. For video files, only the audio track is used. Original video files are not uploaded.
 3. The app creates an editable manifest automatically. Review provenance, rights declarations, metadata and splits.
-4. Validate the manifest and upload the converted audio. The backend verifies SHA-256 digests.
+4. Validate the manifest and upload the decoded audio. The backend verifies SHA-256 digests.
 5. Initialize a model in a size the GPU can hold and start training. Tokenizing and packing run as part of the job.
 6. Watch progress, change checkpoint and sample settings while it runs, and download the model. See `docs/QUICKGUIDE_TRAINING.md`.
 
 You do not need to create a manifest file manually. The app generates it from the loaded files; you can edit the manifest JSON in the workspace before validation. Filenames in the form `Artist - Track.ext` are parsed automatically; edit `metadata.artist_id` for files whose artist is not clear from the filename.
 
-## Current implementation status
+## Requirements and notes
 
-- The backend starts only with a usable CUDA or Vulkan card, or with `ENABLE_CPU=1`.
-- Tokenizing (EnCodec), training and generation run on the chosen backend of the server with `hmmly-ml`. Vulkan has not been run on a real card, and whether the image reaches the host's Vulkan driver is not verified.
-- Transformer training has not been run on a real card yet; validate with **Settings → Check GPUs** and a short run before a long experiment.
-- Browser support for MP3/M4A/MP4/M4V decoding depends on the browser's media decoder and the codecs inside the container. Unsupported media will fail during local conversion.
+- The server starts with a usable CUDA or Vulkan card, or with `ENABLE_CPU=1`.
+- Tokenizing (EnCodec), training and generation run on the backend you choose, with `hmmly-ml`.
+- Run **Settings → Check GPUs** and a short training run before a long experiment.
+- Which MP3, M4A, MP4 and M4V files can be read depends on the browser's media decoder and the codecs inside them.
 - Published models live in `models/`. The app lists none until you enter a library address (an `index.json`) in **Settings → Published models**.
