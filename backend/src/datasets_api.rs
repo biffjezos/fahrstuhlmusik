@@ -1,6 +1,6 @@
 //! Dataset routes.
 use crate::{
-    claims,
+    claims, codec_runtime,
     dataset_ingest::{self, UploadRefused},
     http::{api_error, ApiJson},
     AppState,
@@ -14,6 +14,7 @@ use axum::{
     Json, Router,
 };
 use hmmly_dataset::DatasetManifest;
+use hmmly_ml_audio::codec::INPUT_VERSION;
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -23,6 +24,10 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/datasets/{dataset_id}/items/{item_id}/availability",
             get(dataset_item_availability),
+        )
+        .route(
+            "/datasets/{dataset_id}/items/{item_id}/tokens",
+            put(put_dataset_tokens),
         )
         .route(
             "/datasets/{dataset_id}/items/{item_id}/uploads",
@@ -180,6 +185,81 @@ async fn dataset_item_availability(
         Err(error) => api_error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "EXISTING_AUDIO_OBJECT_INVALID",
+            format!("{error:#}"),
+        ),
+    }
+}
+
+/// A token file made in the browser, for one manifest item. The request names
+/// the source it was made from and how the audio reached the encoder, so that
+/// tokens of other audio or another version are not taken.
+async fn put_dataset_tokens(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path((dataset_id, item_id)): Path<(String, String)>,
+    body: Body,
+) -> Response {
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    let (Some(source), Some(version)) = (header("source-sha256"), header("input-version")) else {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_TOKEN_UPLOAD",
+            "Provide the Source-Sha256 and Input-Version headers.",
+        );
+    };
+    if version != INPUT_VERSION {
+        return api_error(
+            StatusCode::CONFLICT,
+            "TOKEN_VERSION_MISMATCH",
+            format!("The server takes tokens of version {INPUT_VERSION}. Reload the page."),
+        );
+    }
+    let source = source.to_owned();
+    let bytes = match to_bytes(body, codec_runtime::MAX_TOKEN_FILE_BYTES).await {
+        Ok(value) => value,
+        Err(error) => {
+            return api_error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "TOKEN_FILE_TOO_LARGE",
+                format!("{error}"),
+            )
+        }
+    };
+    let guard = s.dataset_lock.clone().read_owned().await;
+    let item = match dataset_ingest::load_manifest_item(&s.dataset_dir, &dataset_id, &item_id).await
+    {
+        Ok(item) => item,
+        Err(error) => {
+            return api_error(
+                StatusCode::NOT_FOUND,
+                "DATASET_ITEM_NOT_REGISTERED",
+                format!("{error:#}"),
+            )
+        }
+    };
+    if !item.audio_sha256.eq_ignore_ascii_case(&source) {
+        return api_error(
+            StatusCode::CONFLICT,
+            "TOKEN_SOURCE_MISMATCH",
+            "These tokens were made from other audio than the manifest declares.",
+        );
+    }
+    let root = s.dataset_dir.clone();
+    let stored = tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        codec_runtime::store_tokens(&root, &dataset_id, &item, &bytes)
+    })
+    .await;
+    match stored {
+        Ok(Ok(receipt)) => (StatusCode::CREATED, Json(receipt)).into_response(),
+        Ok(Err(error)) => api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_TOKEN_FILE",
+            format!("{error:#}"),
+        ),
+        Err(error) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "TOKEN_UPLOAD_TASK_FAILED",
             format!("{error:#}"),
         ),
     }
@@ -353,6 +433,83 @@ mod tests {
                 .expect("a dataset request waited for the upload"),
         );
         upload.abort();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn tokens_are_taken_for_their_own_item_only() {
+        let root = std::env::temp_dir().join(format!("token-upload-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let state = AppState {
+            jobs: crate::jobs::test_jobs(&root),
+            spectral_engines: Arc::default(),
+            dataset_dir: root.clone(),
+            training_sessions: Arc::default(),
+            dataset_lock: Arc::default(),
+        };
+        let digest = "a".repeat(64);
+        let manifest: DatasetManifest = serde_json::from_value(serde_json::json!({
+            "manifest_version": 1, "dataset_id": "d", "description": "test",
+            "items": [{"item_id": "i", "audio_sha256": digest, "duration_ms": 1000,
+                "sample_rate": 48000, "channels": 2, "split": "train",
+                "provenance": "test", "rights_basis": "test"}],
+        }))
+        .unwrap();
+        dataset_ingest::save_manifest(&root, &manifest)
+            .await
+            .unwrap();
+        let file = |samples| {
+            let mut bytes = Vec::new();
+            hmmly_codec_tokens::TokenFile {
+                sample_count: samples,
+                segments: vec![hmmly_codec_tokens::Segment {
+                    scale: 1.0,
+                    frames: vec![[1, 2, 3, 4]; 150],
+                }],
+            }
+            .write(&mut bytes)
+            .unwrap();
+            bytes
+        };
+        let put = async |source: &str, version: &str, bytes: Vec<u8>| {
+            let mut headers = HeaderMap::new();
+            headers.insert("source-sha256", source.parse().unwrap());
+            headers.insert("input-version", version.parse().unwrap());
+            let path = Path(("d".to_owned(), "i".to_owned()));
+            put_dataset_tokens(State(state.clone()), headers, path, Body::from(bytes))
+                .await
+                .status()
+        };
+        let other = "b".repeat(64);
+        assert_eq!(
+            put(&other, INPUT_VERSION, file(48_000)).await,
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            put(&digest, "older", file(48_000)).await,
+            StatusCode::CONFLICT
+        );
+        let cut = file(48_000)[..100].to_vec();
+        let long = file(96_000);
+        let large = vec![0; codec_runtime::MAX_TOKEN_FILE_BYTES + 1];
+        for refused in [cut, long] {
+            assert_eq!(
+                put(&digest, INPUT_VERSION, refused).await,
+                StatusCode::UNPROCESSABLE_ENTITY
+            );
+        }
+        assert_eq!(
+            put(&digest, INPUT_VERSION, large).await,
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+        let status = dataset_ingest::dataset_status(&root, "d").await.unwrap();
+        assert_eq!(status.missing_count, 1);
+        assert_eq!(
+            put(&digest, INPUT_VERSION, file(48_000)).await,
+            StatusCode::CREATED
+        );
+        let status = dataset_ingest::dataset_status(&root, "d").await.unwrap();
+        assert_eq!((status.missing_count, status.ingested_count), (0, 1));
         let _ = std::fs::remove_dir_all(root);
     }
 }

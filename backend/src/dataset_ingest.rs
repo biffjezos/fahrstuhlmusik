@@ -2,7 +2,7 @@
 use crate::{
     audio_decode::decode_to_float_wav,
     claims::{Claim, Lease},
-    digest,
+    codec_runtime, digest,
 };
 use anyhow::{anyhow, Result};
 use axum::body::Bytes;
@@ -609,7 +609,15 @@ pub async fn dataset_status(root: &Path, dataset_id: &str) -> Result<DatasetStat
             .join(dataset_id)
             .join(format!("{}.json", item.item_id));
         let status = match fs::read(&receipt_path).await {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => "missing",
+            // Tokens made in a browser stand for audio that was never sent.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if codec_runtime::has_tokens(root, dataset_id, &item) {
+                    ingested_count += 1;
+                    "tokenized"
+                } else {
+                    "missing"
+                }
+            }
             Err(_) => "receipt_unreadable",
             Ok(data) => match serde_json::from_slice::<IngestReceipt>(&data) {
                 Err(_) => "receipt_invalid",
