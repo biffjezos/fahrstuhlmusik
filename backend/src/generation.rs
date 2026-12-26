@@ -301,9 +301,7 @@ async fn start(
     let checked = tokio::task::spawn_blocking(move || {
         let weights = model_store::read(store.as_ref(), &name)?.context("No such model.")?;
         let config = model_store::transformer(&weights)?.1;
-        chosen
-            .iter()
-            .try_for_each(|card| capabilities::check_fits(card, &config, Work::Generate))?;
+        capabilities::check_fits_all(&chosen, &config, Work::Generate)?;
         Ok::<_, anyhow::Error>(weights)
     })
     .await;

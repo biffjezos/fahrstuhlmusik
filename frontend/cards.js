@@ -1,8 +1,8 @@
 // What a server computes on: which backend and which of its cards train, and
 // which generate. Nothing is chosen by default, except a server's only usable
 // card.
-import { SERVERS, separate } from "./http.js?v=dev";
-import { element, emit, on } from "./ui.js?v=dev";
+import { request, SERVERS, separate } from "./http.js?v=dev";
+import { element, emit, on, status } from "./ui.js?v=dev";
 
 // Each server's backends as it lists them; null while they are not known.
 const listed = { train: null, generate: null };
@@ -40,6 +40,29 @@ export function chosen(role) {
 
 // True if the server's cards are known and the choice is still to be made.
 export const cardsMissing = (role) => listed[serverFor(role)] !== null && !chosen(role);
+
+// The newest question of each role; an older answer is dropped.
+const asked = { train: 0, generate: 0 };
+
+// Show under `id` why the cards chosen for `role` cannot hold a model. `model`
+// is its `model_id` and, for one still to be created, its `shape`; null if
+// there is nothing to ask about.
+export async function warnFit(id, role, model) {
+  const question = ++asked[role];
+  const cards = chosen(role);
+  let warning = "";
+  if (model && cards) {
+    try {
+      const answer = await request("/models/transformer/fit", {
+        method: "POST", server: role, json: { ...model, ...cards, work: role },
+      });
+      warning = answer.warning || "";
+    } catch (error) {
+      warning = `Cannot check the model's size: ${error.message}`;
+    }
+  }
+  if (question === asked[role]) status(id, warning, true);
+}
 
 function choose(host, role, input) {
   const all = entries(role);

@@ -51,6 +51,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/capabilities", get(capabilities_report))
         .route("/models/transformer/initialize", post(initialize))
+        .route("/models/transformer/fit", post(fit))
         .route("/models/transformer/train", post(start_training))
         .route(
             "/models/transformer/training-jobs/{job_id}",
@@ -144,6 +145,61 @@ struct InitializeRequest {
     cards: Vec<u32>,
 }
 
+#[derive(Deserialize)]
+struct FitRequest {
+    model_id: String,
+    /// The size of the model to be created, if none of that name exists.
+    shape: Option<Shape>,
+    work: Work,
+    backend: Backend,
+    cards: Vec<u32>,
+}
+
+/// Why the chosen cards cannot hold a model, before anything is started.
+async fn fit(
+    State(s): State<AppState>,
+    payload: std::result::Result<Json<FitRequest>, JsonRejection>,
+) -> Response {
+    let request = json_body!(payload);
+    if model_store::model_id(&request.model_id).is_err() {
+        return invalid_id();
+    }
+    let chosen = match compute::chosen(compute::offers(), request.backend, &request.cards) {
+        Ok(chosen) => chosen,
+        Err(message) => return compute::invalid(message),
+    };
+    let store = s.jobs.artifacts();
+    let checked = tokio::task::spawn_blocking(move || {
+        let config = match model_store::read(store.as_ref(), &request.model_id)? {
+            Some(weights) => model_store::transformer(&weights)?.1,
+            None => {
+                let Some(shape) = request.shape else {
+                    return Ok(());
+                };
+                let precision = compute::new_model_precision(
+                    compute::offers(),
+                    request.backend,
+                    &request.cards,
+                )?;
+                GeneratorConfig::new(shape, precision)
+            }
+        };
+        capabilities::check_fits_all(&chosen, &config, request.work)
+    })
+    .await;
+    match checked {
+        Ok(checked) => {
+            let warning = checked.err().map(|error| format!("{error:#}"));
+            Json(json!({ "warning": warning })).into_response()
+        }
+        Err(error) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "FIT_TASK_FAILED",
+            format!("{error:#}"),
+        ),
+    }
+}
+
 async fn initialize(
     State(s): State<AppState>,
     payload: std::result::Result<Json<InitializeRequest>, JsonRejection>,
@@ -187,9 +243,7 @@ async fn initialize(
     let result = tokio::task::spawn_blocking(move || {
         let _lease = lease;
         let parameter_count = config.parameter_count()?;
-        for card in &chosen {
-            capabilities::check_fits(card, &config, Work::Train)?;
-        }
+        capabilities::check_fits_all(&chosen, &config, Work::Train)?;
         let mut bytes = Vec::new();
         MusicTransformer::initialize(&request.model_id, config.clone(), request.seed)?
             .save(&mut bytes)?;
@@ -545,9 +599,7 @@ async fn start_training(
         if (config.chunk_frames as u64) < chunk || config.context_frames as u64 <= chunk {
             return Err(anyhow!("Training needs chunk_frames of at least {chunk} and more context_frames than that."));
         }
-        chosen
-            .iter()
-            .try_for_each(|card| capabilities::check_fits(card, &config, Work::Train))
+        capabilities::check_fits_all(&chosen, &config, Work::Train)
     }).await;
     match checked {
         Ok(Ok(())) => {}

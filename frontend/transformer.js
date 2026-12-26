@@ -3,7 +3,7 @@
 import { blobRequest, request, save } from "./http.js?v=dev";
 import { $, emit, invalid, on, status } from "./ui.js?v=dev";
 import { ensureDataset } from "./datasets.js?v=dev";
-import { cardsMissing, chosen } from "./cards.js?v=dev";
+import { cardsMissing, chosen, warnFit } from "./cards.js?v=dev";
 import { duration, gpuTiles, number, tiles } from "./metrics.js?v=dev";
 import { lossChart } from "./chart.js?v=dev";
 
@@ -185,6 +185,20 @@ async function ensureModel(modelId) {
   } });
   emit("modelschanged");
 }
+
+// Said as soon as the model and the cards are chosen, not only at the start.
+function showFit() {
+  const modelId = $("transformerModelId").value.trim();
+  const fields = Object.values(SHAPE_FIELDS);
+  const shape = fields.every((id) => $(id).checkValidity())
+    ? Object.fromEntries(Object.entries(SHAPE_FIELDS).map(([name, id]) => [name, Number($(id).value)]))
+    : null;
+  warnFit("transformerFit", "train", $("transformerModelId").checkValidity() ? { model_id: modelId, shape } : null);
+}
+
+for (const id of ["transformerModelId", ...Object.values(SHAPE_FIELDS)]) $(id).addEventListener("change", showFit);
+on("cardschanged", showFit);
+on("modelschanged", showFit);
 
 async function starter(action) {
   starting = true;

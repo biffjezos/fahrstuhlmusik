@@ -3,7 +3,7 @@
 use crate::compute::{self, Backend, Card, Offer};
 use anyhow::{anyhow, Result};
 use hmmly_ml_audio::{config::GeneratorConfig, memory};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::process::Command;
 
 /// Share of total GPU memory a job may be planned to use.
@@ -82,10 +82,18 @@ fn usable(total_bytes: u64) -> u64 {
     total_bytes / 100 * USABLE_PERCENT
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Work {
     Train,
     Generate,
+}
+
+/// Refuse a model that does not fit on every card of `cards`.
+pub(crate) fn check_fits_all(cards: &[Card], config: &GeneratorConfig, work: Work) -> Result<()> {
+    cards
+        .iter()
+        .try_for_each(|card| check_fits(card, config, work))
 }
 
 /// Refuse a model that cannot fit on `card`, which holds all of it. A card of
