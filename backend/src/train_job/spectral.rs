@@ -5,7 +5,6 @@ use crate::{claims, claims::Claim, frames, model_store};
 use anyhow::{anyhow, Context, Result};
 use fahrstuhlmusik_song::spectral::preprocessing;
 use hmmly_ml_audio::spectral::{Frames, Model, Preprocessing};
-use hmmly_ml_session::SessionError;
 use serde_json::{json, Value};
 use std::{
     fs::File,
@@ -51,20 +50,10 @@ fn batches(counts: &[u64], size: u64) -> Vec<Batch> {
     batches
 }
 
-/// Store the model as its next version and drop the one before: a checkpoint is
-/// no revision to keep.
-fn keep(job: &TrainingJob, model: &Model) -> Result<u32> {
+fn keep_model(job: &TrainingJob, model: &Model) -> Result<u32> {
     let mut bytes = Vec::new();
     model.save(&mut bytes)?;
-    let store = job.store.as_ref();
-    let version = model_store::add_version(store, &job.model_id, &bytes)?;
-    if version > 1 {
-        match store.delete_version(&model_store::model_id(&job.model_id)?, version - 1) {
-            Ok(()) | Err(SessionError::NotFound) => {}
-            Err(error) => return Err(error.into()),
-        }
-    }
-    Ok(version)
+    super::keep(job.store.as_ref(), &job.model_id, &bytes)
 }
 
 impl TrainingJob {
@@ -147,7 +136,7 @@ impl TrainingJob {
             step += 1;
             let due = step % u64::from(settings.checkpoint_every) == 0 || step == total;
             if due {
-                saved = Some(keep(self, &model)?);
+                saved = Some(keep_model(self, &model)?);
                 super::write_json(
                     &self.directory.join("position.json"),
                     &json!({"step": step}),
@@ -170,7 +159,7 @@ impl TrainingJob {
         }
         let version = match saved {
             Some(version) => version,
-            None => keep(self, &model)?,
+            None => keep_model(self, &model)?,
         };
         let cleanup = match remove_trained_sources(&self.dataset_lock, &self.root, &self.manifest) {
             Ok(removed) => json!({"completed": true, "removed_objects": removed}),

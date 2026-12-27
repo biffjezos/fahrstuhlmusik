@@ -40,7 +40,6 @@ let givenUp = false;
 // A job asked for whose answer was lost, until the server says whether it has it.
 let unconfirmed = null;
 let lastCheckpoint = null;
-let checkpoints = 0;
 // The last report of the job followed; its values outlive the final status.
 let latest = null;
 
@@ -85,9 +84,13 @@ async function downloadDueCheckpoint(current) {
   const step = current.checkpoint_step;
   if (!step || lastCheckpoint === `${current.job_id}:${step}`) return;
   lastCheckpoint = `${current.job_id}:${step}`;
-  checkpoints += 1;
+  // The server has stored the model with this checkpoint.
+  emit("modelschanged");
   const every = Number($("downloadEvery").value);
-  if (every > 0 && checkpoints % every === 0) {
+  // The first checkpoint at or past each multiple of `every` steps, once.
+  const due = every > 0 ? `${current.job_id}:${Math.floor(step / every)}` : null;
+  if (due && step >= every && localStorage.getItem("downloadedSteps") !== due) {
+    localStorage.setItem("downloadedSteps", due);
     save(await blobRequest(checkpointPath(current)), `${current.model_id}-${current.job_id}-step${step}.safetensors`);
   }
 }
@@ -394,12 +397,14 @@ $("downloadModel").addEventListener("click", () => attempt(async () => {
   const { modelId, jobId } = job();
   const version = latest?.model_version;
   if (!version) throw new Error("This job has not finished a model.");
+  report("Downloading the model. The browser saves it once all of it has arrived…");
   const blob = await blobRequest(`/v1/artifacts/${encodeURIComponent(modelId)}/${version}`);
   save(blob, `${modelId}-${jobId}.safetensors`);
 }));
 
 $("downloadCheckpoint").addEventListener("click", () => attempt(async () => {
   const { modelId, jobId } = job();
+  report("Downloading the checkpoint. The browser saves it once all of it has arrived…");
   save(await blobRequest(checkpointPath(latest)), `${modelId}-${jobId}-checkpoint.safetensors`);
 }));
 

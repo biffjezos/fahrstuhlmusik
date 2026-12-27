@@ -57,7 +57,7 @@
 <div class="form-grid">
 <div><label class="field-label" for="transformerModelId">Model name</label><input type="text" id="transformerModelId" class="form-control dark-input" maxlength="95" pattern="[A-Za-z0-9_\-]{1,95}" required data-save></div>
 <div><label class="field-label" for="transformerLearningRate">Learning rate</label><input id="transformerLearningRate" class="form-control dark-input" required type="number" min="0.0000001" max="0.01" step="any" value="0.0001" data-save></div>
-<div><label class="field-label" for="downloadEvery">Download every Nth checkpoint (0 = off)</label><input id="downloadEvery" class="form-control dark-input" required type="number" min="0" max="1000" value="0" data-save></div>
+<div><label class="field-label" for="downloadEvery">Download the model every N steps (0 = off)</label><input id="downloadEvery" class="form-control dark-input" required type="number" min="0" value="0" data-save></div>
 </div>
 </div>
 <div class="panel" data-trainer="spectral">

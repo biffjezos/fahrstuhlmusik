@@ -120,6 +120,8 @@ impl TrainingJob {
             engine,
             data,
             checkpoints,
+            // The model library shows what the run has learned so far.
+            |model| self.keep_model(model).map(|_| ()),
             || self.settings_now(),
             || self.run.cancelled(),
             || {
@@ -149,12 +151,7 @@ impl TrainingJob {
         model: &hmmly_ml_audio::artifact::MusicTransformer,
         mut outcome: Value,
     ) -> Result<()> {
-        let mut bytes = Vec::new();
-        model.save(&mut bytes)?;
-        if model_store::transformer(&bytes)?.0 != self.model_id {
-            return Err(anyhow!("The trained model does not carry its name."));
-        }
-        let version = model_store::add_version(self.store.as_ref(), &self.model_id, &bytes)?;
+        let version = self.keep_model(model)?;
         training::set_field(&mut outcome, "model_version", json!(version));
         let cleanup = match remove_trained_sources(&self.dataset_lock, &self.root, &self.manifest) {
             Ok(removed) => json!({"completed": true, "removed_objects": removed}),
@@ -163,5 +160,14 @@ impl TrainingJob {
         training::set_field(&mut outcome, "source_audio_cleanup", cleanup);
         self.status("running", outcome);
         self.run.complete()
+    }
+
+    fn keep_model(&self, model: &hmmly_ml_audio::artifact::MusicTransformer) -> Result<u32> {
+        let mut bytes = Vec::new();
+        model.save(&mut bytes)?;
+        if model_store::transformer(&bytes)?.0 != self.model_id {
+            return Err(anyhow!("The trained model does not carry its name."));
+        }
+        super::keep(self.store.as_ref(), &self.model_id, &bytes)
     }
 }
