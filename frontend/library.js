@@ -137,6 +137,13 @@ async function refresh() {
   } catch (error) { fail(error); }
 }
 
+// The settings of a new model are folded away until New model opens them; the
+// button then saves, and they fold away again once the model is made.
+function fold(open) {
+  $("newModelSettings").hidden = !open;
+  $("newModel").textContent = open ? "Save" : "New model";
+}
+
 // An untrained model, made on the listed server with the fastest it has; in
 // this browser if there is none, or it does not say what it has.
 async function newModel() {
@@ -153,15 +160,23 @@ async function newModel() {
     say(`Creating ${name} on the server…`);
     await api("/models/initialize", { server, method: "POST", json: { model_id: name, ...spec, ...device } });
     emit("modelschanged");
+    fold(false);
     return say(`Created ${name} on the server.`);
   }
   say(`Creating ${name} in this browser…`);
   const made = await newModelFile(name, spec, await browserPrecision());
   const { name: kept, problem } = await keepModel(new Blob([made]), () => false);
   if (!kept) return say(`This browser already has a model ${name}.`, true);
+  fold(false);
   say(problem ? `Created ${name} until this page is closed; the browser could not store it: ${problem}` : `Created ${name} in this browser.`, !!problem);
 }
 $("newModel").addEventListener("click", async () => {
+  if ($("newModelSettings").hidden) {
+    status("newModelStatus", "");
+    $("newModelName").value = "";
+    fold(true);
+    return $("newModelName").focus();
+  }
   $("newModel").disabled = true;
   try {
     await newModel();

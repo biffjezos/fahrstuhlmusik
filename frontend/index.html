@@ -29,8 +29,6 @@
 <header class="topbar">
 <h1 class="page-title" id="pageTitle">Dashboard</h1>
 <div class="topbar-actions">
-<label class="visually-hidden" for="trainerChoice">Trainer</label>
-<select id="trainerChoice" class="trainer-choice form-select dark-input"></select>
 <span class="version-chip">BUILD · dev</span>
 </div>
 </header>
@@ -127,6 +125,8 @@
 <div data-library="models">
 <div class="panel">
 <div class="panel-kicker">NEW MODEL</div>
+<div id="newModelSettings" hidden>
+<label class="field-label" for="trainerChoice">Model type</label><select id="trainerChoice" class="trainer-choice form-select dark-input"></select>
 <label class="field-label" for="newModelName">Model name</label><input type="text" id="newModelName" class="form-control dark-input" maxlength="95" pattern="[A-Za-z0-9_\-]{1,95}" required>
 <div data-trainer="transformer">
 <div class="form-grid">
@@ -144,6 +144,7 @@
 <div><label class="field-label" for="transformerSeed">Random seed for a new model</label><input id="transformerSeed" class="form-control dark-input" required type="number" min="0" value="42" data-save></div>
 </div>
 </details>
+</div>
 </div>
 <div class="button-row"><button id="newModel" class="btn-primary-custom" type="button">New model</button><button id="loadModel" class="btn-outline-custom" type="button">Load from file</button></div>
 <input type="file" id="libraryModelFile" accept=".safetensors" aria-label="Model file to load" hidden>

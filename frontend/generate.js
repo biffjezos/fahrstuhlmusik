@@ -97,20 +97,35 @@ function showTrainer() {
 
 function showModels() {
   const listed = [...models, ...ownModels.filter((own) => !models.some((model) => model.model_id === own.model_id))];
-  const own = listed.filter((model) => model.type === trainer() && (trainer() === "transformer" || model.trained));
+  // Both types are listed: the model chosen says which one is at work.
+  const own = listed.filter((model) => model.type === "transformer" || model.trained);
   const options = own.map((model) =>
     new Option(`${model.model_id} · ${model.trained ? "trained" : "untrained"}${model.file ? " · in this browser" : ""}`, model.model_id));
   // With several models the user picks one; a single one needs no picking.
   if (options.length > 1) options.unshift(new Option("Select a model", ""));
   fill($("generateModel"), options.length ? options : [new Option("Train a model first", "")]);
+  if (followModel(listed)) return;
   showFit();
+}
+
+// Makes the chosen model's type the one at work; true if that changed it.
+function followModel(listed) {
+  const name = $("generateModel").value;
+  const model = listed.find((entry) => entry.model_id === name);
+  if (!model || model.type === trainer()) return false;
+  localStorage.setItem(`generate.${model.type}.generateModel`, name);
+  $("trainerChoice").value = model.type;
+  $("trainerChoice").dispatchEvent(new Event("change"));
+  return true;
 }
 
 for (const id of ["generateModel", "generateSeconds", "generateTemperature"]) {
   keepOnChange($(id), () => key($(id)));
 }
 $("generateContinuous").addEventListener("change", showTrainer);
-$("generateModel").addEventListener("change", showFit);
+$("generateModel").addEventListener("change", () => {
+  if (!followModel([...models, ...ownModels])) showFit();
+});
 on("cardschanged", showFit);
 on("placeschanged", (step) => {
   if (step !== "generate") return;

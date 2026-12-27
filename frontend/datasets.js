@@ -982,13 +982,9 @@ function upload() {
 async function send() {
   await loaded;
   checkStop();
-  let manifest;
-  try {
-    manifest = JSON.parse($("datasetManifestEditor").value);
-  } catch (error) {
-    throw new Error(`The manifest has an error: ${error.message}`);
-  }
-  if (manifest?.items?.length !== usable().length) throw new Error("The manifest must have exactly one entry for each recording.");
+  // Written anew from the recordings: a library may not have one yet.
+  const manifest = renderManifest();
+  if (manifest.items.length !== usable().length) throw new Error("The manifest must have exactly one entry for each recording.");
   for (const entry of manifest.items) {
     const source = items.find((item) => item.item_id === entry.item_id);
     if (!source) throw new Error(`Manifest item ${entry.item_id} has no recording.`);
@@ -1099,7 +1095,8 @@ async function preparedDataset() {
   const failed = items.filter((item) => item.error);
   if (failed.length) throw new Error(`Retry or remove what could not be read: ${failed.map((item) => item.original_filename).join(", ")}`);
   const backend = chosen();
-  if (!backend) throw new Error("Choose under Libraries → Recordings where the recordings are processed.");
+  // A library of tokens has no processing settings, and needs none.
+  if (!backend && usable().some((item) => !fromLibrary(item))) throw new Error("Choose under Libraries → Recordings where the recordings are processed.");
   if (!usable().length) throw new Error("The recordings from a library hold tokens, which this model cannot use. Add audio files.");
   const unprocessed = usable().filter((item) => !doneAt(item, backend));
   if (unprocessed.length) throw new Error(`${unprocessed.length} recording(s) are not processed. Press Process under Libraries → Recordings.`);
