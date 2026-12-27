@@ -1,6 +1,7 @@
 //! A training job, whatever the model: one route starts it, and the stored
 //! model decides which step loop it runs, beside each other in this folder.
 use crate::{
+    auth::Seen,
     claims::{self, Claim, Lease},
     compute::{self, Backend},
     dataset_ingest,
@@ -29,14 +30,17 @@ use std::{
     io::Write,
     path::{Path as FsPath, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 use tokio::sync::RwLock;
 
 mod spectral;
 mod transformer;
 
+/// How often a running job's idle limit is looked at.
+const IDLE_POLL: Duration = Duration::from_secs(5);
 /// How often a paused step loop looks again.
-const PAUSE_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+const PAUSE_POLL: Duration = Duration::from_millis(250);
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -69,6 +73,9 @@ struct TrainingSettings {
     epochs: u32,
     learning_rate: f64,
     checkpoint_every: u32,
+    /// Stop the job after this many minutes without a request from a client;
+    /// 0 keeps training.
+    idle_stop_minutes: u32,
 }
 
 impl Default for TrainingSettings {
@@ -78,6 +85,7 @@ impl Default for TrainingSettings {
             epochs: 1,
             learning_rate: 1e-4,
             checkpoint_every: 200,
+            idle_stop_minutes: 0,
         }
     }
 }
@@ -180,6 +188,37 @@ impl TrainingJob {
             _ => {}
         }
     }
+}
+
+/// Why a job was stopped by the server itself, beside its settings.
+const STOPPED: &str = "stopped.json";
+
+/// Stops the job as the Stop button does once no client was heard from for as
+/// long as its settings say, so that it can be resumed. Ends with the job.
+fn watch_idle(jobs: &jobs::Jobs, seen: &Seen, job_id: &str, directory: &FsPath) {
+    loop {
+        std::thread::sleep(IDLE_POLL);
+        if !matches!(jobs.active(jobs::Kind::Training, job_id), Ok(true)) {
+            return;
+        }
+        let minutes = read_json(&directory.join("settings.json"))
+            .and_then(|value| serde_json::from_value::<TrainingSettings>(value).ok())
+            .map_or(0, |settings| settings.idle_stop_minutes);
+        if idle_too_long(seen.idle(), minutes) {
+            let reason = json!(format!("stopped after {minutes} min without a connection"));
+            if let Err(error) = write_json(&directory.join(STOPPED), &reason) {
+                eprintln!("Cannot record why training stopped: {error:#}");
+            }
+            if let Err(error) = jobs.cancel(jobs::Kind::Training, job_id) {
+                eprintln!("Cannot stop the idle training job: {error:#}");
+            }
+            return;
+        }
+    }
+}
+
+fn idle_too_long(idle: Duration, minutes: u32) -> bool {
+    minutes > 0 && idle >= Duration::from_secs(u64::from(minutes) * 60)
 }
 
 /// Remove the source audio a job trained on, while nothing uploads or reuses
@@ -347,6 +386,15 @@ async fn start_training(
         spectral: s.spectral_engines.clone(),
         run,
     };
+    // An earlier stop of this job says nothing about this run.
+    let _ = fs::remove_file(job.directory.join(STOPPED));
+    let (jobs, seen, id, folder) = (
+        s.jobs.clone(),
+        s.seen.clone(),
+        job_id.clone(),
+        job.directory.clone(),
+    );
+    std::thread::spawn(move || watch_idle(&jobs, &seen, &id, &folder));
     tokio::task::spawn_blocking(move || {
         let _lease = lease;
         job.work(trainer);
@@ -366,7 +414,18 @@ async fn training_status(State(s): State<AppState>, Path(job_id): Path<String>) 
     if !safe_id(&job_id) {
         return invalid_id();
     }
-    job_status(&s.jobs, jobs::Kind::Training, &job_id)
+    let stopped = training_dir(&s, &job_id).and_then(|folder| read_json(&folder.join(STOPPED)));
+    match (stopped, s.jobs.status(jobs::Kind::Training, &job_id)) {
+        (Some(reason), Ok(Some(mut status)))
+            if status.get("state").and_then(Value::as_str) == Some("cancelled") =>
+        {
+            if let Some(fields) = status.as_object_mut() {
+                fields.insert("reason".to_owned(), reason);
+            }
+            Json(status).into_response()
+        }
+        _ => job_status(&s.jobs, jobs::Kind::Training, &job_id),
+    }
 }
 
 async fn cancel_training(State(s): State<AppState>, Path(job_id): Path<String>) -> Response {
@@ -382,6 +441,7 @@ struct SettingsUpdate {
     epochs: Option<u32>,
     learning_rate: Option<f64>,
     checkpoint_every: Option<u32>,
+    idle_stop_minutes: Option<u32>,
 }
 
 impl SettingsUpdate {
@@ -394,6 +454,9 @@ impl SettingsUpdate {
         }
         if let Some(value) = self.checkpoint_every {
             settings.checkpoint_every = value;
+        }
+        if let Some(value) = self.idle_stop_minutes {
+            settings.idle_stop_minutes = value;
         }
     }
 }
@@ -437,6 +500,14 @@ async fn update_training_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_stop_is_off_at_zero_and_counts_whole_minutes() {
+        assert!(!idle_too_long(Duration::from_secs(u64::MAX / 2), 0));
+        assert!(!idle_too_long(Duration::from_secs(119), 2));
+        assert!(idle_too_long(Duration::from_secs(120), 2));
+        assert_eq!(TrainingSettings::default().idle_stop_minutes, 0);
+    }
 
     #[test]
     fn settings_change_only_what_is_sent_and_stay_in_range() {

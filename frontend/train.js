@@ -19,7 +19,7 @@ const RESUMABLE = ["interrupted", "failed", "cancelled"];
 const trainer = () => window.Trainers.selected().id;
 const nameField = () => (trainer() === "spectral" ? "spectralModelId" : "transformerModelId");
 // The settings a running job takes; the learning rate is the Transformer's.
-const liveFields = (type) => ["transformerEpochs", "checkpointEvery", ...(type === "transformer" ? ["transformerLearningRate"] : [])];
+const liveFields = (type) => ["transformerEpochs", "checkpointEvery", "idleStopMinutes", ...(type === "transformer" ? ["transformerLearningRate"] : [])];
 // The dimensions of a new model, by the names the server takes.
 const SHAPE_FIELDS = window.Trainers.list.find((entry) => entry.id === "transformer").shape;
 
@@ -46,6 +46,7 @@ let latest = null;
 const settings = (type) => ({
   epochs: Number($("transformerEpochs").value),
   checkpoint_every: Number($("checkpointEvery").value),
+  idle_stop_minutes: Number($("idleStopMinutes").value),
   ...(type === "transformer" ? { learning_rate: Number($("transformerLearningRate").value) } : {}),
 });
 
@@ -71,6 +72,7 @@ function showButtons(checkpoint) {
 function detail(current) {
   if (current.state === "preparing") return ` · preparing ${current.items_done ?? 0}/${current.items_total ?? "?"} files`;
   if (current.error) return ` · ${current.error}`;
+  if (current.reason) return ` · ${current.reason}; press Resume training`;
   if (current.state === "paused") return " · waiting while audio is generated on its device";
   if (current.state === "interrupted") return " · the server restarted; press Resume training";
   const parts = [];
@@ -172,13 +174,13 @@ async function follow() {
         timer = setTimeout(follow, 5000);
         return report("Asking the server whether the job started…");
       }
-      const { previous } = unconfirmed;
+      const { previous, reason } = unconfirmed;
       unconfirmed = null;
       keep(previous);
       state = null;
       await follow();
       showButtons(latest?.checkpoint_step);
-      return report("The server did not start the job.", true);
+      return report(`The server did not start the job${reason ? `: ${reason}` : "."}`, true);
     }
     if (error.status === 404) {
       // This server does not know the job.
@@ -242,7 +244,8 @@ async function begin(type, modelId, datasetId, resume) {
       await follow();
       throw error;
     }
-    unconfirmed = { previous, misses: 0, stop: givenUp };
+    // An answer of the server itself says why; a lost one does not.
+    unconfirmed = { previous, misses: 0, stop: givenUp, reason: error.status >= 500 ? error.message : "" };
   }
   state = null;
   if (!unconfirmed && givenUp) await request(jobPath(), { method: "POST" });

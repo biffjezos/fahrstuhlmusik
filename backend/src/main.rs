@@ -46,6 +46,7 @@ struct AppState {
     /// Read-held by work that writes dataset files; write-held by deletion.
     pub(crate) dataset_lock: Arc<RwLock<()>>,
     pub(crate) tokenizing: Arc<tokenization::Queue>,
+    pub(crate) seen: auth::Seen,
 }
 
 /// The state of a server that keeps everything under `root`.
@@ -57,6 +58,7 @@ pub(crate) fn test_state(root: &std::path::Path) -> AppState {
         dataset_dir: root.to_path_buf(),
         dataset_lock: Arc::default(),
         tokenizing: tokenization::Queue::new(root.to_path_buf(), Arc::default()),
+        seen: auth::Seen::default(),
     }
 }
 
@@ -148,6 +150,7 @@ async fn main() -> Result<()> {
         tokenizing: tokenization::Queue::new(dataset_dir.clone(), dataset_lock.clone()),
         dataset_dir,
         dataset_lock,
+        seen: token.seen(),
     };
 
     let allowed_origins = std::env::var("ALLOWED_ORIGINS")

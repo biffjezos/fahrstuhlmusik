@@ -358,6 +358,15 @@ impl Jobs {
         Ok(Some(status))
     }
 
+    /// Whether the newest job of this name is still to end.
+    pub(crate) fn active(&self, kind: Kind, name: &str) -> Result<bool> {
+        let _gate = self.gate();
+        let Some(job) = self.latest(&kind.session(name))?.0 else {
+            return Ok(false);
+        };
+        Ok(!self.settle(job)?.state().is_terminal())
+    }
+
     pub(crate) fn cancel(&self, kind: Kind, name: &str) -> Result<Cancel> {
         let _gate = self.gate();
         let Some(job) = self.latest(&kind.session(name))?.0 else {
