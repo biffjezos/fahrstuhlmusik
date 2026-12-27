@@ -2,7 +2,7 @@
 // browser, or one of the servers, with the backends that machine reports.
 import { detect } from "./browser-song.js?v=dev";
 import { request } from "./http.js?v=dev";
-import { BROWSER, chosenServer, list, nameOf, setWhere, STEPS, where } from "./servers.js?v=dev";
+import { BROWSER, chosenServer, list, nameOf, setWhere, STEPS, tokenOf, where } from "./servers.js?v=dev";
 import { element, emit, on, status } from "./ui.js?v=dev";
 
 // Each server's backends as it lists them, by its entry in the list.
@@ -156,7 +156,7 @@ function select(step, part, label, options, value, pick) {
   const id = `${step}${part}`;
   const field = element("select", { id, className: "form-select dark-input" }, [
     new Option("Select", ""),
-    ...options.map((option) => Object.assign(new Option(option.missing ? `${option.name} (not available)` : option.name, option.id), { disabled: !!option.missing, title: option.missing || "" })),
+    ...options.map((option) => Object.assign(new Option(option.missing ? `${option.name} (${option.why || "not available"})` : option.name, option.id), { disabled: !!option.missing, title: option.missing || "" })),
   ]);
   field.value = value;
   field.addEventListener("change", () => {
@@ -182,20 +182,31 @@ function cardLine(step, card, picked) {
   return element("label", { className: "check-line" }, [input, ` ${card.label}${size}${card.usable ? "" : " (not usable)"}`]);
 }
 
-function note(step) {
+// Why the step's machine has not said what it computes on, or "".
+function unknown(step) {
   const machine = where(step);
-  if (!machine) return "";
-  if (machine !== BROWSER && !listed.has(machine)) return "Choose a connected server to see what it computes on.";
+  if (!machine) return "Choose where first.";
+  if (machine === BROWSER || listed.has(machine)) return "";
+  return tokenOf(machine) ? "This server does not answer: check it under Settings." : "Enter this server's token under Settings.";
+}
+
+function note(step) {
+  if (unknown(step)) return unknown(step);
   // What a machine lacks, and why.
   return backends(step).filter((backend) => backend.missing).map((backend) => `${backend.name}: ${backend.missing}`).join(" ");
 }
 
 function draw(host) {
   const step = host.dataset.place;
+  // For recordings every way there is stands in this list, so that none of them
+  // has to be looked for.
+  const offers = (text) => (step === "process" ? ` · ${text}` : "");
+  const here_ = step === "train" ? "This browser (new model files only)" : "This browser";
   const machines = [
-    { id: BROWSER, name: step === "train" ? "This browser (new model files only)" : "This browser" },
-    ...list().map((server) => ({ id: server.id, name: nameOf(server) })),
+    { id: BROWSER, name: here_ + offers(frames(step) ? "CPU" : "CPU or WebGPU") },
+    ...list().map((server) => ({ id: server.id, name: nameOf(server) + offers("original files or decoded audio") })),
   ];
+  if (!list().length) machines.push({ id: "none", name: `A server${offers("original files or decoded audio")}`, missing: "add one under Settings", why: "add one under Settings" });
   const picked = chosenCards(step).map((card) => card.label);
   host.replaceChildren(
     element("div", { className: "form-grid" }, [

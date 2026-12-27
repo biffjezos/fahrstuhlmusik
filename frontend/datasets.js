@@ -954,7 +954,10 @@ function showDone() {
 function showDecode() {
   const field = $("processDecode");
   const here_ = where("process") === BROWSER;
-  field.querySelector('[value="server"]').disabled = here_;
+  const [browserOption, serverOption] = [field.querySelector('[value="browser"]'), field.querySelector('[value="server"]')];
+  browserOption.textContent = here_ ? "In this browser: a server gets only the result" : "In this browser: uploads the decoded audio";
+  serverOption.textContent = `On the server: uploads your original files (of a video only its sound, decoded)${here_ ? " (choose a server under Where)" : ""}`;
+  serverOption.disabled = here_;
   field.value = decodeAt();
 }
 $("processDecode").addEventListener("change", () => {
