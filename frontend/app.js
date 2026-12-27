@@ -25,7 +25,7 @@ function showView() {
   for (const link of document.querySelectorAll(".side-nav a")) {
     link.classList.toggle("active", link.hash === `#${view.dataset.view}`);
   }
-  $("crumb").textContent = view.querySelector("h2").textContent.toUpperCase();
+  $("pageTitle").textContent = view.dataset.title;
   window.scrollTo(0, 0);
   emit("viewshown", view.dataset.view);
 }
