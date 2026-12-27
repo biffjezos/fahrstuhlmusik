@@ -1110,12 +1110,35 @@ async function preparedDataset() {
   return $("transformerDatasetId").value;
 }
 
-// A manifest the training server holds: its recordings are there already.
+// Of a manifest's recordings, sends what the server lacks from whichever
+// library holds them. Says which ones neither has.
+async function sendHeld(manifest, fft) {
+  const all = [...items, ...shelved];
+  const found = new Map(manifest.items.map((entry) => [entry.item_id,
+    all.find((item) => item.pcm?.audio_sha256 === entry.audio_sha256 && held(item, fft))]));
+  const missing = [];
+  for (const entry of manifest.items) {
+    if (found.get(entry.item_id)) continue;
+    const path = `/datasets/${encodeURIComponent(manifest.dataset_id)}/items/${encodeURIComponent(entry.item_id)}`;
+    const { available } = await request(`${path}/${fft ? `frames/${fft}` : "availability"}`);
+    if (!available) missing.push(entry.item_id);
+  }
+  if (missing.length) throw new Error(`${missing.length} recording(s) have no ${fft ? "frames" : "tokens"}, neither on the server nor in this browser. Load or process them under Libraries → Recordings: ${missing.join(", ")}`);
+  const here_ = { ...manifest, items: manifest.items.filter((entry) => found.get(entry.item_id)) };
+  await working(() => transfer(here_, fft, (entry) => found.get(entry.item_id)));
+}
+
+// A manifest the training server holds. One whose upload was not finished
+// lacks recordings there, which this browser may still have.
 async function serverDataset(id) {
   report(`Checking dataset ${id} on the server…`);
   const state = await request(`/datasets/${encodeURIComponent(id)}/status`);
-  // Frames are not part of the status; the job says what is missing of them.
-  if (!window_() && state.missing_count) throw new Error(`${state.missing_count} recording(s) of dataset ${id} have no tokens on the server.`);
+  const fft = window_();
+  // Frames are not part of the status, so each recording is asked about.
+  if (!fft && !state.missing_count) return id;
+  await reading;
+  goOn();
+  await sendHeld(await request(`/datasets/${encodeURIComponent(id)}`), fft);
   return id;
 }
 
@@ -1127,9 +1150,6 @@ async function savedDataset(name) {
   goOn();
   const manifest = structuredClone(saved.manifest);
   const fft = window_();
-  const all = [...items, ...shelved];
-  const found = new Map(manifest.items.map((entry) => [entry.item_id,
-    all.find((item) => item.pcm?.audio_sha256 === entry.audio_sha256 && held(item, fft))]));
   // The server adds to a dataset it has: one holding other recordings than
   // this manifest would train on those too, so this one gets an ID of its own.
   const stored_ = await request(`/datasets/${encodeURIComponent(manifest.dataset_id)}`).catch((error) => {
@@ -1149,16 +1169,7 @@ async function savedDataset(name) {
     keepManifest(name, manifest);
     await request("/datasets/validate", { method: "POST", json: manifest });
   });
-  const missing = [];
-  for (const entry of manifest.items) {
-    if (found.get(entry.item_id)) continue;
-    const path = `/datasets/${encodeURIComponent(manifest.dataset_id)}/items/${encodeURIComponent(entry.item_id)}`;
-    const { available } = await request(`${path}/${fft ? `frames/${fft}` : "availability"}`);
-    if (!available) missing.push(entry.item_id);
-  }
-  if (missing.length) throw new Error(`Neither this browser nor the server has ${fft ? "frames" : "tokens"} for: ${missing.join(", ")}`);
-  const here_ = { ...manifest, items: manifest.items.filter((entry) => found.get(entry.item_id)) };
-  await working(() => transfer(here_, fft, (entry) => found.get(entry.item_id)));
+  await sendHeld(manifest, fft);
   return manifest.dataset_id;
 }
 
