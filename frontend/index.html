@@ -99,6 +99,7 @@
 <div><label class="field-label" for="modelChunk">Chunk (frames)</label><input id="modelChunk" class="form-control dark-input" required type="number" min="1" step="1" data-save></div>
 <div><label class="field-label" for="modelMemory">Memory tokens</label><input id="modelMemory" class="form-control dark-input" required type="number" min="1" step="1" data-save></div>
 </div>
+<div id="precisionField" class="form-grid" hidden><div><label class="field-label" for="modelPrecision">Precision of the new model</label><select id="modelPrecision" class="form-select dark-input" data-save><option value="">Select</option><option value="float32">32-bit float</option><option value="float16">16-bit float (Volta and Turing tensor cores)</option><option value="bfloat16">bfloat16 (Ampere and newer)</option></select></div></div>
 <p id="machineStatus" class="panel-description"></p>
 <div class="button-row">
 <button id="startTraining" class="btn-primary-custom" type="button">Train ↗</button>

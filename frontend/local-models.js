@@ -85,13 +85,13 @@ export async function ensureModel(name, type, describe) {
   if (found && found.type !== type) throw new Error(`"${name}" is a ${found.type} model. Choose another name.`);
   const file = () => (connected ? modelBlob(name, { server: "train" }) : found.file);
   if (found) return { created: false, file };
-  const model = { type, ...describe() };
+  const { precision, ...model } = { type, ...describe() };
   if (connected) {
     await request("/models/initialize", { server: "train", method: "POST", json: { model_id: name, ...model, ...chosen("train") } });
     emit("modelschanged");
     return { created: true, file };
   }
-  const made = new Blob([await newModelFile(name, model)]);
+  const made = new Blob([await newModelFile(name, model, precision)]);
   const { problem } = await keepModel(made, () => false);
   return { created: true, file: () => made, problem };
 }

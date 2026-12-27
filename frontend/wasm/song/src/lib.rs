@@ -1,12 +1,14 @@
 //! Generation and tokenizing in the browser, on its CPU or through WebGPU, with
 //! the model and `EnCodec` code of `hmmly-ml`. The person names the backend; neither stands
 //! in for the other.
+use fahrstuhlmusik_song::models::NewModel;
 use fahrstuhlmusik_song::{
     render, spectral_wav, stereo, wav_bytes, Report, CODEC_URL, DEFAULT_TOP_K,
 };
 use hmmly_audio::pcm;
 use hmmly_compute::Role;
 use hmmly_compute_wgpu::WgpuDevice;
+use hmmly_ml_audio::config::Precision;
 use hmmly_ml_audio::{
     artifact,
     codec::{
@@ -63,12 +65,17 @@ pub fn model_info(model: Vec<u8>) -> Result<String, JsError> {
 }
 
 /// The file of a new model, described as the server's initialize route takes
-/// it. Without a server's device it is made in full precision.
+/// it. `precision` is the number format of a Transformer's weights, which the
+/// user chooses when there is no server's device to ask.
 #[wasm_bindgen]
-pub fn new_model(name: &str, model: &str) -> Result<Vec<u8>, JsError> {
-    let model = serde_json::from_str(model).map_err(error)?;
-    fahrstuhlmusik_song::models::new_file(name, &model, hmmly_ml_audio::config::Precision::Float32)
-        .map_err(error)
+pub fn new_model(name: &str, model: &str, precision: Option<String>) -> Result<Vec<u8>, JsError> {
+    let model: NewModel = serde_json::from_str(model).map_err(error)?;
+    let precision = match precision {
+        Some(precision) => serde_json::from_value(precision.into()).map_err(error)?,
+        None if matches!(model, NewModel::Spectral { .. }) => Precision::Float32,
+        None => return Err(error("Choose the precision of the new model.")),
+    };
+    fahrstuhlmusik_song::models::new_file(name, &model, precision).map_err(error)
 }
 
 /// How audio reaches the encoder; the server takes only tokens of its own.

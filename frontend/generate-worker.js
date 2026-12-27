@@ -49,7 +49,7 @@ self.addEventListener("message", async ({ data }) => {
       return;
     }
     if (data.create) {
-      const file = newModel(data.create.name, JSON.stringify(data.create.model));
+      const file = newModel(data.create.name, JSON.stringify(data.create.model), data.create.precision);
       self.postMessage({ file }, [file.buffer]);
       return;
     }

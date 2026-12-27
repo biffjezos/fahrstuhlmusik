@@ -38,8 +38,8 @@ export async function describeModel(file) {
 }
 
 // The file of a new model, made here without a server.
-export async function newModelFile(name, model) {
-  return (await ask({ create: { name, model } })).file;
+export async function newModelFile(name, model, precision) {
+  return (await ask({ create: { name, model, precision } })).file;
 }
 
 // Makes token files on `backend`, one recording at a time, in a worker that

@@ -27,7 +27,6 @@ function timeLeft(done, total, from) {
   return ` · about ${left < 90 ? `${Math.ceil(left)} s` : `${Math.ceil(left / 60)} min`} left`;
 }
 const factsAt = (item, backend) => (inBrowser(backend) ? item.pcm : item.sent);
-// The server's address; null while none is set.
 function doneAt(item, backend) {
   if (!backend) return false;
   if (inBrowser(backend)) return !!item.tokens && !!item.pcm;

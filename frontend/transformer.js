@@ -1,7 +1,7 @@
 // Transformer training: what the server's machine can train, one button from
 // recordings to a running job, and the job's progress.
 import { ensureModel, saveModel } from "./local-models.js?v=dev";
-import { blobRequest, request, save } from "./http.js?v=dev";
+import { blobRequest, connectedTo, request, save } from "./http.js?v=dev";
 import { $, emit, invalid, on, status } from "./ui.js?v=dev";
 import { ensureDataset } from "./datasets.js?v=dev";
 import { cardsMissing, chosen, warnFit } from "./cards.js?v=dev";
@@ -182,7 +182,11 @@ async function begin(modelId, datasetId, resume) {
 // What a new model of this name would be, from the fields.
 function newModel() {
   if (!valid(Object.values(SHAPE_FIELDS))) throw new Error("Enter the size of the new model.");
+  // A server says what its device computes with; without one the user does.
+  const precision = connectedTo("train") ? null : $("modelPrecision").value;
+  if (precision === "") throw new Error("Choose the precision of the new model.");
   return {
+    precision,
     seed: Number($("transformerSeed").value),
     shape: Object.fromEntries(Object.entries(SHAPE_FIELDS).map(([key, id]) => [key, Number($(id).value)])),
   };
@@ -200,6 +204,9 @@ function showFit() {
 }
 
 for (const id of ["transformerModelId", ...Object.values(SHAPE_FIELDS)]) $(id).addEventListener("change", showFit);
+const showPrecision = () => { $("precisionField").hidden = !!connectedTo("train"); };
+for (const event of ["connected", "serverschanged", "viewshown"]) on(event, showPrecision);
+showPrecision();
 on("cardschanged", showFit);
 on("modelschanged", showFit);
 
