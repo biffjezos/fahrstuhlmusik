@@ -5,7 +5,8 @@ use crate::{
     claims::{self, Claim, Lease},
     compute::{self, Backend},
     http::{api_error, ApiJson},
-    model_store, AppState,
+    jobs::new_id,
+    model_store, songs, AppState,
 };
 use anyhow::Result;
 use axum::{
@@ -102,7 +103,13 @@ async fn generate(State(s): State<AppState>, ApiJson(req): ApiJson<GenerateReque
             Err(error) => return engine_failed(error),
         };
         match engine.generate(&model, seconds, temperature, &cancelled) {
-            Ok(audio) => wav_response(audio),
+            Ok(audio) => wav_response(audio, |wav| {
+                // The answer holds the song whether or not it can be kept.
+                if let Err(error) = songs::keep(&s.dataset_dir, &req.model_id, &new_id("song"), wav)
+                {
+                    eprintln!("Cannot keep the song: {error:#}");
+                }
+            }),
             Err(error) => api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "MODEL_GENERATION_FAILED",
@@ -113,9 +120,12 @@ async fn generate(State(s): State<AppState>, ApiJson(req): ApiJson<GenerateReque
     .await
 }
 
-fn wav_response(audio: Vec<f32>) -> Response {
+fn wav_response(audio: Vec<f32>, keep: impl FnOnce(&[u8])) -> Response {
     match spectral_wav(audio) {
-        Ok(wav) => ([(header::CONTENT_TYPE, "audio/wav")], wav).into_response(),
+        Ok(wav) => {
+            keep(&wav);
+            ([(header::CONTENT_TYPE, "audio/wav")], wav).into_response()
+        }
         Err(error) => api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "WAV_ENCODING_FAILED",

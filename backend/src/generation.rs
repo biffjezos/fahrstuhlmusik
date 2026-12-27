@@ -14,7 +14,7 @@ use crate::{
     jobs::{new_id, Kind, Run},
     model_store,
     model_store::safe_id,
-    training, AppState,
+    songs, training, AppState,
 };
 use anyhow::{anyhow, Context, Result};
 use axum::{
@@ -84,11 +84,13 @@ struct Output {
 }
 
 impl Output {
+    fn segment(&self, index: usize) -> PathBuf {
+        self.directory.join(format!("segment-{index}.wav"))
+    }
+
     fn write(&mut self, audio: &Planar) -> Result<()> {
         let bytes = wav_bytes(audio)?;
-        let path = self
-            .directory
-            .join(format!("segment-{}.wav", self.segments));
+        let path = self.segment(self.segments);
         replace(&path, |sink| Ok(sink.write_all(&bytes)?))?;
         self.segments += 1;
         self.samples += audio.frames() as u64;
@@ -363,9 +365,20 @@ async fn start(State(s): State<AppState>, ApiJson(request): ApiJson<GenerateRequ
             )
         }
     };
+    let (root, model) = (s.dataset_dir.clone(), request.model_id.clone());
+    let tag = format!("{}.{job_id}", options.seed);
     tokio::task::spawn_blocking(move || {
         let _lease = lease;
         let result = run(&weights, options, &mut output);
+        // A song with an end is kept, one stopped early as far as it got; an
+        // endless one is not held whole.
+        if result.is_ok() && !output.continuous && output.segments > 0 {
+            let parts: Vec<_> = (0..output.segments).map(|i| output.segment(i)).collect();
+            let kept = songs::joined(&parts).and_then(|wav| songs::keep(&root, &model, &tag, &wav));
+            if let Err(error) = kept {
+                eprintln!("Cannot keep the song: {error:#}");
+            }
+        }
         let recorded = output.finish(options.seed, result);
         if let Err(error) = recorded {
             eprintln!("Cannot record the generation result: {error:#}");

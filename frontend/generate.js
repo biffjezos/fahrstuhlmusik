@@ -7,6 +7,7 @@ import { duration, gpuTiles, number, tiles } from "./metrics.js?v=dev";
 import { browserSong } from "./browser-song.js?v=dev";
 import { backendOf, choiceMissing, chosen, warnFit } from "./places.js?v=dev";
 import { BROWSER, chosenServer, where } from "./servers.js?v=dev";
+import { keepSong } from "./music.js?v=dev";
 
 // Where a song is made: this browser or the generation server.
 const here = () => where("generate") === BROWSER;
@@ -59,6 +60,7 @@ function buttons() {
   $("generate").disabled = busy || unchosen;
   $("generateStop").disabled = !(transformer ? running : spectralBusy && stopHere);
   $("generateSave").disabled = transformer ? !segments.length : !spectralAudio;
+  $("generateKeep").disabled = $("generateSave").disabled;
 }
 
 // Length and temperature are kept per trainer.
@@ -414,6 +416,18 @@ $("generateSave").addEventListener("click", async () => {
     else save(spectralAudio, "spectral.wav");
   } catch (error) {
     status(`${name}GenerateStatus`, `Could not save the audio: ${error.message}`, true);
+  }
+});
+
+$("generateKeep").addEventListener("click", async () => {
+  const name = trainer();
+  const say = (message, bad) => status(`${name}GenerateStatus`, message, bad);
+  try {
+    const title = name === "transformer" ? `${songName}` : `spectral-${new Date().toISOString().slice(0, 19).replaceAll(":", "-")}`;
+    await keepSong(`${title}.wav`, name === "transformer" ? await song() : spectralAudio);
+    say("Kept under Libraries → Generated Music.");
+  } catch (error) {
+    say(`Could not keep the audio: ${error.message}`, true);
   }
 });
 

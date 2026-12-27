@@ -8,6 +8,7 @@ import "./library.js?v=dev";
 import "./datasets.js?v=dev";
 import "./server-recordings.js?v=dev";
 import "./manifests.js?v=dev";
+import "./music.js?v=dev";
 import "./train.js?v=dev";
 import "./generate.js?v=dev";
 import "./link.js?v=dev";

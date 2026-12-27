@@ -105,6 +105,7 @@
 <button id="generate" class="btn-primary-custom" type="button">Generate ↗</button>
 <button id="generateStop" class="btn-danger-quiet" type="button" disabled>Stop</button>
 <button id="generateSave" class="btn-outline-custom" type="button" disabled>Save audio</button>
+<button id="generateKeep" class="btn-outline-custom" type="button" disabled>Keep in library</button>
 </div>
 <div class="inline-status" data-cardhint="generate"></div>
 <div id="generateFit" class="inline-status" role="status"></div>
@@ -117,11 +118,12 @@
 <div class="job-metrics" id="spectralGenerateMetrics"></div>
 <audio id="player" class="audio-player" controls></audio>
 </div>
+<div id="copiedSong" hidden><p id="copiedSongName" class="panel-description"></p><audio id="copiedSongPlayer" class="audio-player" controls></audio></div>
 </div>
 </section>
 
 <section data-view="models" data-title="Libraries" class="section-block">
-<div class="button-row library-switch"><button type="button" class="btn-outline-custom" data-show-library="models">Models</button><button type="button" class="btn-outline-custom" data-show-library="recordings">Recordings</button><button type="button" class="btn-outline-custom" data-show-library="manifests">Training Manifests</button></div>
+<div class="button-row library-switch"><button type="button" class="btn-outline-custom" data-show-library="models">Models</button><button type="button" class="btn-outline-custom" data-show-library="recordings">Recordings</button><button type="button" class="btn-outline-custom" data-show-library="manifests">Training Manifests</button><button type="button" class="btn-outline-custom" data-show-library="music">Generated Music</button></div>
 <div data-library="models">
 <div class="panel">
 <div class="panel-kicker">NEW MODEL</div>
@@ -218,6 +220,19 @@
 </div>
 </div>
 <div id="serverManifests"></div>
+</div>
+<div data-library="music">
+<div class="panel">
+<div class="button-row"><a class="btn-primary-custom" href="#generate">New music ↗</a><button id="loadSong" class="btn-outline-custom" type="button">Load from file</button></div>
+<input type="file" id="loadSongFile" accept="audio/*" aria-label="Audio file to load" hidden>
+<div id="musicStatus" class="inline-status" role="status"></div>
+<audio id="musicPlayer" class="audio-player" controls hidden></audio>
+</div>
+<div class="panel mt-3">
+<div class="panel-kicker">IN THIS BROWSER</div>
+<div id="localSongs" class="model-list"></div>
+</div>
+<div id="serverSongs"></div>
 </div>
 </section>
 
