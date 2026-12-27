@@ -118,6 +118,8 @@
 <div><label class="field-label" for="checkpointEvery">Save a checkpoint every N steps</label><input id="checkpointEvery" class="form-control dark-input" required type="number" min="1" max="100000" value="200" data-save></div>
 <div><label class="field-label" for="idleStopMinutes">Stop if no connection for N minutes (0 = keep training)</label><input id="idleStopMinutes" class="form-control dark-input" required type="number" min="0" max="4294967295" step="1" value="0" data-save></div>
 </div>
+<div data-place="train"></div>
+<div class="inline-status" data-cardhint="train"></div>
 <p id="machineStatus" class="panel-description"></p>
 <div class="button-row">
 <button id="startTraining" class="btn-primary-custom" type="button">Train ↗</button>
@@ -127,8 +129,6 @@
 <button id="downloadModel" class="btn-outline-custom" type="button" hidden>Download trained model</button>
 <button id="downloadCheckpoint" class="btn-outline-custom" type="button" hidden>Download latest checkpoint</button>
 </div>
-<div data-place="train"></div>
-<div class="inline-status" data-cardhint="train"></div>
 <div id="transformerSize" class="inline-status" role="status" data-trainer="transformer"></div>
 <div id="transformerFit" class="inline-status" role="status" data-trainer="transformer"></div>
 <div id="transformerStatus" class="inline-status" role="status"></div>
