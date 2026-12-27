@@ -213,7 +213,9 @@ pub(crate) fn list(store: &dyn ArtifactStore) -> Result<Vec<Value>> {
         };
         info.model_id = name;
         let mut model = serde_json::to_value(info)?;
-        model["file_bytes"] = bytes.len().into();
+        if let Some(fields) = model.as_object_mut() {
+            fields.insert("file_bytes".to_owned(), bytes.len().into());
+        }
         models.push(model);
     }
     Ok(models)
