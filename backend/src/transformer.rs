@@ -42,6 +42,12 @@ struct Pair {
 
 /// Whether two steps, as chosen on a page, would meet on one device here.
 async fn shared_device(ApiJson(Pair { one, other }): ApiJson<Pair>) -> Response {
+    // Only cards this machine has: each list is then as short as its cards.
+    for choice in [&one, &other] {
+        if let Err(message) = compute::chosen(compute::offers(), choice.backend, &choice.cards) {
+            return compute::invalid(message);
+        }
+    }
     let shared = claims::share_device((one.backend, &one.cards), (other.backend, &other.cards));
     Json(serde_json::json!({ "shared": shared })).into_response()
 }
