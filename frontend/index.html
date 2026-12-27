@@ -99,7 +99,7 @@
 <div><label class="field-label" for="generateTemperature">Temperature</label><input type="number" id="generateTemperature" class="form-control dark-input" step="any" required></div>
 <div data-trainer="transformer"><label class="field-label" for="generateSeed">Seed (optional)</label><input type="number" id="generateSeed" class="form-control dark-input" min="0" data-save></div>
 </div>
-<div id="localModel" hidden><label class="field-label" for="generateModelFile">Or a model file on this computer</label><input type="file" id="generateModelFile" class="form-control file-input" accept=".safetensors"></div>
+<div id="localModel" hidden><div class="button-row"><button id="chooseModelFile" class="btn-outline-custom" type="button">Use a model file on this computer</button></div><input type="file" id="generateModelFile" accept=".safetensors" aria-label="Model file to use" hidden></div>
 <label class="check-line" data-trainer="transformer"><input id="generateContinuous" type="checkbox" data-save> Continuous (until you stop it)</label>
 <div class="button-row">
 <button id="generate" class="btn-primary-custom" type="button">Generate ↗</button>
@@ -169,11 +169,14 @@
 <div data-library="recordings">
 <div class="panel">
 <div class="panel-kicker">IN THIS BROWSER</div>
-<label class="field-label" for="recordingLibrary">Library</label><select id="recordingLibrary" class="form-select dark-input"></select>
-<div class="button-row"><button id="newLibrary" class="btn-outline-custom" type="button">New library</button><button id="loadLibrary" class="btn-outline-custom" type="button">Load from file</button><button id="saveLibrary" class="btn-outline-custom" type="button">Save to file</button><button id="deleteLibrary" class="btn-danger-quiet" type="button" hidden>Delete library</button></div>
+<div class="button-row"><button id="newLibrary" class="btn-outline-custom" type="button">New library</button><button id="loadLibrary" class="btn-outline-custom" type="button">Load from file</button></div>
+<div id="recordingLibraries" class="model-list"></div>
 <p class="panel-description">Train uses the library shown here. A library file keeps the recordings' tokens and descriptions, not their audio.</p>
 <input type="file" id="loadLibraryFile" accept=".hmlib" aria-label="Library file to load" hidden>
 <div id="recordingLibraryStatus" class="inline-status" role="status"></div>
+</div>
+<div class="panel mt-3">
+<div class="panel-kicker" id="shownLibrary">LIBRARY</div>
 <div class="job-metrics" id="libraryRecordings"></div>
 <fieldset id="processPlace" class="plain">
 <legend class="field-label">Processing</legend>
@@ -182,8 +185,8 @@
 <select id="processDecode" class="form-select dark-input"><option value="">Select</option><option value="browser">In this browser: a server gets only the audio or the result</option><option value="server">On that server: uploads your original files (of a video only its audio track)</option></select>
 </fieldset>
 <div id="datasetAdapter" class="inline-status" hidden></div>
-<label class="field-label" for="datasetAudioFiles">Add audio or video files</label>
-<input id="datasetAudioFiles" type="file" accept=".mp3,.aac,.m4a,.wav,.flac,.ogg,.mp4,.m4v,.mp4v,audio/*,video/mp4,video/x-m4v" multiple class="form-control file-input">
+<div class="button-row"><button id="addAudioFiles" class="btn-outline-custom" type="button">Add audio or video files</button></div>
+<input id="datasetAudioFiles" hidden aria-label="Audio or video files to add" type="file" accept=".mp3,.aac,.m4a,.wav,.flac,.ogg,.mp4,.m4v,.mp4v,audio/*,video/mp4,video/x-m4v" multiple>
 <div class="button-row"><button id="processRecordings" class="btn-primary-custom" type="button">Process</button><button id="stopProcessing" class="btn-danger-quiet" type="button" hidden>Stop</button></div>
 <div id="datasetStatus" class="inline-status" role="status">No recordings yet.</div>
 <div id="datasetFileList" class="file-list" aria-live="polite"></div>

@@ -285,6 +285,7 @@ async function localModel(model) {
 }
 
 // A file chosen here is loaded like any other and selected.
+$("chooseModelFile").addEventListener("click", () => $("generateModelFile").click());
 $("generateModelFile").addEventListener("change", async (event) => {
   const file = event.target.files[0];
   event.target.value = "";

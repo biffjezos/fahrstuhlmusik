@@ -27,6 +27,7 @@
 .trainer-choice { width: auto; }
 
 [data-view][hidden] { display: none !important; }
+.button-row > [hidden], fieldset[hidden] { display: none !important; }
 .inline-status.is-error { color: #ff9b80; }
 .file-list { max-height: 360px; overflow-y: auto; margin-top: 12px; }
 .advanced { margin-top: 18px; }

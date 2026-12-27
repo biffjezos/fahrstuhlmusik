@@ -214,10 +214,35 @@ async function restore() {
   if (items.length) report(`${items.length} recording(s) kept from an earlier visit.`);
 }
 
+const sizeOf = (item) => [item.sourceFile, item.tokens, ...Object.values(item.frames || {})]
+  .reduce((sum, part) => sum + (part?.size || 0), 0);
+
+// Every library as a row, each with what can be done with it.
 function showLibraries() {
-  $("recordingLibrary").replaceChildren(...libraries.map((name) => new Option(name, name)));
-  $("recordingLibrary").value = library_;
-  $("deleteLibrary").hidden = library_ === FIRST_LIBRARY;
+  const all = [...items, ...shelved];
+  $("recordingLibraries").replaceChildren(...libraries.map((name) => {
+    const own = all.filter((item) => libraryOf(item) === name);
+    const shown = name === library_;
+    const act = (label, work, style) => {
+      const node = button(label, () => work().catch((error) => libraryReport(error.message, true)), style);
+      node.disabled = atWork();
+      return node;
+    };
+    const open = act(shown ? "Shown below" : "Open", () => openLibrary(name));
+    if (shown) open.disabled = true;
+    return element("div", { className: "button-row model-row" }, [
+      element("div", {}, [
+        element("strong", { textContent: name }),
+        element("div", { className: "small-muted", textContent: `${own.length} recording(s) · ${formatBytes(own.reduce((sum, item) => sum + sizeOf(item), 0))}` }),
+      ]),
+      element("div", { className: "row-actions" }, [
+        open,
+        act("Save to file", async () => { await openLibrary(name); await saveLibrary(); }, "btn-outline-custom"),
+        ...(name === FIRST_LIBRARY ? [] : [act("Delete", async () => { await openLibrary(name); await deleteLibrary(); }, "btn-danger-quiet")]),
+      ]),
+    ]);
+  }));
+  $("shownLibrary").textContent = `LIBRARY: ${library_.toUpperCase()}`;
 }
 
 // Work on the recordings belongs to the library it started in.
@@ -308,7 +333,8 @@ function showControls() {
   const busy = runAsked || uploading;
   $("processRecordings").disabled = busy;
   $("processPlace").disabled = busy;
-  for (const id of ["recordingLibrary", "newLibrary", "deleteLibrary"]) $(id).disabled = busy;
+  $("newLibrary").disabled = busy;
+  showLibraries();
   $("stopProcessing").hidden = !busy;
   $("stopProcessing").disabled = stop.signal.aborted;
 }
@@ -461,6 +487,10 @@ function renderFiles() {
     ]);
   }));
   emit("recordingschanged");
+  showLibraries();
+  // Only source files are processed: a library of tokens has nothing to set.
+  const withSources = items.some((item) => item.sourceFile);
+  $("processPlace").hidden = $("processRecordings").hidden = !withSources;
   for (const id of ["datasetDescription", "datasetRightsBasis", "datasetRightsConfirmed", "datasetAutoSplits"]) {
     $(id).disabled = uploading;
   }
@@ -759,6 +789,7 @@ async function assignSplits() {
   renderManifest();
 }
 
+$("addAudioFiles").addEventListener("click", () => $("datasetAudioFiles").click());
 $("datasetAudioFiles").addEventListener("change", async (event) => {
   const files = [...event.target.files];
   event.target.value = "";
@@ -1356,17 +1387,12 @@ async function loadLibrary(file) {
   }
   renderFiles();
   await persist();
+  report(`${items.length} recording(s) in “${library_}”.`);
   libraryReport(`Loaded “${name}”: ${added} added, ${present} already in the list${other ? `, ${other} made by another version of the tokenizer and left out` : ""}.`);
 }
 
 const libraryFailed = (error) => libraryReport(error.message, true);
-$("recordingLibrary").addEventListener("change", () => openLibrary($("recordingLibrary").value).catch((error) => {
-  showLibraries();
-  libraryFailed(error);
-}));
 $("newLibrary").addEventListener("click", () => newLibrary().catch(libraryFailed));
-$("deleteLibrary").addEventListener("click", () => deleteLibrary().catch(libraryFailed));
-$("saveLibrary").addEventListener("click", () => saveLibrary().catch((error) => libraryReport(error.message, true)));
 $("loadLibrary").addEventListener("click", () => $("loadLibraryFile").click());
 $("loadLibraryFile").addEventListener("change", (event) => {
   const [file] = event.target.files;
