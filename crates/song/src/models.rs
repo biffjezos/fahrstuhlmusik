@@ -34,16 +34,16 @@ pub enum NewModel {
     Spectral { preprocessing: Preprocessing },
 }
 
+/// What the processor computes a Transformer in; a Spectral model's weights
+/// are always kept in it.
+pub const CPU_PRECISION: Precision = Precision::Float32;
+
 /// The file of a new model of either type, made the same way by the server and
 /// by a browser without one.
 ///
 /// # Errors
 ///
 /// The name or the sizes cannot make a model.
-/// What the processor computes a Transformer in; a Spectral model's weights
-/// are always kept in it.
-pub const CPU_PRECISION: Precision = Precision::Float32;
-
 pub fn new_file(name: &str, model: &NewModel, precision: Precision) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     match model {

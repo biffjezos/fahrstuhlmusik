@@ -527,9 +527,10 @@ async function processOnServer(pending, backend, fft) {
     renderFiles();
   };
   try {
-    for (const item of sent) {
+    for (const [index, item] of sent.entries()) {
       checkStop();
-      const asked = fft ? { method: "POST" } : { method: "POST", json: { backend: device.backend, card: device.cards[0] } };
+      // With several cards chosen they take the recordings in turn.
+      const asked = fft ? { method: "POST" } : { method: "POST", json: { backend: device.backend, card: device.cards[index % device.cards.length] } };
       await settle(item, await ask(url(item), asked).catch(async (error) => {
         if (error.status === 404) {
           delete item.sent;

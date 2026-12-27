@@ -13,8 +13,9 @@ let here = null;
 const trainer = () => window.Trainers.selected().id;
 // The Spectral model's frames are computed on the processor everywhere.
 const frames = (step) => step === "process" && trainer() === "spectral";
-// Only a Transformer step can be shared by several cards, and only CUDA's.
-const several = (step) => step === "train" && trainer() === "transformer";
+// Several CUDA cards can share a Transformer's training, or tokenize a
+// recording each. Vulkan's card may be any of them, so it is used alone.
+const several = (step) => step !== "generate" && trainer() === "transformer" && backendOf(step) === "cuda";
 
 const browserBackends = (step) => [
   { id: "cpu", name: "CPU" },
@@ -57,7 +58,7 @@ function chosenCards(step) {
   const all = cards(step).filter((card) => card.usable);
   const stored = JSON.parse(localStorage.getItem(cardsKey(step)) || "[]");
   const found = all.filter((card) => stored.includes(card.label));
-  const fits = found.length === 1 || (several(step) && backendOf(step) === "cuda");
+  const fits = found.length === 1 || several(step);
   if (found.length && found.length === stored.length && fits) return found;
   // A choice that no longer matches is dropped.
   if (stored.length) localStorage.removeItem(cardsKey(step));
@@ -137,7 +138,7 @@ function select(step, part, label, options, value, pick) {
 
 function cardLine(step, card, picked) {
   const input = element("input", {
-    type: several(step) && backendOf(step) === "cuda" ? "checkbox" : "radio",
+    type: several(step) ? "checkbox" : "radio",
     name: `cards-${step}`, value: card.label, checked: picked.includes(card.label), disabled: !card.usable,
   });
   input.addEventListener("change", () => {
