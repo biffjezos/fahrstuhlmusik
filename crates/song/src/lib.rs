@@ -1,6 +1,7 @@
 //! From a model's frames to joined pieces of audio. The server and the browser
 //! both generate through this, each on its own engine.
 pub mod models;
+pub mod spectral;
 
 use anyhow::{Error, Result};
 use hmmly_audio::{encodec::Joiner, wav, Planar};
@@ -12,6 +13,20 @@ use hmmly_ml_audio::{
 };
 use serde::Serialize;
 use std::{ops::ControlFlow, sync::atomic::AtomicBool, time::Duration};
+
+/// Interleaved samples as one list for each channel.
+pub fn split_channels(interleaved: &[f32], channels: usize) -> Vec<Vec<f32>> {
+    (0..channels)
+        .map(|channel| {
+            interleaved
+                .iter()
+                .skip(channel)
+                .step_by(channels)
+                .copied()
+                .collect()
+        })
+        .collect()
+}
 
 /// Sample rate of the audio the decoder makes.
 pub const SAMPLE_RATE: u32 = 48_000;

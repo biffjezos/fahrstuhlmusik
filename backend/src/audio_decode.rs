@@ -2,6 +2,7 @@
 //! that neither its length nor its decoded size is bounded by anything but the
 //! storage.
 use anyhow::{Context, Result};
+use fahrstuhlmusik_song::split_channels;
 use hmmly_audio::{decode::Decoder, pcm};
 use std::{
     fs::File,
@@ -46,16 +47,7 @@ pub fn decode_to_pcm(source: &Path, destination: &Path) -> Result<DecodedAudioIn
     writer.write_all(&[0; pcm::HEADER_BYTES]).context(failed)?;
     let mut frames = 0u64;
     while let Some(chunk) = decoder.next_chunk()? {
-        let split: Vec<Vec<f32>> = (0..channels)
-            .map(|channel| {
-                chunk
-                    .iter()
-                    .skip(channel)
-                    .step_by(channels)
-                    .copied()
-                    .collect()
-            })
-            .collect();
+        let split = split_channels(&chunk, channels);
         let slices: Vec<&[f32]> = split.iter().map(Vec::as_slice).collect();
         writer
             .write_all(&pcm::interleave(&slices)?)

@@ -41,19 +41,19 @@ Every NVIDIA card class, from Pascal on, runs matrix, attention and loss kernels
 
 ## Tokenizing
 
-The Transformer trains on EnCodec tokens. **Recordings → Where to process** says where they are made: on the training server, which takes your original files or the audio decoded in the browser, or in this browser on the CPU or through WebGPU, which sends only the token files (`PUT /datasets/<dataset>/items/<item>/tokens`). In the browser it downloads the EnCodec weights (76 MB) once, and the CPU is slow. The server reads WAV, FLAC, MP3 and Ogg Vorbis; with original files chosen, a recording in another format (M4A, MP4) is sent decoded and named on the page. The Spectral model reads the audio in the browser either way.
+**Process** makes what the selected model type learns from: tokens for the Transformer, frames for the Spectral model (for the FFT size in Settings, always computed on the processor). **Train** only trains. **Recordings → Where to process** says where tokens are made: on the training server, which takes your original files or the audio decoded in the browser, or in this browser on the CPU or through WebGPU, which sends only the token files (`PUT /datasets/<dataset>/items/<item>/tokens`). In the browser it downloads the EnCodec weights (76 MB) once, and the CPU is slow. Server and browser read WAV, FLAC, MP3, Ogg Vorbis and AAC (`.aac`, M4A, MP4) with the same decoder. What it refuses, or may read without its high band (HE-AAC, Opus), is decoded by the browser's own decoder and sent decoded. Frames are made where the same choice says, by the same function; from the browser only the frames are sent (`PUT /datasets/<dataset>/items/<item>/frames/<fft>`).
 
 ## Processing recordings
 
-On the Recordings tab choose where to process, add recordings and press **Process**: one recording at a time goes to its result: in the browser it is decoded and tokenized; **your original files** go to the server as they are and are tokenized there (only MP4/M4A, which the server cannot read, are decoded here); **decoded audio** is decoded here, sent and tokenized there. The server queues what it was sent, tokenizes it on the device chosen for training and goes on when the page is closed. Decoded audio is not stored. Nothing starts by itself. **Stop** ends the work and keeps what is done. A recording that cannot be processed says why and is tried again only when asked. A removed recording is not worked on or sent. **Train** does not process.
+On the Recordings tab choose where to process, add recordings and press **Process**: one recording at a time goes to its result: in the browser it is decoded and tokenized; **your original files** go to the server as they are and are tokenized there (one the server cannot read, AAC that may be HE-AAC, or a file that holds video or may, is decoded here and only its audio sent); **decoded audio** is decoded here, sent and tokenized there. The server queues what it was sent, tokenizes it on the device chosen for training and goes on when the page is closed. Decoded audio is not stored. Nothing starts by itself. **Stop** ends the work and keeps what is done. A recording that cannot be processed says why and is tried again only when asked. A removed recording is not worked on or sent. **Train** does not process.
 
 ## Recording libraries
 
-**Libraries → Recordings** saves the recordings in the browser to a library file (`.hmlib`, `hmmly-library`): their tokens and descriptions, not their audio. Saving needs the recordings processed in this browser. Loading one adds its recordings to the list; a file that is already there, told by the SHA-256 of its bytes, is skipped, when loading and when adding files. The Spectral model needs the audio and leaves out recordings that came from a library.
+**Libraries → Recordings** saves the recordings in the browser to a library file (`.hmlib`, `hmmly-library`): their tokens and descriptions, not their audio. Saving needs the recordings processed in this browser. Loading one adds its recordings to the list; a file that is already there, told by the SHA-256 of its bytes, is skipped, when loading and when adding files. A library holds tokens, so the Spectral model leaves its recordings out.
 
 ## Model size
 
-**Train** shows a new or existing Transformer's parameter count and estimated memory to train and to generate once a backend is chosen. **Create model and save to file** creates the untrained model and downloads it.
+Both model types train as a job (`POST /models/train`) with status, stop and resume; the model decides which step loop runs. **Train** shows a new or existing Transformer's parameter count and estimated memory to train and to generate once a backend is chosen. **Create model and save to file** creates the untrained model and downloads it.
 
 ## Transformer generation
 
@@ -93,7 +93,7 @@ You do not need to create a manifest file manually. The app generates it from th
 - The server starts with a usable CUDA or Vulkan card, or with `ENABLE_CPU=1`.
 - Tokenizing (EnCodec), training and generation run on the backend you choose, with `hmmly-ml`.
 - Run **Settings → Check GPUs** and a short training run before a long experiment.
-- Which MP3, M4A, MP4 and M4V files can be read depends on the browser's media decoder and the codecs inside them.
+- HE-AAC and Opus can only be read if the browser's own decoder reads them; the page says if a high band may be missing.
 - Published models live in `models/`. The app lists none until you enter a library address (an `index.json`) in **Settings → Published models**.
 
 ## Third-party notices

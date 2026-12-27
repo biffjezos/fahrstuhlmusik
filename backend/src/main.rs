@@ -7,11 +7,14 @@ mod codec_training_data;
 mod compute;
 mod dataset_ingest;
 mod digest;
+mod files;
+mod frames;
 mod generation;
 mod gpu_check;
 mod model_publish;
 mod model_store;
 mod tokenization;
+mod train_job;
 mod training;
 mod transformer;
 
@@ -21,17 +24,13 @@ mod jobs;
 mod models_api;
 mod spectral_api;
 
-use crate::{
-    http::{origins_of, protected},
-    spectral_api::TrainingSession,
-};
+use crate::http::{origins_of, protected};
 use anyhow::{anyhow, Result};
 use auth::ServerToken;
 use axum::{extract::State, routing::get, Json, Router};
 use hmmly_auth_core::TrustedProxies;
 use hmmly_ml_server::Authenticator;
 use std::{
-    collections::HashMap,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::PathBuf,
     sync::Arc,
@@ -44,7 +43,6 @@ struct AppState {
     pub(crate) spectral_engines: Arc<compute::SpectralEngines>,
     pub(crate) dataset_dir: PathBuf,
     pub(crate) jobs: jobs::Jobs,
-    pub(crate) training_sessions: Arc<RwLock<HashMap<String, TrainingSession>>>,
     /// Read-held by work that writes dataset files; write-held by deletion.
     pub(crate) dataset_lock: Arc<RwLock<()>>,
     pub(crate) tokenizing: Arc<tokenization::Queue>,
@@ -57,7 +55,6 @@ pub(crate) fn test_state(root: &std::path::Path) -> AppState {
         jobs: jobs::test_jobs(root),
         spectral_engines: Arc::default(),
         dataset_dir: root.to_path_buf(),
-        training_sessions: Arc::default(),
         dataset_lock: Arc::default(),
         tokenizing: tokenization::Queue::new(root.to_path_buf(), Arc::default()),
     }
@@ -83,6 +80,7 @@ fn api(
     let artifacts = models_api::claimed(jobs.artifact_routes(auth.clone())?);
     let routes = Router::new()
         .merge(transformer::routes())
+        .merge(train_job::routes())
         .merge(gpu_check::routes())
         .merge(generation::routes())
         .merge(models_api::routes())
@@ -149,7 +147,6 @@ async fn main() -> Result<()> {
         spectral_engines: Arc::default(),
         tokenizing: tokenization::Queue::new(dataset_dir.clone(), dataset_lock.clone()),
         dataset_dir,
-        training_sessions: Arc::new(RwLock::new(HashMap::new())),
         dataset_lock,
     };
 

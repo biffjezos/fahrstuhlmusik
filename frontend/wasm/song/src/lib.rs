@@ -2,6 +2,7 @@
 //! the model and `EnCodec` code of `hmmly-ml`. The person names the backend; neither stands
 //! in for the other.
 use fahrstuhlmusik_song::models::NewModel;
+use fahrstuhlmusik_song::spectral::{frames_of_pcm, preprocessing};
 use fahrstuhlmusik_song::{
     render, spectral_wav, stereo, wav_bytes, Report, CODEC_URL, DEFAULT_TOP_K,
 };
@@ -85,6 +86,25 @@ pub fn new_model(name: &str, model: &str, precision: Option<String>) -> Result<V
 #[wasm_bindgen]
 pub fn input_version() -> String {
     INPUT_VERSION.to_owned()
+}
+
+/// The Spectral model's frames of a recording's upload file, for a window of
+/// `fft_size`: one frame after the other in little-endian `f32`.
+#[wasm_bindgen]
+pub fn spectral_frames(pcm: Vec<u8>, fft_size: u32) -> Result<Vec<u8>, JsError> {
+    let preprocessing = preprocessing(fft_size).map_err(error)?;
+    let mut frames = Vec::new();
+    frames_of_pcm(
+        pcm.as_slice(),
+        &preprocessing,
+        |bytes| {
+            frames.extend_from_slice(bytes);
+            Ok(())
+        },
+        |_| true,
+    )
+    .map_err(error)?;
+    Ok(frames)
 }
 
 /// A recording's upload file being cut into the segments the encoder takes,

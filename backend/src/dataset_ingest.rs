@@ -502,13 +502,26 @@ fn remove_uploads(root: &Path, digest: &str) -> Result<()> {
     }
 }
 
-/// Tokens kept by the audio they were made from go with that audio; a dataset
-/// keeps its own.
+/// Tokens and frames kept by the audio they were made from go with that audio;
+/// a dataset keeps its own.
 fn remove_audio_tokens(root: &Path, digest: &str) -> Result<()> {
-    match std::fs::remove_file(crate::codec_runtime::audio_tokens_path(root, digest)) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
-        _ => Ok(()),
+    let mut made = vec![crate::codec_runtime::audio_tokens_path(root, digest)];
+    match std::fs::read_dir(crate::frames::audio_root(root)) {
+        Ok(windows) => {
+            for window in windows {
+                made.push(window?.path().join(format!("{digest}.f32")));
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
     }
+    for path in made {
+        match std::fs::remove_file(path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Remove the source audio of the items of `manifest`, which may be older than

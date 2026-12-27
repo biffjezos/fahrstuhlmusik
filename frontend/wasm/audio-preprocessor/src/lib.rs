@@ -1,8 +1,12 @@
 //! What the page does with recordings and their dataset, done by `hmmly-media`:
 //! the upload format, the Spectral model's input, file names and splits.
-use hmmly_audio::{decode::Decoder, pcm, spectrogram};
+use hmmly_audio::{
+    decode::{video_track, Decoder, VideoTrack},
+    pcm,
+};
 use hmmly_dataset::{DatasetItem, FilenameKind};
 use sha2::{Digest as _, Sha256};
+use std::{io::Cursor, sync::Arc};
 use wasm_bindgen::prelude::*;
 
 mod library;
@@ -35,20 +39,65 @@ pub fn pcm_piece(planar: &[f32], channels: usize) -> Result<Vec<u8>, JsError> {
     pcm::interleave(&split(planar, channels)?).map_err(error)
 }
 
-/// Why the server's decoder cannot read this file; nothing if it can.
+/// A file's bytes, read by more than one reader without copying them.
+#[derive(Clone)]
+struct Bytes(Arc<Vec<u8>>);
+
+impl AsRef<[u8]> for Bytes {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+fn open(file: Bytes) -> Result<Decoder, JsError> {
+    Decoder::from_reader(Cursor::new(file), None).map_err(error)
+}
+
+/// Whether the file may be sent to the server as it is: the server's decoder
+/// reads it whole and it holds no video, whose picture must not leave this
+/// computer. The reason if not, or if this cannot be told.
 #[wasm_bindgen]
-pub fn unreadable_reason(file: Vec<u8>) -> Option<String> {
-    let mut decoder = match Decoder::from_reader(std::io::Cursor::new(file), None) {
-        Ok(decoder) => decoder,
-        Err(cause) => return Some(cause.to_string()),
-    };
-    loop {
-        match decoder.next_chunk() {
-            Ok(Some(_)) => {}
-            Ok(None) => return None,
-            Err(cause) => return Some(cause.to_string()),
+pub fn check_sendable(file: Vec<u8>) -> Result<(), JsError> {
+    let file = Bytes(Arc::new(file));
+    if video_track(Cursor::new(file.clone())) != VideoTrack::No {
+        return Err(JsError::new("It holds video, or may."));
+    }
+    // AAC that may be HE-AAC is read without its high band.
+    if open(file)?.may_be_he_aac() {
+        return Err(JsError::new("It may be HE-AAC."));
+    }
+    Ok(())
+}
+
+/// A file's audio, the channels one after the other.
+#[wasm_bindgen(getter_with_clone)]
+pub struct Audio {
+    pub sample_rate: u32,
+    pub channels: usize,
+    pub planar: Vec<f32>,
+    /// AAC that may be HE-AAC, then read without its high band.
+    pub may_be_he_aac: bool,
+}
+
+/// The audio of a WAV, FLAC, MP3, Ogg Vorbis or AAC file, at its own rate.
+#[wasm_bindgen]
+pub fn decode_audio(file: Vec<u8>) -> Result<Audio, JsError> {
+    let mut decoder = open(Bytes(Arc::new(file)))?;
+    let channels = decoder.channels();
+    let mut split = vec![Vec::new(); channels];
+    while let Some(chunk) = decoder.next_chunk().map_err(error)? {
+        for frame in chunk.chunks_exact(channels) {
+            for (channel, sample) in split.iter_mut().zip(frame) {
+                channel.push(*sample);
+            }
         }
     }
+    Ok(Audio {
+        sample_rate: decoder.sample_rate(),
+        may_be_he_aac: decoder.may_be_he_aac(),
+        channels,
+        planar: split.concat(),
+    })
 }
 
 /// SHA-256 of a file read piece by piece, in hex.
@@ -74,30 +123,6 @@ impl Digest {
             .map(|b| format!("{b:02x}"))
             .collect()
     }
-}
-
-/// The model input made from a recording, `window / 2 + 1` values per frame;
-/// see `hmmly_audio::spectrogram::spectral_frames`.
-#[wasm_bindgen]
-pub fn spectral_frames(
-    planar: &[f32],
-    channels: usize,
-    source_rate: u32,
-    target_rate: u32,
-    window: usize,
-    hop: usize,
-    max_frames: usize,
-) -> Result<Vec<f32>, JsError> {
-    spectrogram::spectral_frames(
-        &split(planar, channels)?,
-        source_rate,
-        target_rate,
-        window,
-        hop,
-        max_frames,
-    )
-    .map(|spectra| spectra.values)
-    .map_err(error)
 }
 
 /// What a track's file name says about it, as a JSON object.

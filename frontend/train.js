@@ -1,5 +1,5 @@
-// Transformer training: what the server's machine can train, one button from
-// recordings to a running job, and the job's progress.
+// Training, for every model type: what the server's machine can train, one
+// button from recordings to a running job, and the job's progress.
 import { ensureModel, saveModel } from "./local-models.js?v=dev";
 import { blobRequest, connectedTo, request, save } from "./http.js?v=dev";
 import { $, emit, invalid, on, status } from "./ui.js?v=dev";
@@ -7,6 +7,7 @@ import { ensureDataset } from "./datasets.js?v=dev";
 import { cardsMissing, chosen, warnFit } from "./cards.js?v=dev";
 import { duration, gpuTiles, number, tiles } from "./metrics.js?v=dev";
 import { lossChart } from "./chart.js?v=dev";
+import { getSettings } from "./settings.js?v=dev";
 
 const JOB_KEY = "transformerJob";
 const HISTORY_KEY = "transformerHistory";
@@ -14,13 +15,16 @@ const HISTORY_KEY = "transformerHistory";
 const HISTORY_POINTS = 600;
 const ACTIVE = ["queued", "preparing", "running", "paused", "validating", "checkpointing"];
 const RESUMABLE = ["interrupted", "failed", "cancelled"];
-const LIVE_FIELDS = ["transformerEpochs", "transformerLearningRate", "checkpointEvery"];
+const trainer = () => window.Trainers.selected().id;
+const nameField = () => (trainer() === "spectral" ? "spectralModelId" : "transformerModelId");
+// The settings a running job takes; the learning rate is the Transformer's.
+const liveFields = (type) => ["transformerEpochs", "checkpointEvery", ...(type === "transformer" ? ["transformerLearningRate"] : [])];
 // The dimensions of a new model, by the names the server takes.
-const SHAPE_FIELDS = window.Trainers.list.find((trainer) => trainer.id === "transformer").shape;
+const SHAPE_FIELDS = window.Trainers.list.find((entry) => entry.id === "transformer").shape;
 
 const report = (message, bad = false) => status("transformerStatus", message, bad);
 const job = () => JSON.parse(localStorage.getItem(JOB_KEY) || "null");
-const jobPath = () => `/models/transformer/training-jobs/${encodeURIComponent(job().jobId)}`;
+const jobPath = () => `/models/training-jobs/${encodeURIComponent(job().jobId)}`;
 // The job's status names the artifact of its checkpoints, one version for each step.
 const checkpointPath = ({ checkpoint_artifact, checkpoint_step }) =>
   `/v1/artifacts/${encodeURIComponent(checkpoint_artifact)}/${checkpoint_step}`;
@@ -34,10 +38,10 @@ let checkpoints = 0;
 // The last report of the job followed; its values outlive the final status.
 let latest = null;
 
-const settings = () => ({
+const settings = (type) => ({
   epochs: Number($("transformerEpochs").value),
-  learning_rate: Number($("transformerLearningRate").value),
   checkpoint_every: Number($("checkpointEvery").value),
+  ...(type === "transformer" ? { learning_rate: Number($("transformerLearningRate").value) } : {}),
 });
 
 // True if every named field holds a usable value; the others are marked.
@@ -58,7 +62,7 @@ function showButtons(checkpoint) {
 }
 
 function detail(current) {
-  if (current.state === "preparing") return ` · tokenizing ${current.items_done ?? 0}/${current.items_total ?? "?"} files`;
+  if (current.state === "preparing") return ` · preparing ${current.items_done ?? 0}/${current.items_total ?? "?"} files`;
   if (current.error) return ` · ${current.error}`;
   if (current.state === "paused") return " · waiting while audio is generated on its device";
   if (current.state === "interrupted") return " · the server restarted; press Resume training";
@@ -106,7 +110,7 @@ function metrics(values, load) {
     ["SECONDS / STEP", number(values.step_seconds, 2)],
     ["ELAPSED", duration(values.elapsed_seconds)],
     ["TIME LEFT", ACTIVE.includes(values.state) ? duration(values.eta_seconds) : null],
-    ["LEARNING RATE", values.settings?.learning_rate],
+    ["LEARNING RATE", job()?.trainer === "spectral" ? null : values.settings?.learning_rate],
     ["LAST CHECKPOINT", values.checkpoint_step ? `step ${number(values.checkpoint_step)}` : null],
     ["MATRIX MATH", values.matmul],
     ...load,
@@ -116,7 +120,7 @@ function metrics(values, load) {
 function show(current, load = []) {
   const before = state;
   state = current?.state ?? null;
-  emit("busy", { source: "transformer", running: ACTIVE.includes(state) });
+  emit("busy", { source: "training", running: ACTIVE.includes(state) });
   if (state === "failed" && before && before !== "failed") {
     emit("serverfailure", { server: "train", error: Object.assign(new Error(current.error || "The training job failed."), { status: 500 }) });
   }
@@ -160,19 +164,24 @@ async function follow() {
   }
 }
 
-async function begin(modelId, datasetId, resume) {
+async function begin(type, modelId, datasetId, resume) {
   const previous = job();
-  const started = await request("/models/transformer/train", { method: "POST", json: {
-    ...settings(), model_id: modelId, dataset_id: datasetId, resume, ...chosen("train"),
+  const started = await request("/models/train", { method: "POST", json: {
+    ...settings(type), ...(type === "spectral" ? { batch_size: getSettings().batchSize } : {}),
+    model_id: modelId, dataset_id: datasetId, resume, ...chosen("train"),
     ...(resume ? { job_id: previous.jobId } : {}),
   } });
-  localStorage.setItem(JOB_KEY, JSON.stringify({ jobId: started.job_id, modelId, datasetId }));
+  localStorage.setItem(JOB_KEY, JSON.stringify({ jobId: started.job_id, trainer: type, modelId, datasetId }));
   state = null;
   await follow();
 }
 
 // What a new model of this name would be, from the fields.
 function newModel() {
+  if (trainer() === "spectral") {
+    const { sampleRate, fftSize } = getSettings();
+    return { preprocessing: { sample_rate: sampleRate, fft_size: fftSize, hop_size: fftSize / 4 } };
+  }
   if (!valid(Object.values(SHAPE_FIELDS))) throw new Error("Enter the size of the new model.");
   // A server says what its device computes with; without one the user does.
   const precision = connectedTo("train") ? null : $("modelPrecision").value;
@@ -186,6 +195,7 @@ function newModel() {
 
 // Said as soon as the model and the cards are chosen, not only at the start.
 function showFit() {
+  if (trainer() !== "transformer") return;
   const modelId = $("transformerModelId").value.trim();
   const fields = Object.values(SHAPE_FIELDS);
   const shape = fields.every((id) => $(id).checkValidity())
@@ -200,6 +210,7 @@ const showPrecision = () => { $("precisionField").hidden = !!connectedTo("train"
 for (const event of ["connected", "serverschanged", "viewshown"]) on(event, showPrecision);
 showPrecision();
 on("cardschanged", showFit);
+on("trainerchange", showFit);
 on("modelschanged", showFit);
 
 async function starter(action) {
@@ -216,29 +227,32 @@ async function starter(action) {
 }
 
 $("startTraining").addEventListener("click", () => {
-  if (!valid(["transformerModelId", "transformerSeed", ...LIVE_FIELDS])) return report("Correct the marked values first.", true);
+  const type = trainer();
+  const fields = [nameField(), ...liveFields(type), ...(type === "transformer" ? ["transformerSeed"] : [])];
+  if (!valid(fields)) return report("Correct the marked values first.", true);
   return starter(async () => {
-    const modelId = $("transformerModelId").value.trim();
+    const modelId = $(nameField()).value.trim();
     report("Checking the recordings…");
     const datasetId = await ensureDataset(report);
-    await ensureModel(modelId, "transformer", newModel);
+    await ensureModel(modelId, type, newModel);
     report("Starting the job…");
-    await begin(modelId, datasetId, false);
+    await begin(type, modelId, datasetId, false);
   });
 });
 
 // A file of the model before any training.
 $("createModel").addEventListener("click", () => {
-  if (!valid(["transformerModelId", "transformerSeed"])) return report("Correct the marked values first.", true);
-  return starter(async () => report(await saveModel($("transformerModelId").value.trim(), "transformer", newModel)));
+  const type = trainer();
+  if (!valid([nameField(), ...(type === "transformer" ? ["transformerSeed"] : [])])) return report("Correct the marked values first.", true);
+  return starter(async () => report(await saveModel($(nameField()).value.trim(), type, newModel)));
 });
 
 $("resumeTraining").addEventListener("click", () => {
-  if (!valid(LIVE_FIELDS)) return report("Correct the marked values first.", true);
+  const { trainer: type, modelId, datasetId } = job();
+  if (!valid(liveFields(type))) return report("Correct the marked values first.", true);
   return starter(async () => {
-    const { modelId, datasetId } = job();
     report("Resuming…");
-    await begin(modelId, datasetId, true);
+    await begin(type, modelId, datasetId, true);
   });
 });
 
@@ -270,10 +284,10 @@ $("downloadCheckpoint").addEventListener("click", () => attempt(async () => {
 }));
 
 // A running job takes changed settings at its next step.
-for (const id of LIVE_FIELDS) {
+for (const id of liveFields("transformer")) {
   $(id).addEventListener("change", () => attempt(async () => {
-    if (!ACTIVE.includes(state) || !valid(LIVE_FIELDS)) return;
-    await request(`${jobPath()}/settings`, { method: "POST", json: settings() });
+    if (!ACTIVE.includes(state) || !liveFields(job().trainer).includes(id) || !valid(liveFields(job().trainer))) return;
+    await request(`${jobPath()}/settings`, { method: "POST", json: settings(job().trainer) });
     report("Settings sent to the running job.");
   }));
 }

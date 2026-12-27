@@ -4,7 +4,9 @@ import init, * as library from "./pkg/audio_preprocessor.js";
 import { browserTokenizer, detect } from "./browser-song.js?v=dev";
 import { connection, request, connectedTo, save } from "./http.js?v=dev";
 import { readLibrary, writeLibrary } from "./recording-library.js?v=dev";
+import { getSettings } from "./settings.js?v=dev";
 import { $, button, element, emit, on, status } from "./ui.js?v=dev";
+import { decodeRecording, inBackground, sendable } from "./recording-decode.js?v=dev";
 import { chosen as computeChosen } from "./cards.js?v=dev";
 
 const DATABASE = "fahrstuhlmusik-dataset-workspace";
@@ -30,18 +32,25 @@ function timeLeft(done, total, from) {
 // A recording loaded from a library has no audio, only the tokens kept of it,
 // so there is nothing left to process wherever the others are processed.
 const fromLibrary = (item) => !item.sourceFile;
+// What the selected model type learns from: tokens, or for the Spectral model
+// frames of the window chosen in Settings (null for tokens).
+const window_ = () => (window.Trainers.selected().id === "spectral" ? getSettings().fftSize : null);
+const product = () => (window_() ? `frames-${window_()}` : "tokens");
+// Those the selected model type can use: a library holds tokens only.
+const usable = () => items.filter((item) => !(window_() && fromLibrary(item)));
 const factsAt = (item, backend) => (inBrowser(backend) || fromLibrary(item) ? item.pcm : item.sent);
 function doneAt(item, backend) {
-  if (fromLibrary(item)) return !!item.tokens && !!item.pcm;
+  const fft = window_();
+  if (fromLibrary(item)) return !fft && !!item.tokens && !!item.pcm;
   if (!backend) return false;
-  if (inBrowser(backend)) return !!item.tokens && !!item.pcm;
-  if (!item.sent || item.sent.base !== connectedTo("train")) return false;
-  return item.sent.tokens === true && sentFor(item, backend);
+  if (inBrowser(backend)) return !!item.pcm && (fft ? !!item.frames?.[fft] : !!item.tokens);
+  if (!sentFor(item, backend)) return false;
+  return fft ? !!item.sent.frames?.includes(fft) : item.sent.tokens === true;
 }
 // Whether the audio this choice sends is on the server.
 function sentFor(item, backend) {
   if (!item.sent || item.sent.base !== connectedTo("train")) return false;
-  // A container the server cannot read goes decoded at either server choice.
+  // A file the server cannot read ("container") goes decoded at either server choice.
   return item.sent.from === "container" || item.sent.from === (backend === "original" ? "file" : "decoded");
 }
 const chosen = () => $("datasetTokenizer").value;
@@ -49,6 +58,7 @@ const chosen = () => $("datasetTokenizer").value;
 let current = null;
 
 let items = [];
+// What the server holds completely: "tokens" or the frames of one window.
 let uploadComplete = false;
 let uploading = false;
 // The recording whose upload was broken off, so that it can go on there.
@@ -295,6 +305,7 @@ function renderFiles() {
       element("div", {}, [
         element("strong", { textContent: item.original_filename }),
         element("div", { className: "small-muted", textContent: `${artist} · ${title}${audio} · ${fromLibrary(item) ? "tokens from a library, no audio" : formatBytes(item.sourceFile.size)}` }),
+        ...(item.note ? [element("div", { className: "small-muted", textContent: `Note: ${item.note}` })] : []),
         ...(item.error ? [
           element("div", { className: "small-muted", textContent: `Failed: ${item.error}` }),
           button("Retry", () => retry(item)),
@@ -321,6 +332,7 @@ function renderFiles() {
 function stateOf(item, backend) {
   if (item.error) return "UNREADABLE";
   if (item.state === "READING" || item.state === "UPLOADING") return item.state;
+  if (fromLibrary(item) && window_()) return "TOKENS ONLY";
   if (!doneAt(item, backend)) return "ADDED";
   return inBrowser(backend) || fromLibrary(item) ? "PROCESSED" : "ON SERVER";
 }
@@ -348,40 +360,6 @@ function safeItemId(filename, index) {
   const slug = stem.normalize("NFKD").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
   return `${slug || "audio"}-${index + 1}`;
 }
-// One piece of work in a worker of its own, so that the page stays responsive.
-function inBackground(message, moved = []) {
-  const background = new Worker("./recordings-worker.js?v=dev", { type: "module" });
-  return new Promise((resolve, reject) => {
-    background.onerror = (event) => reject(new Error(event.message || "the browser could not start the worker"));
-    background.onmessage = ({ data }) => (data.error ? reject(new Error(data.error)) : resolve(data.result));
-    background.postMessage(message, moved);
-  }).finally(() => background.terminate());
-}
-
-// The samples are copied in pieces, so that the page answers in between.
-const COPY_SAMPLES = 1 << 22;
-
-async function pcmFromAudioBuffer(buffer) {
-  const planar = new Float32Array(buffer.length * buffer.numberOfChannels);
-  for (let c = 0; c < buffer.numberOfChannels; c++) {
-    const channel = buffer.getChannelData(c);
-    for (let at = 0; at < buffer.length; at += COPY_SAMPLES) {
-      planar.set(channel.subarray(at, at + COPY_SAMPLES), c * buffer.length + at);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-  }
-  return inBackground({ planar, rate: buffer.sampleRate, channels: buffer.numberOfChannels }, [planar.buffer]);
-}
-
-// Why a file the browser failed on cannot be read.
-async function whyUnreadable(item, error) {
-  const said = error.message || "no reason given";
-  if (error.name !== "EncodingError") return said;
-  const found = await inBackground({ file: item.sourceFile }).then(
-    (reason) => reason ?? "its contents can be read otherwise", (cause) => cause.message);
-  return `the browser cannot decode this file (${said}); ${found}.`;
-}
-
 // Keeps each artist in one split. With fewer than three artists everything is
 // for training and false is returned: the recordings can still be uploaded.
 function assignInitialSplits(entries, seed) {
@@ -457,7 +435,7 @@ async function read(backend) {
         // Sent before and not tokenized yet: the server has it.
         if (!inBrowser(backend) && sentFor(item, backend)) continue;
         // A file the server reads itself is not decoded here.
-        if (backend === "original" && !await isContainer(item.sourceFile)) {
+        if (backend === "original" && await sendable(item.sourceFile)) {
           readingNow = `Checking ${name}…`;
           report(readingNow);
           originals.push({ id: item.item_id, name: item.original_filename, blob: item.sourceFile, sha256: await inBackground({ digest: item.sourceFile }) });
@@ -466,7 +444,9 @@ async function read(backend) {
         const { payload, sha256, facts } = await decode(context, item, name);
         // Removed or stopped while it was decoded: nothing more is done with it.
         if (!items.includes(item) || stop.signal.aborted) continue;
-        if (inBrowser(backend)) {
+        if (inBrowser(backend) && window_()) {
+          await makeFrames(item, name, payload, facts, window_());
+        } else if (inBrowser(backend)) {
           tokenizer ||= browserTokenizer(backend);
           await makeTokens(tokenizer, item, name, payload, facts, AbortSignal.any([stop.signal, current.abort.signal]));
         } else {
@@ -481,7 +461,7 @@ async function read(backend) {
         if (stop.signal.aborted || !items.includes(item)) continue;
         // The server or the connection failing is not this file's fault.
         if (error.server) throw error;
-        await fail(item, await whyUnreadable(item, error));
+        await fail(item, error.message || "no reason given");
       } finally {
         if (item.state === "READING" || item.state === "UPLOADING") item.state = "ADDED";
       }
@@ -491,7 +471,7 @@ async function read(backend) {
     }
     const wanted = originals.filter((file) => items.some((item) => item.item_id === file.id));
     if (wanted.length && !stop.signal.aborted) await sendRecordings(wanted, "file");
-    if (!inBrowser(backend) && !stop.signal.aborted) await tokenizeOnServer(pending, backend);
+    if (!inBrowser(backend) && !stop.signal.aborted) await processOnServer(pending, backend, window_());
   } finally {
     tokenizer?.close();
     current = null;
@@ -501,23 +481,26 @@ async function read(backend) {
   }
 }
 
-// The server makes the tokens of what was sent: all are queued at once, so that
+// The server makes the tokens, or for a window `fft` the frames, of what was sent: all are queued at once, so that
 // it goes on with them when this page is closed, and then watched.
-async function tokenizeOnServer(pending, backend) {
+async function processOnServer(pending, backend, fft) {
   const sent = pending.filter((item) => items.includes(item) && !item.error && sentFor(item, backend));
   if (!sent.length) return;
-  const device = computeChosen("train");
-  if (!device) throw new Error("Choose a device for training in Settings: the server tokenizes on it.");
-  const url = (item) => `/audio/${item.sent.audio_sha256}/tokens`;
+  // Frames are computed on the processor; tokens on the training device.
+  const device = fft ? null : computeChosen("train");
+  if (!fft && !device) throw new Error("Choose a device for training in Settings: the server tokenizes on it.");
+  const url = (item) => `/audio/${item.sent.audio_sha256}/${fft ? `frames/${fft}` : "tokens"}`;
+  const doing = fft ? "Making frames on the server" : "Tokenizing on the server";
   const open = new Map();
   const settle = async (item, state) => {
     if (state.state === "done") {
-      item.sent.tokens = true;
+      if (fft) item.sent.frames = [...new Set([...(item.sent.frames || []), fft])];
+      else item.sent.tokens = true;
       await persistItem(item);
     } else if (state.state === "failed") {
       await fail(item, state.error);
     } else if (state.state === "none") {
-      throw Object.assign(new Error("The server dropped the tokenizing. Press Process again."), { server: true });
+      throw Object.assign(new Error("The server dropped the processing. Press Process again."), { server: true });
     } else {
       open.set(item, state);
       return;
@@ -528,14 +511,23 @@ async function tokenizeOnServer(pending, backend) {
   try {
     for (const item of sent) {
       checkStop();
-      await settle(item, await request(url(item), { method: "POST", json: { backend: device.backend, card: device.cards[0] } }));
+      const asked = fft ? { method: "POST" } : { method: "POST", json: { backend: device.backend, card: device.cards[0] } };
+      await settle(item, await request(url(item), asked).catch(async (error) => {
+        if (error.status === 404) {
+          delete item.sent;
+          await persistItem(item);
+          error.message = `The server no longer holds ${item.original_filename}. Press Process again.`;
+        }
+        throw error;
+      }));
     }
     const paces = new Map();
+    const secondsOf = (facts) => (fft ? Math.ceil(facts.duration_ms / 1000) : tokenSteps(facts));
     while (open.size) {
       const [item, state] = [...open].find(([, known]) => known.state === "running") || [...open][0];
-      readingNow = `Tokenizing on the server · ${sent.length - open.size + 1} of ${sent.length}: ${item.original_filename}${
-        state.state === "running" ? ` · ${state.segments} of about ${tokenSteps(item.sent)} s${
-          timeLeft(state.segments, tokenSteps(item.sent), paces.get(item) || paces.set(item, { done: state.segments, at: performance.now() }).get(item))}` : state.waiting ? ` · waiting: ${state.waiting}` : ""}…`;
+      readingNow = `${doing} · ${sent.length - open.size + 1} of ${sent.length}: ${item.original_filename}${
+        state.state === "running" ? ` · ${state.segments} of about ${secondsOf(item.sent)} s${
+          timeLeft(state.segments, secondsOf(item.sent), paces.get(item) || paces.set(item, { done: state.segments, at: performance.now() }).get(item))}` : state.waiting ? ` · waiting: ${state.waiting}` : ""}…`;
       report(readingNow);
       await new Promise((resolve) => setTimeout(resolve, 1000));
       for (const waitingItem of [...open.keys()]) {
@@ -558,25 +550,21 @@ async function fail(item, reason) {
   await persistItem(item);
 }
 
-// MP4 and M4A files, which the server cannot decode.
-async function isContainer(file) {
-  return await file.slice(4, 8).text() === "ftyp";
-}
-
 async function decode(context, item, name) {
   readingNow = `Processing ${name} · decoding…`;
   report(readingNow);
   item.state = "READING";
   renderFiles();
-  const decoded = await context.decodeAudioData(await item.sourceFile.arrayBuffer());
-  const { payload, sha256 } = await pcmFromAudioBuffer(decoded);
+  const audio = await decodeRecording(context, item.sourceFile);
+  item.note = audio.note;
+  const frames = audio.planar.length / audio.channels;
   const facts = {
-    audio_sha256: sha256,
-    duration_ms: Math.max(1, Math.round(decoded.duration * 1000)),
-    sample_rate: decoded.sampleRate,
-    channels: Math.min(2, decoded.numberOfChannels),
+    duration_ms: Math.max(1, Math.round(frames / audio.rate * 1000)),
+    sample_rate: audio.rate,
+    channels: Math.min(2, audio.channels),
   };
-  return { payload, sha256, facts };
+  const { payload, sha256 } = await inBackground(audio, [audio.planar.buffer]);
+  return { payload, sha256, facts: { audio_sha256: sha256, ...facts } };
 }
 
 // Puts the recordings' splits in place once all their facts are known.
@@ -663,11 +651,11 @@ async function processRecordings() {
     await assignSplits();
     renderFiles();
     await persist();
-    if (ended || !items.length) return;
-    const done = items.filter((item) => doneAt(item, backend)).length;
+    if (ended || !usable().length) return;
+    const done = usable().filter((item) => doneAt(item, backend)).length;
     const failed = items.filter((item) => item.error).map((item) => item.original_filename);
-    const rest = `${failed.length ? `. Failed: ${failed.join(", ")}` : ""}${stop.signal.aborted && done + failed.length < items.length ? ". Stopped" : ""}`;
-    report(`${done} of ${items.length} recording(s) processed${rest}.`, !!failed.length);
+    const rest = `${failed.length ? `. Failed: ${failed.join(", ")}` : ""}${stop.signal.aborted && done + failed.length < usable().length ? ". Stopped" : ""}`;
+    report(`${done} of ${usable().length} recording(s) processed${rest}.`, !!failed.length);
   } catch (error) {
     // Process never ends without saying why.
     report(`Processing ended: ${error.message}`, true);
@@ -676,14 +664,6 @@ async function processRecordings() {
     runAsked = false;
     showControls();
   }
-}
-
-// The files of the recordings, for the model that reads them itself, and how
-// many have none because they came from a library.
-export async function recordingFiles() {
-  await restored;
-  const files = items.filter((item) => !fromLibrary(item)).map((item) => item.sourceFile);
-  return { files, without: items.length - files.length };
 }
 
 // What the upload says while it runs; `from` is what was sent.
@@ -772,7 +752,7 @@ async function sendRecordings(recordings, from) {
 async function onServer(datasetId) {
   try {
     const state = await request(`/datasets/${encodeURIComponent(datasetId)}/status`);
-    return state.missing_count === 0 && state.item_count === items.length;
+    return state.missing_count === 0 && state.item_count === usable().length;
   } catch (error) {
     if (error.status === 404) return false;
     throw error;
@@ -792,7 +772,7 @@ async function send() {
   } catch (error) {
     throw new Error(`The manifest has an error: ${error.message}`);
   }
-  if (manifest?.items?.length !== items.length) throw new Error("The manifest must have exactly one entry for each recording.");
+  if (manifest?.items?.length !== usable().length) throw new Error("The manifest must have exactly one entry for each recording.");
   for (const entry of manifest.items) {
     const source = items.find((item) => item.item_id === entry.item_id);
     if (!source) throw new Error(`Manifest item ${entry.item_id} has no recording.`);
@@ -819,28 +799,53 @@ async function send() {
   });
   // Recordings from a library are sent as their tokens whatever the choice.
   const part = (wanted) => ({ ...manifest, items: manifest.items.filter((entry) => wanted(items.find((item) => item.item_id === entry.item_id))) });
-  if (inBrowser(backend)) await transferTokens(manifest);
+  const fft = window_();
+  if (inBrowser(backend)) await (fft ? transferFrames(manifest, fft) : transferTokens(manifest));
   else {
-    await transferTokens(part(fromLibrary));
-    await link(part((item) => !fromLibrary(item)));
+    if (!fft) await transferTokens(part(fromLibrary));
+    await link(part((item) => !fromLibrary(item)), fft);
   }
-  uploadComplete = true;
+  uploadComplete = product();
   renderFiles();
   report(`Dataset ready · ${manifest.items.length} recording(s) are on the server.${renamed}`);
   await persist();
 }
 
-// Ties each entry to the audio the server holds already.
-async function link(manifest) {
+// Ties each entry to what the server made of its recording.
+async function link(manifest, fft) {
   for (const [index, entry] of manifest.items.entries()) {
     checkStop();
     const item = items.find((candidate) => candidate.item_id === entry.item_id);
     report(`Adding ${index + 1} of ${manifest.items.length} to the dataset: ${item.original_filename}…`);
-    const { available } = await request(`/datasets/${encodeURIComponent(manifest.dataset_id)}/items/${encodeURIComponent(entry.item_id)}/availability`);
+    const { available } = await request(`/datasets/${encodeURIComponent(manifest.dataset_id)}/items/${encodeURIComponent(entry.item_id)}/${fft ? `frames/${fft}` : "availability"}`);
     if (available) continue;
-    delete item.sent;
+    if (fft) item.sent.frames = item.sent.frames.filter((made) => made !== fft);
+    else delete item.sent;
     await persistItem(item);
     throw new Error(`The server no longer holds ${item.original_filename}. Press Process on the Recordings tab.`);
+  }
+}
+
+async function makeFrames(item, name, payload, facts, fft) {
+  readingNow = `Processing ${name} · making frames…`;
+  report(readingNow);
+  item.frames = { ...item.frames, [fft]: await inBackground({ frames: payload, fft }) };
+  item.pcm = facts;
+  item.state = "ADDED";
+}
+
+// The server gets the frames made here instead of the audio.
+async function transferFrames(manifest, fft) {
+  let done = 0;
+  for (const entry of manifest.items) {
+    checkStop();
+    const item = items.find((candidate) => candidate.item_id === entry.item_id);
+    report(`Sending the frames of ${++done} of ${manifest.items.length}: ${item.original_filename}…`);
+    await request(`/datasets/${encodeURIComponent(manifest.dataset_id)}/items/${encodeURIComponent(entry.item_id)}/frames/${fft}`, {
+      method: "PUT",
+      headers: { "Source-Sha256": entry.audio_sha256 },
+      body: item.frames[fft],
+    });
   }
 }
 
@@ -904,13 +909,14 @@ async function preparedDataset() {
   if (failed.length) throw new Error(`Retry or remove what could not be read: ${failed.map((item) => item.original_filename).join(", ")}`);
   const backend = chosen();
   if (!backend) throw new Error("Choose on the Recordings tab where the recordings are processed.");
-  const unprocessed = items.filter((item) => !doneAt(item, backend));
+  if (!usable().length) throw new Error("The recordings from a library hold tokens, which this model cannot use. Add audio files.");
+  const unprocessed = usable().filter((item) => !doneAt(item, backend));
   if (unprocessed.length) throw new Error(`${unprocessed.length} recording(s) are not processed. Press Process on the Recordings tab.`);
   // Sending is asked for: a stop from before no longer holds.
   goOn();
   if (!$("datasetRightsConfirmed").checked) throw new Error("Confirm on the Recordings tab that you have permission to train on these recordings.");
   report("Checking what the server has…");
-  if (!uploadComplete || !await onServer(datasetId)) {
+  if (uploadComplete !== product() || !await onServer(datasetId)) {
     await upload();
   }
   return $("transformerDatasetId").value;
@@ -948,15 +954,22 @@ $("deleteDataset").addEventListener("click", async () => {
   }
 });
 
-// Another place keeps the results that fit it; the rest wait for Process.
-$("datasetTokenizer").addEventListener("change", () => {
+// Another place or model type keeps the results that fit it; the rest wait for
+// Process.
+function showDone() {
   showAdapter();
-  changed();
   renderFiles();
   const backend = chosen();
-  const done = items.filter((item) => doneAt(item, backend)).length;
-  if (backend && items.length) report(`${done} of ${items.length} recording(s) are processed there. Press Process for the rest.`);
+  const done = usable().filter((item) => doneAt(item, backend)).length;
+  if (backend && items.length) report(`${done} of ${usable().length} recording(s) are processed there. Press Process for the rest.`);
+}
+$("datasetTokenizer").addEventListener("change", () => {
+  changed();
+  showDone();
 });
+on("trainerchange", showDone);
+// The window of the frames is a setting of another page.
+on("viewshown", () => renderFiles());
 
 $("stopProcessing").addEventListener("click", stopWork);
 $("processRecordings").addEventListener("click", processRecordings);

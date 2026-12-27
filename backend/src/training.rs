@@ -13,9 +13,7 @@ use hmmly_ml_session::{ArtifactStore, SessionError};
 use serde_json::{json, Value};
 use std::{
     cell::{Cell, RefCell},
-    fs::{self, File},
-    io::{BufReader, BufWriter, Read, Write},
-    path::Path,
+    io::{BufReader, BufWriter, Read},
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
@@ -74,19 +72,6 @@ impl Checkpoints<'_> {
 
 pub(crate) fn load_model(source: impl Read) -> Result<MusicTransformer> {
     artifact::load(BufReader::new(source)).context("Cannot load the model.")
-}
-
-/// Writes through a temporary file, so a reader never sees half of one.
-pub(crate) fn replace(
-    path: &Path,
-    write: impl FnOnce(&mut BufWriter<File>) -> Result<()>,
-) -> Result<()> {
-    let temporary = path.with_extension("tmp");
-    let mut sink = BufWriter::new(File::create(&temporary)?);
-    write(&mut sink)?;
-    sink.flush()?;
-    fs::rename(&temporary, path)?;
-    Ok(())
 }
 
 /// The model a run starts from: the job's checkpoint with its optimizer state
@@ -321,6 +306,7 @@ mod tests {
     use hmmly_ml_audio::config::GeneratorConfig;
     use hmmly_ml_audio::train::CpuTrainer;
     use std::sync::atomic::AtomicU32;
+    use std::{fs, io::Write};
 
     /// The smallest model the app accepts, trained on the CPU engine.
     #[test]

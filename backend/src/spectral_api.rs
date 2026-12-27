@@ -1,33 +1,27 @@
-//! Spectral training and generation routes. Frames arrive as raw
-//! little-endian `f32`, one frame after the other.
+//! The Spectral model's generation route. It trains as a job, like the
+//! Transformer.
 
 use crate::{
     claims::{self, Claim, Lease},
     compute::{self, Backend},
-    http::{api_error, ApiJson, MAX_BODY_BYTES},
+    http::{api_error, ApiJson},
     model_store, AppState,
 };
 use anyhow::Result;
 use axum::{
-    body::{to_bytes, Body},
-    extract::{Path, State},
+    extract::State,
     http::{header, StatusCode},
     response::{IntoResponse, Response},
     routing::post,
-    Json, Router,
+    Router,
 };
 use fahrstuhlmusik_song::spectral_wav;
-use hmmly_ml_audio::spectral::{Frames, Model, Preprocessing};
-use hmmly_ml_session::SessionError;
-use serde::{Deserialize, Serialize};
+use hmmly_ml_audio::spectral::Model;
+use serde::Deserialize;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-use std::time::Duration;
-
-/// How often a waiting batch looks whether generating has ended.
-const PAUSE_POLL: Duration = Duration::from_millis(250);
 
 /// Sets the flag when the request is dropped, which is when its client has
 /// gone: the card stops at its next launch.
@@ -52,42 +46,11 @@ async fn blocking(work: impl FnOnce() -> Response + Send + 'static) -> Response 
         })
 }
 
-#[derive(Deserialize)]
-struct CreateTrainingSessionRequest {
-    model_id: String,
-    /// The card that trains.
-    backend: Backend,
-    card: u32,
-    preprocessing: serde_json::Value,
-}
-
-#[derive(Clone, Serialize)]
-pub(crate) struct TrainingSession {
-    preprocessing: Preprocessing,
-    model_id: String,
-    backend: Backend,
-    card: u32,
-}
-
 /// The stored Spectral model `id`, or `None` if there is no model of that name.
 fn stored(state: &AppState, id: &str) -> Result<Option<Model>> {
     model_store::read(state.jobs.artifacts().as_ref(), id)?
         .map(|bytes| Ok(Model::load(bytes.as_slice())?))
         .transpose()
-}
-
-/// Store the model as its next version and drop the one before: a batch is
-/// no revision to keep.
-fn keep(state: &AppState, name: &str, bytes: &[u8]) -> Result<()> {
-    let store = state.jobs.artifacts();
-    let version = model_store::add_version(store.as_ref(), name, bytes)?;
-    if version > 1 {
-        match store.delete_version(&model_store::model_id(name)?, version - 1) {
-            Ok(()) | Err(SessionError::NotFound) => {}
-            Err(error) => return Err(error.into()),
-        }
-    }
-    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -101,148 +64,7 @@ struct GenerateRequest {
 }
 
 pub(crate) fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/training-sessions", post(create_training_session))
-        .route("/training-sessions/{session_id}/frames", post(train))
-        .route("/generate", post(generate))
-}
-
-async fn create_training_session(
-    State(s): State<AppState>,
-    ApiJson(request): ApiJson<CreateTrainingSessionRequest>,
-) -> Response {
-    if let Err(message) = compute::chosen(compute::offers(), request.backend, &[request.card]) {
-        return compute::invalid(message);
-    }
-    let invalid =
-        |error: String| api_error(StatusCode::BAD_REQUEST, "INVALID_PREPROCESSING", error);
-    let preprocessing: Preprocessing = match serde_json::from_value(request.preprocessing) {
-        Ok(preprocessing) => preprocessing,
-        Err(error) => return invalid(error.to_string()),
-    };
-    if let Err(error) = preprocessing.bins() {
-        return invalid(error.to_string());
-    }
-    // Refuse a name that holds something else before any frames are sent.
-    if let Err(error) = stored(&s, &request.model_id) {
-        return api_error(StatusCode::CONFLICT, "MODEL_UNUSABLE", format!("{error:#}"));
-    }
-    let session_id = format!(
-        "train-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-    );
-    let session = TrainingSession {
-        preprocessing,
-        model_id: request.model_id,
-        backend: request.backend,
-        card: request.card,
-    };
-    s.training_sessions
-        .write()
-        .await
-        .insert(session_id.clone(), session);
-    (
-        StatusCode::CREATED,
-        Json(serde_json::json!({"training_session_id": session_id})),
-    )
-        .into_response()
-}
-
-async fn train(State(s): State<AppState>, Path(session_id): Path<String>, body: Body) -> Response {
-    let Some(session) = s.training_sessions.read().await.get(&session_id).cloned() else {
-        return api_error(
-            StatusCode::NOT_FOUND,
-            "TRAINING_SESSION_NOT_FOUND",
-            "Create a training session before sending batches.",
-        );
-    };
-    let bytes = match to_bytes(body, MAX_BODY_BYTES).await {
-        Ok(value) => value,
-        Err(error) => {
-            return api_error(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "REQUEST_TOO_LARGE",
-                format!("Cannot read the frames: {error}"),
-            )
-        }
-    };
-    let frames = match Frames::from_le_bytes(&bytes, &session.preprocessing) {
-        Ok(value) => value,
-        Err(error) => {
-            return api_error(
-                StatusCode::BAD_REQUEST,
-                "INVALID_TRAINING_INPUT",
-                format!("{error:#}"),
-            )
-        }
-    };
-
-    if let Err(error) = model_store::model_id(&session.model_id) {
-        return api_error(StatusCode::BAD_REQUEST, "INVALID_ID", format!("{error:#}"));
-    }
-    // Training waits for audio being generated on its device.
-    while claims::generating_on(&Claim::on(session.backend, session.card)) {
-        tokio::time::sleep(PAUSE_POLL).await;
-    }
-    let claims = [
-        Claim::on(session.backend, session.card),
-        Claim::Model(session.model_id.clone()),
-    ];
-    let lease = match Lease::acquire(claims) {
-        Ok(lease) => lease,
-        Err(taken) => return claims::busy_response(taken),
-    };
-    blocking(move || {
-        let _lease = lease;
-        train_batch(&s, &session, &frames)
-    })
-    .await
-}
-
-/// Learn one batch and store the model. The caller holds the claims.
-fn train_batch(s: &AppState, session: &TrainingSession, frames: &Frames) -> Response {
-    let engine = match s.spectral_engines.on(session.backend, session.card) {
-        Ok(engine) => engine,
-        Err(error) => return engine_failed(error),
-    };
-    let model = stored(s, &session.model_id).and_then(|model| match model {
-        Some(model) => Ok(model),
-        None => Ok(Model::new(&session.model_id, frames.bins())?),
-    });
-    let mut model = match model {
-        Ok(model) => model,
-        Err(error) => {
-            return api_error(StatusCode::CONFLICT, "MODEL_UNUSABLE", format!("{error:#}"))
-        }
-    };
-    if let Err(error) = engine.train(&mut model, frames) {
-        return api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "MODEL_TRAINING_FAILED",
-            format!("Spectral training failed: {error:#}"),
-        );
-    }
-    let mut bytes = Vec::new();
-    if let Err(error) = model
-        .save(&mut bytes)
-        .map_err(anyhow::Error::from)
-        .and_then(|()| keep(s, &session.model_id, &bytes))
-    {
-        return api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "MODEL_PERSISTENCE_FAILED",
-            format!("Model persistence failed: {error:#}"),
-        );
-    }
-    Json(serde_json::json!({
-        "version": model.version(),
-        "frames_learned": model.frames_learned(),
-    }))
-    .into_response()
+    Router::new().route("/generate", post(generate))
 }
 
 async fn generate(State(s): State<AppState>, ApiJson(req): ApiJson<GenerateRequest>) -> Response {
@@ -320,37 +142,5 @@ mod tests {
         assert!(!flag.load(Ordering::Relaxed));
         drop(guard);
         assert!(flag.load(Ordering::Relaxed));
-    }
-
-    #[test]
-    fn a_second_batch_for_a_model_is_refused_at_once() {
-        let _serial = claims::GPU_TESTS.lock().unwrap();
-        let root = std::env::temp_dir().join(format!("spectral-busy-{}", std::process::id()));
-        let state = crate::test_state(&root);
-        let session = TrainingSession {
-            preprocessing: Preprocessing {
-                sample_rate: 22050,
-                fft_size: 256,
-                hop_size: 64,
-            },
-            model_id: "busy".to_owned(),
-            backend: Backend::Cuda,
-            card: 1,
-        };
-        state
-            .training_sessions
-            .blocking_write()
-            .insert("s".to_owned(), session);
-        // Another batch writes the model on card 0; card 1 is free.
-        let claims = [Claim::Card(0), Claim::Model("busy".to_owned())];
-        let _other = Lease::acquire(claims).unwrap();
-        let frames = Body::from(vec![0u8; 2 * 129 * 4]);
-        let answer = tokio::runtime::Runtime::new().unwrap().block_on(train(
-            State(state),
-            Path("s".to_owned()),
-            frames,
-        ));
-        assert_eq!(answer.status(), StatusCode::CONFLICT);
-        let _ = std::fs::remove_dir_all(root);
     }
 }
