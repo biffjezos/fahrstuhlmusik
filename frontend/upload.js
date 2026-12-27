@@ -17,7 +17,7 @@ self.uploadRecordings = async (job, tell, halt) => {
     if (halt.dropped(id)) continue;
     const audio = `/audio/${sha256}/uploads`;
     const position = `${index + 1} of ${job.recordings.length}: ${name}`;
-    try {
+    const sendFile = async () => {
       // A session the server no longer knows is replaced by a new one.
       let session = job.resume?.sha256 === sha256
         ? await send(`${audio}/${encodeURIComponent(job.resume.upload_id)}`).catch(() => null)
@@ -25,7 +25,7 @@ self.uploadRecordings = async (job, tell, halt) => {
       session ||= await send(audio, { method: "POST" });
       if (session.stored) {
         tell({ id, facts: session.stored, message: `Already on the server · ${position}` });
-        continue;
+        return;
       }
       const upload = `${audio}/${encodeURIComponent(session.upload_id)}`;
       job.resume = { sha256, upload_id: session.upload_id };
@@ -55,12 +55,16 @@ self.uploadRecordings = async (job, tell, halt) => {
       // Removed while it was sent: the server drops what it got.
       if (halt.dropped(id)) {
         await send(`/audio/${sha256}`, { method: "DELETE" });
-        continue;
+        return;
       }
       tell({ message: `The server is reading ${position}…` });
       const facts = await send(`${upload}/complete`, { method: "POST" });
       if (halt.dropped(id)) await send(`/audio/${sha256}`, { method: "DELETE" });
       else tell({ id, facts });
+    };
+    try {
+      // Tried again, it goes on where the server says the upload stands.
+      await self.untilReached(sendFile, { stopped: () => halt.stopped(), tell: (message) => tell({ message }) });
     } catch (error) {
       if (!ofTheFile.has(error.status)) throw error;
       tell({ id, failed: error.message });

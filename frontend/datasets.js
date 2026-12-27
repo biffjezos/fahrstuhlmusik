@@ -2,7 +2,7 @@
 // them to the server.
 import init, * as library from "./pkg/audio_preprocessor.js";
 import { browserTokenizer, detect } from "./browser-song.js?v=dev";
-import { blobRequest, connection, request, connectedTo, save } from "./http.js?v=dev";
+import { connection, request, connectedTo, save } from "./http.js?v=dev";
 import { BROWSER, list, where } from "./servers.js?v=dev";
 import { readLibrary, writeLibrary } from "./recording-library.js?v=dev";
 import { getSettings } from "./settings.js?v=dev";
@@ -40,15 +40,10 @@ const product = () => (window_() ? `frames-${window_()}` : "tokens");
 const sentAs = () => `${product()}@${connectedTo("train")}`;
 // Those the selected model type can use: a library holds tokens only.
 const usable = () => items.filter((item) => !(window_() && fromLibrary(item)));
-const factsAt = (item, backend) => (inBrowser(backend) || fromLibrary(item) ? item.pcm : item.sent);
-function doneAt(item, backend) {
-  const fft = window_();
-  if (fromLibrary(item)) return !fft && !!item.tokens && !!item.pcm;
-  if (!backend) return false;
-  if (inBrowser(backend)) return !!item.pcm && (fft ? !!item.frames?.[fft] : !!item.tokens);
-  if (!sentFor(item, backend)) return false;
-  return fft ? !!item.sent.frames?.includes(fft) : item.sent.tokens === true;
-}
+// Results are kept in this browser wherever they were made, so they are never
+// made again, on this server or another.
+const held = (item, fft) => !!item.pcm && (fft ? !!item.frames?.[fft] : !!item.tokens);
+const doneAt = (item, backend) => (fromLibrary(item) ? !window_() && held(item) : !!backend && held(item, window_()));
 // Whether the audio this choice sends is on the server.
 function sentFor(item, backend) {
   if (!item.sent || item.sent.base !== connectedTo("process")) return false;
@@ -310,7 +305,7 @@ function renderFiles() {
   $("datasetFileList").replaceChildren(...items.map((item) => {
     const artist = item.metadata?.artist_name || "Artist not identified";
     const title = item.metadata?.track_name || item.original_filename;
-    const facts = factsAt(item, backend) || item.sent || item.pcm;
+    const facts = item.pcm || item.sent;
     const audio = facts
       ? ` · ${(facts.duration_ms / 1000).toFixed(1)} s · ${facts.sample_rate} Hz · ${facts.channels} ch`
       : "";
@@ -337,7 +332,7 @@ function renderFiles() {
   emit("datasetschanged", {
     total: items.length,
     processed: processed.length,
-    seconds: processed.reduce((sum, item) => sum + factsAt(item, backend).duration_ms / 1000, 0),
+    seconds: processed.reduce((sum, item) => sum + item.pcm.duration_ms / 1000, 0),
     size: formatBytes(processed.reduce((sum, item) => sum + (item.sourceFile ?? item.tokens).size, 0)),
     artists: new Set(items.map((item) => item.metadata?.artist_id)).size,
   });
@@ -419,7 +414,7 @@ function renderManifest() {
     items: items.filter((item) => doneAt(item, chosen())).map((item) => ({
       ...earlier.get(item.item_id),
       item_id: item.item_id,
-      ...declared(factsAt(item, chosen())),
+      ...declared(item.pcm),
       split: item.split || "train",
       provenance: provenance(item),
       rights_basis: rightsBasis(item),
@@ -507,10 +502,15 @@ async function processOnServer(pending, backend, fft) {
   const url = (item) => `/audio/${item.sent.audio_sha256}/${fft ? `frames/${fft}` : "tokens"}`;
   const doing = fft ? "Making frames on the server" : "Tokenizing on the server";
   const open = new Map();
+  const version = fft ? null : await inputVersion();
+  const ask = (path, options) => self.untilReached(() => request(path, { server: "process", ...options }), { stopped: () => stop.signal.aborted, tell: report });
   const settle = async (item, state) => {
     if (state.state === "done") {
-      if (fft) item.sent.frames = [...new Set([...(item.sent.frames || []), fft])];
-      else item.sent.tokens = true;
+      report(`Downloading the ${fft ? "frames" : "tokens"} of ${item.original_filename}…`);
+      const made = await (await ask(fft ? `${url(item)}/data` : `${url(item)}/${version}`)).blob();
+      if (fft) item.frames = { ...item.frames, [fft]: made };
+      else Object.assign(item, { tokens: made, token_version: version });
+      item.pcm = declared(item.sent);
       await persistItem(item);
     } else if (state.state === "failed") {
       await fail(item, state.error);
@@ -527,7 +527,7 @@ async function processOnServer(pending, backend, fft) {
     for (const item of sent) {
       checkStop();
       const asked = fft ? { method: "POST" } : { method: "POST", json: { backend: device.backend, card: device.cards[0] } };
-      await settle(item, await request(url(item), { server: "process", ...asked }).catch(async (error) => {
+      await settle(item, await ask(url(item), asked).catch(async (error) => {
         if (error.status === 404) {
           delete item.sent;
           await persistItem(item);
@@ -549,7 +549,7 @@ async function processOnServer(pending, backend, fft) {
         checkStop();
         // Removed meanwhile: deleting its audio ended its tokenizing.
         if (!items.includes(waitingItem)) open.delete(waitingItem);
-        else await settle(waitingItem, await request(url(waitingItem), { server: "process" }));
+        else await settle(waitingItem, await ask(url(waitingItem)));
       }
     }
   } catch (error) {
@@ -793,11 +793,10 @@ async function send() {
     if (!source) throw new Error(`Manifest item ${entry.item_id} has no recording.`);
     entry.rights_basis = entry.rights_basis?.trim() || $("datasetRightsBasis").value.trim();
     entry.provenance = entry.provenance?.trim() || `Imported locally: ${entry.item_id}`;
-    Object.assign(entry, declared(factsAt(source, chosen())));
+    Object.assign(entry, declared(source.pcm));
   }
   if ($("datasetAutoSplits").checked) assignInitialSplits(manifest.items, manifest.dataset_id);
   $("transformerDatasetId").value = manifest.dataset_id;
-  const backend = chosen();
   $("datasetManifestEditor").value = JSON.stringify(manifest, null, 2);
   report("Checking the manifest…");
   let renamed = "";
@@ -812,53 +811,12 @@ async function send() {
     await persist();
     await request("/datasets/validate", { method: "POST", json: manifest });
   });
-  // Recordings from a library are sent as their tokens whatever the choice.
-  const part = (wanted) => ({ ...manifest, items: manifest.items.filter((entry) => wanted(items.find((item) => item.item_id === entry.item_id))) });
   const fft = window_();
-  if (inBrowser(backend)) await (fft ? transferFrames(manifest, fft) : transferTokens(manifest));
-  else {
-    if (!fft) await transferTokens(part(fromLibrary));
-    const processed = part((item) => !fromLibrary(item));
-    if (connectedTo("process") === connectedTo("train")) await link(processed, fft);
-    else await handOn(processed, fft);
-  }
+  await transfer(manifest, fft);
   uploadComplete = sentAs();
   renderFiles();
   report(`Dataset ready · ${manifest.items.length} recording(s) are on the server.${renamed}`);
   await persist();
-}
-
-// Ties each entry to what the server made of its recording.
-async function link(manifest, fft) {
-  for (const [index, entry] of manifest.items.entries()) {
-    checkStop();
-    const item = items.find((candidate) => candidate.item_id === entry.item_id);
-    report(`Adding ${index + 1} of ${manifest.items.length} to the dataset: ${item.original_filename}…`);
-    const { available } = await request(`/datasets/${encodeURIComponent(manifest.dataset_id)}/items/${encodeURIComponent(entry.item_id)}/${fft ? `frames/${fft}` : "availability"}`);
-    if (available) continue;
-    if (fft) item.sent.frames = item.sent.frames.filter((made) => made !== fft);
-    else delete item.sent;
-    await persistItem(item);
-    throw new Error(`The server no longer holds ${item.original_filename}. Press Process on the Recordings tab.`);
-  }
-}
-
-// Another server made the tokens or frames than the one that trains: the page
-// takes them there, never the audio.
-async function handOn(manifest, fft) {
-  const version = fft ? null : await inputVersion();
-  for (const [index, entry] of manifest.items.entries()) {
-    checkStop();
-    const item = items.find((candidate) => candidate.item_id === entry.item_id);
-    report(`Passing on ${index + 1} of ${manifest.items.length}: ${item.original_filename}…`);
-    const made = `/audio/${entry.audio_sha256}/${fft ? `frames/${fft}/data` : `tokens/${version}`}`;
-    const file = await blobRequest(made, { server: "process" });
-    await request(`/datasets/${encodeURIComponent(manifest.dataset_id)}/items/${encodeURIComponent(entry.item_id)}/${fft ? `frames/${fft}` : "tokens"}`, {
-      method: "PUT",
-      headers: { "Source-Sha256": entry.audio_sha256, ...(fft ? {} : { "Input-Version": version }) },
-      body: file,
-    });
-  }
 }
 
 async function makeFrames(item, name, payload, facts, fft) {
@@ -867,21 +825,6 @@ async function makeFrames(item, name, payload, facts, fft) {
   item.frames = { ...item.frames, [fft]: await inBackground({ frames: payload, fft }) };
   item.pcm = facts;
   item.state = "ADDED";
-}
-
-// The server gets the frames made here instead of the audio.
-async function transferFrames(manifest, fft) {
-  let done = 0;
-  for (const entry of manifest.items) {
-    checkStop();
-    const item = items.find((candidate) => candidate.item_id === entry.item_id);
-    report(`Sending the frames of ${++done} of ${manifest.items.length}: ${item.original_filename}…`);
-    await request(`/datasets/${encodeURIComponent(manifest.dataset_id)}/items/${encodeURIComponent(entry.item_id)}/frames/${fft}`, {
-      method: "PUT",
-      headers: { "Source-Sha256": entry.audio_sha256 },
-      body: item.frames[fft],
-    });
-  }
 }
 
 async function makeTokens(tokenizer, item, name, payload, facts, signal) {
@@ -897,21 +840,24 @@ async function makeTokens(tokenizer, item, name, payload, facts, signal) {
   item.state = "ADDED";
 }
 
-// The server gets the token files made here instead of the audio.
-async function transferTokens(manifest) {
-  let done = 0;
-  for (const entry of manifest.items) {
+// The training server gets what it does not hold: the tokens or frames, never
+// the audio.
+async function transfer(manifest, fft) {
+  for (const [index, entry] of manifest.items.entries()) {
     checkStop();
     const item = items.find((candidate) => candidate.item_id === entry.item_id);
-    report(`Sending the tokens of ${++done} of ${manifest.items.length}: ${item.original_filename}…`);
-    await request(`/datasets/${encodeURIComponent(manifest.dataset_id)}/items/${encodeURIComponent(entry.item_id)}/tokens`, {
+    const path = `/datasets/${encodeURIComponent(manifest.dataset_id)}/items/${encodeURIComponent(entry.item_id)}`;
+    report(`Adding ${index + 1} of ${manifest.items.length} to the dataset: ${item.original_filename}…`);
+    const { available } = await request(`${path}/${fft ? `frames/${fft}` : "availability"}`);
+    if (available) continue;
+    await request(`${path}/${fft ? `frames/${fft}` : "tokens"}`, {
       method: "PUT",
-      headers: { "Source-Sha256": entry.audio_sha256, "Input-Version": item.token_version },
-      body: item.tokens,
+      headers: { "Source-Sha256": entry.audio_sha256, ...(fft ? {} : { "Input-Version": item.token_version }) },
+      body: fft ? item.frames[fft] : item.tokens,
     }).catch(async (error) => {
       // Tokens of an older build of the page are made again by Process. A
       // library's are all there is of the recording and stay.
-      if (error.status === 409 && !fromLibrary(item)) {
+      if (error.status === 409 && !fft && !fromLibrary(item)) {
         delete item.tokens;
         await persistItem(item);
       }
