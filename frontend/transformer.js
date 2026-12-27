@@ -16,15 +16,7 @@ const ACTIVE = ["queued", "preparing", "running", "paused", "validating", "check
 const RESUMABLE = ["interrupted", "failed", "cancelled"];
 const LIVE_FIELDS = ["transformerEpochs", "transformerLearningRate", "checkpointEvery"];
 // The dimensions of a new model, by the names the server takes.
-const SHAPE_FIELDS = {
-  layers: "modelLayers",
-  hidden_size: "modelHidden",
-  attention_heads: "modelHeads",
-  feed_forward_size: "modelFeedForward",
-  context_frames: "modelContext",
-  chunk_frames: "modelChunk",
-  memory_tokens: "modelMemory",
-};
+const SHAPE_FIELDS = window.Trainers.list.find((trainer) => trainer.id === "transformer").shape;
 
 const report = (message, bad = false) => status("transformerStatus", message, bad);
 const job = () => JSON.parse(localStorage.getItem(JOB_KEY) || "null");

@@ -46,9 +46,14 @@ function fillTrain(model) {
     $(id).value = value;
     $(id).dispatchEvent(new Event("change"));
   };
-  change("trainerChoice", model.type);
   const { fields } = window.Trainers.list.find((trainer) => trainer.id === model.type);
-  for (const [id, value] of Object.entries(fields(model))) change(id, value);
+  const values = Object.entries(fields(model));
+  // One kept by an earlier build says less of itself: nothing is changed then.
+  if (values.some(([, value]) => value === undefined)) {
+    throw new Error(`${model.model_id} has no sizes to copy. Load its file again.`);
+  }
+  change("trainerChoice", model.type);
+  for (const [id, value] of values) change(id, value);
   location.hash = "#train";
 }
 

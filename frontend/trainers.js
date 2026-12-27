@@ -2,21 +2,26 @@
 // marks what belongs to it in the pages with data-trainer="<id>"; the app then
 // shows and saves only what the selected trainer has.
 window.Trainers = (() => {
+  // Each size of a Transformer and the Train field that holds it.
+  const shape = {
+    layers: "modelLayers",
+    hidden_size: "modelHidden",
+    attention_heads: "modelHeads",
+    feed_forward_size: "modelFeedForward",
+    context_frames: "modelContext",
+    chunk_frames: "modelChunk",
+    memory_tokens: "modelMemory",
+  };
   const list = [
     {
       id: "transformer",
       name: "Transformer",
       settings: [],
+      shape,
       // The Train fields that say which model this is and how large.
       fields: ({ model_id, training }) => ({
         transformerModelId: model_id,
-        modelLayers: training.layers,
-        modelHidden: training.hidden_size,
-        modelHeads: training.attention_heads,
-        modelFeedForward: training.feed_forward_size,
-        modelContext: training.context_frames,
-        modelChunk: training.chunk_frames,
-        modelMemory: training.memory_tokens,
+        ...Object.fromEntries(Object.entries(shape).map(([size, field]) => [field, training[size]])),
       }),
     },
     {
