@@ -4,6 +4,7 @@
 use crate::http::api_error;
 use anyhow::{Context, Result};
 use axum::{http::StatusCode, response::Response};
+use fahrstuhlmusik_song::models::CPU_PRECISION;
 pub(crate) use hmmly_compute::ComputeBackend as Backend;
 use hmmly_compute::{BackendCaps, Role};
 use hmmly_compute_cuda::CudaRuntime;
@@ -84,7 +85,7 @@ fn cpu(enabled: bool) -> Offer {
             name: format!("{threads} threads"),
             memory_total_bytes: None,
             usable: true,
-            precision: Some(Precision::Float32),
+            precision: Some(CPU_PRECISION),
         }]
     } else {
         Vec::new()
@@ -111,7 +112,7 @@ pub(crate) fn new_model_precision(
         .and_then(|offer| offer.caps.as_ref());
     Ok(match caps {
         Some(caps) => Precision::for_new_model(caps, cards)?,
-        None => Precision::Float32,
+        None => CPU_PRECISION,
     })
 }
 

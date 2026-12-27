@@ -1,8 +1,8 @@
 // Sends recordings to the server, run by the service worker so that it goes on
 // when the page is left, or by the page where there is none.
 //
-// `job` holds the server's address and token, the recordings ({ id, name, blob,
-// sha256 }) and, to go on with one that was broken off, its digest and upload
+// `job` holds the server's address and token, the recordings ({ id, name, format,
+// blob, sha256; `format` names the audio that is sent) and, to go on with one that was broken off, its digest and upload
 // ID. `halt.stopped()` ends the run, `halt.dropped(id)` leaves one recording out;
 // `tell` hears what happens: each recording ends with what the server read
 // from it (`facts`) or with why it did not take it (`failed`).
@@ -12,7 +12,7 @@ self.uploadRecordings = async (job, tell, halt) => {
   const checkStop = () => { if (halt.stopped()) throw new Error("Stopped."); };
   // What is wrong with one file does not stop the others.
   const ofTheFile = new Set([400, 413, 422]);
-  for (const [index, { id, name, blob, sha256 }] of job.recordings.entries()) {
+  for (const [index, { id, name, format, blob, sha256 }] of job.recordings.entries()) {
     checkStop();
     if (halt.dropped(id)) continue;
     const audio = `/audio/${sha256}/uploads`;
@@ -50,7 +50,7 @@ self.uploadRecordings = async (job, tell, halt) => {
         }
         if (!(offset >= 0 && offset <= blob.size)) throw new Error(`The server returned an invalid upload offset for ${name}.`);
         const speed = Math.max(0, offset - before) / Math.max(1, performance.now() - began) / 1000; // MB/s
-        tell({ message: `Uploading ${position} · ${megabytes(offset)} / ${megabytes(blob.size)} MB · ${speed.toFixed(2)} MB/s` });
+        tell({ message: `Uploading ${format} · ${position} · ${megabytes(offset)} / ${megabytes(blob.size)} MB · ${speed.toFixed(2)} MB/s` });
       }
       // Removed while it was sent: the server drops what it got.
       if (halt.dropped(id)) {

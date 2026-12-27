@@ -5,7 +5,7 @@ import { blobRequest, connectedTo, request, save } from "./http.js?v=dev";
 import { $, emit, invalid, on, status } from "./ui.js?v=dev";
 import { ensureDataset } from "./datasets.js?v=dev";
 import { choiceMissing, chosen, newModelPrecision, warnFit } from "./places.js?v=dev";
-import { BROWSER, where } from "./servers.js?v=dev";
+import { BROWSER, chosenServer, where } from "./servers.js?v=dev";
 import { duration, gpuTiles, number, tiles } from "./metrics.js?v=dev";
 import { lossChart } from "./chart.js?v=dev";
 import { getSettings } from "./settings.js?v=dev";
@@ -125,7 +125,7 @@ function show(current, load = []) {
   state = current?.state ?? null;
   emit("busy", { source: "training", running: ACTIVE.includes(state) });
   if (state === "failed" && before && before !== "failed") {
-    emit("serverfailure", { server: "train", error: Object.assign(new Error(current.error || "The training job failed."), { status: 500 }) });
+    emit("serverfailure", { server: chosenServer("train")?.id, error: Object.assign(new Error(current.error || "The training job failed."), { status: 500 }) });
   }
   showButtons(current?.checkpoint_step);
   if (!current) {

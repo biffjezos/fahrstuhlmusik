@@ -448,7 +448,7 @@ async function read(backend) {
         if (backend === "original" && await sendable(item.sourceFile)) {
           readingNow = `Checking ${name}…`;
           report(readingNow);
-          originals.push({ id: item.item_id, name: item.original_filename, blob: item.sourceFile, sha256: await inBackground({ digest: item.sourceFile }) });
+          originals.push({ id: item.item_id, name: item.original_filename, format: `${formatOf(item)} audio`.trim(), blob: item.sourceFile, sha256: await inBackground({ digest: item.sourceFile }) });
           continue;
         }
         const { payload, sha256, facts } = await decode(context, item, name);
@@ -460,7 +460,7 @@ async function read(backend) {
           tokenizer ||= browserTokenizer(backend);
           await makeTokens(tokenizer, item, name, payload, facts, AbortSignal.any([stop.signal, current.abort.signal]));
         } else {
-          await sendRecordings([{ id: item.item_id, name: item.original_filename, blob: payload, sha256 }],
+          await sendRecordings([{ id: item.item_id, name: item.original_filename, format: "raw audio", blob: payload, sha256 }],
             backend === "original" ? "container" : "decoded");
         }
       } catch (error) {
@@ -503,11 +503,14 @@ async function processOnServer(pending, backend, fft) {
   const doing = fft ? "Making frames on the server" : "Tokenizing on the server";
   const open = new Map();
   const version = fft ? null : await inputVersion();
-  const ask = (path, options) => self.untilReached(() => request(path, { server: "process", ...options }), { stopped: () => stop.signal.aborted, tell: report });
+  const retried = (run) => self.untilReached(run, { stopped: () => stop.signal.aborted, tell: report });
+  const ask = (path, options) => retried(() => request(path, { server: "process", ...options }));
   const settle = async (item, state) => {
     if (state.state === "done") {
       report(`Downloading the ${fft ? "frames" : "tokens"} of ${item.original_filename}…`);
-      const made = await (await ask(fft ? `${url(item)}/data` : `${url(item)}/${version}`)).blob();
+      const path = fft ? `${url(item)}/data` : `${url(item)}/${version}`;
+      // The body is read inside the retry: a download can drop halfway.
+      const made = await retried(async () => (await request(path, { server: "process" })).blob());
       if (fft) item.frames = { ...item.frames, [fft]: made };
       else Object.assign(item, { tokens: made, token_version: version });
       item.pcm = declared(item.sent);
@@ -565,8 +568,11 @@ async function fail(item, reason) {
   await persistItem(item);
 }
 
+// The file's format by its name, as "MP3"; "" if the name says none.
+const formatOf = (item) => (item.original_filename.includes(".") ? item.original_filename.split(".").pop().toUpperCase() : "");
+
 async function decode(context, item, name) {
-  readingNow = `Processing ${name} · decoding…`;
+  readingNow = `Processing ${name} · extracting audio from ${formatOf(item) || "the file"}…`;
   report(readingNow);
   item.state = "READING";
   renderFiles();
