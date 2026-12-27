@@ -750,7 +750,23 @@ pub fn purge_unowned_data(root: &Path) -> Result<()> {
     ] {
         remove_dir_if_present(&root.join(directory))?;
     }
-    purge_old_audio_tokens(root)
+    purge_old_audio_tokens(root)?;
+    purge_tokenized_audio(root)
+}
+
+/// Audio whose tokens are made is not kept, that of an earlier build neither.
+fn purge_tokenized_audio(root: &Path) -> Result<()> {
+    for folder in entries(&root.join("objects"))? {
+        for entry in entries(&folder.path())? {
+            let Some(digest) = named_digest(&entry) else {
+                continue;
+            };
+            if codec_runtime::has_audio_tokens(root, &digest) {
+                remove_audio(root, &digest)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Tokens kept by their audio are removed with it only for the current version
@@ -1406,5 +1422,25 @@ mod tests {
             assert!(root.join(kept).exists());
         }
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_start_drops_the_audio_that_has_its_tokens() {
+        let root = std::env::temp_dir().join(format!("purge-tokenized-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (done, waiting) = ("a".repeat(64), "b".repeat(64));
+        for digest in [&done, &waiting] {
+            let object = root.join(object_key(digest));
+            std::fs::create_dir_all(object.parent().unwrap()).unwrap();
+            std::fs::write(object, b"audio").unwrap();
+        }
+        let tokens = codec_runtime::audio_tokens_path(&root, &done);
+        std::fs::create_dir_all(tokens.parent().unwrap()).unwrap();
+        std::fs::write(&tokens, b"tokens").unwrap();
+        purge_unowned_data(&root).unwrap();
+        assert!(!root.join(object_key(&done)).exists());
+        assert!(root.join(object_key(&waiting)).exists());
+        assert!(tokens.exists());
+        let _ = std::fs::remove_dir_all(root);
     }
 }
