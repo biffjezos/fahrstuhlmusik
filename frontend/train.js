@@ -34,6 +34,8 @@ let timer = null;
 let watch = 0;
 let state = null;
 let starting = false;
+// Stop pressed while a start is still trying to reach the server.
+let givenUp = false;
 let lastCheckpoint = null;
 let checkpoints = 0;
 // The last report of the job followed; its values outlive the final status.
@@ -58,7 +60,7 @@ function showButtons(checkpoint) {
   $("startTraining").disabled = starting || ACTIVE.includes(state) || cannotTrain;
   $("resumeTraining").disabled = cannotTrain;
   $("createModel").disabled = starting || !where("train") || choiceMissing("train");
-  $("cancelTraining").hidden = !ACTIVE.includes(state);
+  $("cancelTraining").hidden = !starting && !ACTIVE.includes(state);
   $("resumeTraining").hidden = starting || !RESUMABLE.includes(state);
   $("downloadModel").hidden = state !== "completed";
   $("downloadCheckpoint").hidden = !checkpoint;
@@ -160,21 +162,44 @@ async function follow() {
     if (error.status === 404) {
       // This server does not know the job.
       localStorage.removeItem(JOB_KEY);
-      return show(null);
+      show(null);
+      return report("The server no longer has this job.", true);
     }
     report(`Cannot read the job: ${error.message} Retrying…`, true);
     timer = setTimeout(follow, 5000);
   }
 }
 
+// One step of starting a job, tried again while the server cannot be reached.
+// Each is safe to repeat.
+const reached = (step) => self.untilReached(step, { stopped: () => givenUp, tell: (message) => report(message, true) });
+
 async function begin(type, modelId, datasetId, resume) {
-  const previous = job();
-  const started = await request("/models/train", { method: "POST", json: {
+  // Named here, so that asking again after a lost answer starts no second job.
+  const jobId = resume ? job().jobId : `job-${crypto.randomUUID()}`;
+  const asked = {
     ...settings(type), ...(type === "spectral" ? { batch_size: getSettings().batchSize } : {}),
-    model_id: modelId, dataset_id: datasetId, resume, ...chosen("train"),
-    ...(resume ? { job_id: previous.jobId } : {}),
-  } });
-  localStorage.setItem(JOB_KEY, JSON.stringify({ jobId: started.job_id, trainer: type, modelId, datasetId }));
+    model_id: modelId, dataset_id: datasetId, resume, job_id: jobId, ...chosen("train"),
+  };
+  let sent = false;
+  await reached(async () => {
+    if (sent) {
+      // Did the request whose answer was lost start it?
+      const known = await request(`/models/training-jobs/${encodeURIComponent(jobId)}`).catch((error) => {
+        if (error.status !== 404) throw error;
+        return null;
+      });
+      if (known && (!resume || ACTIVE.includes(known.state))) return;
+    }
+    const again = sent;
+    sent = true;
+    await request("/models/train", { method: "POST", json: asked }).catch((error) => {
+      // The lost request may still be taking its claims: ask once more.
+      if (again && error.status === 409) error.status = 504;
+      throw error;
+    });
+  });
+  localStorage.setItem(JOB_KEY, JSON.stringify({ jobId, trainer: type, modelId, datasetId }));
   state = null;
   await follow();
 }
@@ -227,11 +252,12 @@ on("modelschanged", showFit);
 
 async function starter(action) {
   starting = true;
+  givenUp = false;
   showButtons();
   try {
     await action();
   } catch (error) {
-    report(error.message, true);
+    report(givenUp ? "Stopped." : error.message, !givenUp);
   } finally {
     starting = false;
     showButtons();
@@ -245,10 +271,12 @@ $("startTraining").addEventListener("click", () => {
   return starter(async () => {
     const modelId = $(nameField()).value.trim();
     report("Checking the recordings…");
-    const datasetId = await ensureDataset(report);
-    await ensureModel(modelId, type, newModel);
+    const datasetId = await reached(() => ensureDataset(report));
+    await reached(() => ensureModel(modelId, type, newModel));
+    if (givenUp) return report("Stopped.");
     report("Starting the job…");
     await begin(type, modelId, datasetId, false);
+    if (givenUp) await request(jobPath(), { method: "POST" });
   });
 });
 
@@ -277,6 +305,10 @@ async function attempt(action) {
 }
 
 $("cancelTraining").addEventListener("click", () => attempt(async () => {
+  if (starting) {
+    givenUp = true;
+    return report("Stopping…");
+  }
   await request(jobPath(), { method: "POST" });
   report("Stopping…");
   await follow();

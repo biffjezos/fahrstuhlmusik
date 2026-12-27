@@ -1038,7 +1038,7 @@ async function saveLibrary() {
   renderFiles();
   const missing = items.filter((item) => !item.tokens);
   if (missing.length) {
-    throw new Error(`${missing.length} recording(s) have no tokens in this browser. On the Recordings tab, choose this browser (CPU or WebGPU) under Tokenize, press Process, then save.`);
+    throw new Error(`${missing.length} recording(s) have no tokens in this browser. On the Recordings tab press Process, with Where set to the server that processed them (their tokens are downloaded) or to This browser (they are made here), then save.`);
   }
   await sources();
   // Two files with the same bytes are one recording.
