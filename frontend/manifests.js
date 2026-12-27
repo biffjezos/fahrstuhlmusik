@@ -132,25 +132,38 @@ async function showServers() {
   }));
 }
 
-// The recordings a new manifest can be made of.
+// The recordings a new manifest can be made of: those of every library ticked.
+// What the person unticked stays unticked while the lists are redrawn.
 let libraries = [];
+const leftLibraries = new Set();
+const leftRecordings = new Set();
+
+function tick(text, set, key, changed = () => {}) {
+  const box = element("input", { type: "checkbox", checked: !set.has(key) });
+  box.addEventListener("change", () => {
+    if (box.checked) set.delete(key);
+    else set.add(key);
+    changed();
+  });
+  return element("label", { className: "check-line" }, [box, ` ${text}`]);
+}
+
+const ticked = () => libraries.filter((entry) => !leftLibraries.has(entry.library));
+const chosenRecordings = () => ticked().flatMap((entry) => entry.recordings.map(({ item }) => item))
+  .filter((item) => !leftRecordings.has(item));
 
 function showPick() {
-  const chosen = libraries.find((entry) => entry.library === $("manifestSource").value);
-  $("manifestPick").replaceChildren(...(chosen?.recordings || []).map(({ name }, index) => element("label", { className: "check-line" }, [
-    element("input", { type: "checkbox", checked: true, value: String(index) }),
-    ` ${name}`,
-  ])));
-  if (!chosen?.recordings.length) {
-    $("manifestPick").replaceChildren(element("div", { className: "small-muted", textContent: "No processed recordings in this library." }));
+  const rows = ticked().flatMap((entry) => entry.recordings.map(({ item, name }) => tick(`${name} · ${entry.library}`, leftRecordings, item)));
+  $("manifestPick").replaceChildren(...rows);
+  if (!rows.length) {
+    $("manifestPick").replaceChildren(element("div", { className: "small-muted", textContent: "No processed recordings in the ticked libraries." }));
   }
 }
 
 async function showSources() {
   libraries = await processedRecordings();
-  const before = $("manifestSource").value;
-  $("manifestSource").replaceChildren(...libraries.map(({ library, recordings }) => new Option(`${library} (${recordings.length})`, library)));
-  if (libraries.some((entry) => entry.library === before)) $("manifestSource").value = before;
+  $("manifestSources").replaceChildren(...libraries.map(({ library, total, recordings }) => tick(
+    `${library} (${recordings.length} of ${total} processed)`, leftLibraries, library, showPick)));
   showPick();
 }
 
@@ -188,19 +201,18 @@ $("trainData").addEventListener("change", () => {
   showTrainData();
 });
 
-$("manifestSource").addEventListener("change", showPick);
-
 $("newManifest").addEventListener("click", async () => {
   try {
     const name = $("manifestName").value.trim();
     if (!name) throw new Error("Enter a name for the manifest.");
     if (savedManifests().some((entry) => entry.name === name)) throw new Error(`There is a manifest “${name}” already.`);
-    const chosen = libraries.find((entry) => entry.library === $("manifestSource").value);
-    const picked = [...$("manifestPick").querySelectorAll("input:checked")].map((box) => chosen.recordings[Number(box.value)].item);
-    if (!picked.length) throw new Error("Choose at least one processed recording.");
-    keepManifest(name, await manifestOf(chosen.library, picked));
+    const chosen = chosenRecordings();
+    if (!chosen.length) throw new Error("Choose at least one processed recording.");
+    if (!$("manifestRights").checked) throw new Error("Confirm that you have permission to train on these recordings.");
+    const manifest = await manifestOf(chosen);
+    keepManifest(name, manifest);
     $("manifestName").value = "";
-    say(`Created “${name}” with ${picked.length} recording(s).`);
+    say(`Created “${name}” with ${manifest.items.length} recording(s).`);
   } catch (error) {
     say(error.message, true);
   }

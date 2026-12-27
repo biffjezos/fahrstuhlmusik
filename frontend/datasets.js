@@ -1214,30 +1214,44 @@ export function dropManifest(name) {
 // The recording libraries and what has tokens in each, to make a manifest of.
 export async function processedRecordings() {
   await restored;
-  const all = [...items, ...shelved].filter((item) => item.pcm && item.tokens);
-  return libraries.map((name) => ({
-    library: name,
-    recordings: all.filter((item) => libraryOf(item) === name).map((item) => ({ item, name: named(item) })),
-  }));
+  const all = [...items, ...shelved];
+  return libraries.map((name) => {
+    const own = all.filter((item) => libraryOf(item) === name);
+    return {
+      library: name,
+      total: own.length,
+      recordings: own.filter((item) => item.pcm && item.tokens).map((item) => ({ item, name: named(item) })),
+    };
+  });
 }
 
-// A manifest of these recordings, which all come from the library `from`.
-export async function manifestOf(from, recordings) {
+// A manifest of these recordings, from any of the libraries. The same audio
+// counts once, and two recordings of one name are told apart.
+export async function manifestOf(recordings) {
   await loaded;
   await persist();
-  const settings = await stored(stateKey(from)) || {};
-  if (!settings.rightsConfirmed) throw new Error(`Confirm under Libraries → Recordings, in the library “${from}”, that you have permission to train on its recordings.`);
   const datasetId = `dataset-${crypto.randomUUID()}`;
-  const entries = recordings.map((item) => ({
-    item_id: item.item_id,
-    ...declared(item.pcm),
-    split: item.split || "train",
-    provenance: provenance(item),
-    rights_basis: item.rights_basis || settings.rights || FIELD_DEFAULTS.datasetRightsBasis,
-    metadata: item.metadata,
-  }));
-  if (settings.autoSplits !== false) assignInitialSplits(entries, datasetId);
-  return { manifest_version: 1, dataset_id: datasetId, description: settings.description || FIELD_DEFAULTS.datasetDescription, items: entries };
+  const audio = new Set();
+  const ids = new Set();
+  const entries = [];
+  for (const item of recordings) {
+    if (audio.has(item.pcm.audio_sha256)) continue;
+    audio.add(item.pcm.audio_sha256);
+    let id = item.item_id;
+    for (let copy = 2; ids.has(id); copy++) id = `${item.item_id.slice(0, 80)}-${copy}`;
+    ids.add(id);
+    const settings = await stored(stateKey(libraryOf(item))) || {};
+    entries.push({
+      item_id: id,
+      ...declared(item.pcm),
+      split: item.split || "train",
+      provenance: provenance(item),
+      rights_basis: item.rights_basis || settings.rights || FIELD_DEFAULTS.datasetRightsBasis,
+      metadata: item.metadata,
+    });
+  }
+  assignInitialSplits(entries, datasetId);
+  return { manifest_version: 1, dataset_id: datasetId, description: FIELD_DEFAULTS.datasetDescription, items: entries };
 }
 
 for (const id of ["datasetDescription", "datasetRightsBasis", "datasetRightsConfirmed", "datasetAutoSplits", "transformerDatasetId"]) {

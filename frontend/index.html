@@ -208,8 +208,9 @@
 <div class="panel">
 <div class="panel-kicker">NEW MANIFEST</div>
 <label class="field-label" for="manifestName">Name</label><input type="text" id="manifestName" class="form-control dark-input" maxlength="95">
-<label class="field-label" for="manifestSource">Recording library</label><select id="manifestSource" class="form-select dark-input"></select>
+<fieldset class="plain"><legend class="field-label">Recording libraries</legend><div id="manifestSources"></div></fieldset>
 <div id="manifestPick" class="file-list"></div>
+<label class="check-line"><input id="manifestRights" type="checkbox"> I have the rights or permission to train on these recordings.</label>
 <div class="button-row"><button id="newManifest" class="btn-primary-custom" type="button">New manifest</button><button id="loadManifest" class="btn-outline-custom" type="button">Load from file</button></div>
 <input type="file" id="loadManifestFile" accept=".json,application/json" aria-label="Manifest file to load" hidden>
 <div id="manifestStatus" class="inline-status" role="status"></div>
