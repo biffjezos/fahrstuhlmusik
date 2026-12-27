@@ -1,8 +1,9 @@
 // The recordings: read them in the browser, keep them between visits and upload
 // them to the server.
 import init, * as library from "./pkg/audio_preprocessor.js";
-import { browserTokenizer, webgpuUnavailable } from "./browser-song.js?v=dev";
-import { connection, request, connectedTo } from "./http.js?v=dev";
+import { browserTokenizer, detect } from "./browser-song.js?v=dev";
+import { connection, request, connectedTo, save } from "./http.js?v=dev";
+import { readLibrary, writeLibrary } from "./recording-library.js?v=dev";
 import { $, button, element, emit, on, status } from "./ui.js?v=dev";
 import { chosen as computeChosen } from "./cards.js?v=dev";
 
@@ -26,8 +27,12 @@ function timeLeft(done, total, from) {
   const left = Math.max(0, total - done) * seconds / (done - from.done);
   return ` · about ${left < 90 ? `${Math.ceil(left)} s` : `${Math.ceil(left / 60)} min`} left`;
 }
-const factsAt = (item, backend) => (inBrowser(backend) ? item.pcm : item.sent);
+// A recording loaded from a library has no audio, only the tokens kept of it,
+// so there is nothing left to process wherever the others are processed.
+const fromLibrary = (item) => !item.sourceFile;
+const factsAt = (item, backend) => (inBrowser(backend) || fromLibrary(item) ? item.pcm : item.sent);
 function doneAt(item, backend) {
+  if (fromLibrary(item)) return !!item.tokens && !!item.pcm;
   if (!backend) return false;
   if (inBrowser(backend)) return !!item.tokens && !!item.pcm;
   if (!item.sent || item.sent.base !== connectedTo("train")) return false;
@@ -289,7 +294,7 @@ function renderFiles() {
     return element("div", { className: "dataset-file-row" }, [
       element("div", {}, [
         element("strong", { textContent: item.original_filename }),
-        element("div", { className: "small-muted", textContent: `${artist} · ${title}${audio} · ${formatBytes(item.sourceFile?.size)}` }),
+        element("div", { className: "small-muted", textContent: `${artist} · ${title}${audio} · ${fromLibrary(item) ? "tokens from a library, no audio" : formatBytes(item.sourceFile.size)}` }),
         ...(item.error ? [
           element("div", { className: "small-muted", textContent: `Failed: ${item.error}` }),
           button("Retry", () => retry(item)),
@@ -307,7 +312,7 @@ function renderFiles() {
     total: items.length,
     processed: processed.length,
     seconds: processed.reduce((sum, item) => sum + factsAt(item, backend).duration_ms / 1000, 0),
-    size: formatBytes(processed.reduce((sum, item) => sum + (item.sourceFile?.size || 0), 0)),
+    size: formatBytes(processed.reduce((sum, item) => sum + (item.sourceFile ?? item.tokens).size, 0)),
     artists: new Set(items.map((item) => item.metadata?.artist_id)).size,
   });
   showControls();
@@ -317,7 +322,7 @@ function stateOf(item, backend) {
   if (item.error) return "UNREADABLE";
   if (item.state === "READING" || item.state === "UPLOADING") return item.state;
   if (!doneAt(item, backend)) return "ADDED";
-  return inBrowser(backend) ? "PROCESSED" : "ON SERVER";
+  return inBrowser(backend) || fromLibrary(item) ? "PROCESSED" : "ON SERVER";
 }
 
 function forget(item) {
@@ -398,6 +403,9 @@ function trackMetadata(filename) {
   }
 }
 
+// A recording from a library keeps what the library says of it.
+const provenance = (item) => item.provenance || `Imported locally from ${item.original_filename}`;
+const rightsBasis = (item) => item.rights_basis || $("datasetRightsBasis").value.trim();
 const declared = ({ audio_sha256, duration_ms, sample_rate, channels }) => ({ audio_sha256, duration_ms, sample_rate, channels });
 
 function renderManifest() {
@@ -420,8 +428,8 @@ function renderManifest() {
       item_id: item.item_id,
       ...declared(factsAt(item, chosen())),
       split: item.split || "train",
-      provenance: `Imported locally from ${item.original_filename}`,
-      rights_basis: $("datasetRightsBasis").value.trim(),
+      provenance: provenance(item),
+      rights_basis: rightsBasis(item),
       metadata: item.metadata,
     })),
   };
@@ -591,12 +599,19 @@ $("datasetAudioFiles").addEventListener("change", async (event) => {
   await restored;
   await loaded;
   const known = new Map(items.map((item) => [item.source_key, item]));
+  // Those loaded from a library are told by the file's bytes, under any name.
+  const loadedSources = new Set(items.filter(fromLibrary).map((item) => item.source_sha256));
+  const skipped = [];
   for (const file of files) {
     const sourceKey = `${file.name}:${file.size}:${file.lastModified}`;
     const listed = known.get(sourceKey);
     if (listed) {
       // Choosing a failed file again asks for it to be tried again.
       if (listed.error) await forget(listed);
+      continue;
+    }
+    if (loadedSources.size && loadedSources.has(await inBackground({ digest: file }))) {
+      skipped.push(file.name);
       continue;
     }
     const parsed = trackMetadata(file.name);
@@ -614,7 +629,8 @@ $("datasetAudioFiles").addEventListener("change", async (event) => {
     await persistItem(item);
   }
   renderFiles();
-  if (!runAsked) report(`${items.length} recording(s) listed. Press Process.`);
+  const already = skipped.length ? ` Already in the list from a library, skipped: ${skipped.join(", ")}.` : "";
+  if (!runAsked) report(`${items.length} recording(s) listed. Press Process.${already}`);
 });
 
 function readPending(backend) {
@@ -662,10 +678,12 @@ async function processRecordings() {
   }
 }
 
-// The files of the recordings, for the model that reads them itself.
+// The files of the recordings, for the model that reads them itself, and how
+// many have none because they came from a library.
 export async function recordingFiles() {
   await restored;
-  return items.map((item) => item.sourceFile);
+  const files = items.filter((item) => !fromLibrary(item)).map((item) => item.sourceFile);
+  return { files, without: items.length - files.length };
 }
 
 // What the upload says while it runs; `from` is what was sent.
@@ -799,8 +817,13 @@ async function send() {
     await persist();
     await request("/datasets/validate", { method: "POST", json: manifest });
   });
+  // Recordings from a library are sent as their tokens whatever the choice.
+  const part = (wanted) => ({ ...manifest, items: manifest.items.filter((entry) => wanted(items.find((item) => item.item_id === entry.item_id))) });
   if (inBrowser(backend)) await transferTokens(manifest);
-  else await link(manifest);
+  else {
+    await transferTokens(part(fromLibrary));
+    await link(part((item) => !fromLibrary(item)));
+  }
   uploadComplete = true;
   renderFiles();
   report(`Dataset ready · ${manifest.items.length} recording(s) are on the server.${renamed}`);
@@ -846,8 +869,9 @@ async function transferTokens(manifest) {
       headers: { "Source-Sha256": entry.audio_sha256, "Input-Version": item.token_version },
       body: item.tokens,
     }).catch(async (error) => {
-      // Tokens of an older build of the page are made again by Process.
-      if (error.status === 409) {
+      // Tokens of an older build of the page are made again by Process. A
+      // library's are all there is of the recording and stay.
+      if (error.status === 409 && !fromLibrary(item)) {
         delete item.tokens;
         await persistItem(item);
       }
@@ -955,12 +979,124 @@ async function findAdapter() {
   showAdapter();
 }
 
-webgpuUnavailable().then((reason) => {
+const here = detect();
+here.then(({ webgpuUnavailable: reason }) => {
   if (!reason) return findAdapter();
   const option = $("datasetTokenizer").querySelector('[value="webgpu"]');
   option.disabled = true;
   option.textContent += ` (${reason})`;
   if (option.selected) $("datasetTokenizer").value = "";
+});
+
+const libraryReport = (message, bad = false) => status("recordingLibraryStatus", message, bad);
+
+// The input version this browser's tokens are made for.
+async function inputVersion() {
+  const { version } = await here;
+  if (!version) throw new Error("This browser cannot run the tokenizer, so it cannot tell which tokens fit.");
+  return version;
+}
+
+// The digest of the file each recording came from.
+async function sources() {
+  for (const item of items.filter((entry) => !entry.source_sha256)) {
+    item.source_sha256 = await inBackground({ digest: item.sourceFile });
+    await persistItem(item);
+  }
+  return new Set(items.map((item) => item.source_sha256));
+}
+
+// Write every recording's tokens and description to a library file.
+async function saveLibrary() {
+  await restored;
+  await reading;
+  const name = $("libraryName").value.trim();
+  if (!name) throw new Error("Enter a library name.");
+  if (!items.length) throw new Error("Add recordings on the Recordings tab first.");
+  if (items.some((item) => !rightsBasis(item))) throw new Error("Enter the rights / license basis on the Recordings tab (Advanced).");
+  const version = await inputVersion();
+  // Tokens of an older build are dropped, so that Process makes them again.
+  for (const item of items.filter((entry) => !fromLibrary(entry) && entry.tokens && entry.token_version !== version)) {
+    delete item.tokens;
+    await persistItem(item);
+  }
+  renderFiles();
+  const missing = items.filter((item) => !item.tokens);
+  if (missing.length) {
+    throw new Error(`${missing.length} recording(s) have no tokens in this browser. On the Recordings tab, choose this browser (CPU or WebGPU) under Tokenize, press Process, then save.`);
+  }
+  await sources();
+  // Two files with the same bytes are one recording.
+  const bySource = new Map(items.map((item) => [item.source_sha256, item]));
+  const recordings = [...bySource.values()].map((item) => ({
+    tokens: item.tokens,
+    entry: {
+      source_sha256: item.source_sha256,
+      preprocessing: item.token_version,
+      filename: item.original_filename,
+      artist: item.metadata?.artist_name || "",
+      title: item.metadata?.track_name || item.original_filename,
+      split: item.split || "train",
+      duration_ms: item.pcm.duration_ms,
+      sample_rate: item.pcm.sample_rate,
+      channels: item.pcm.channels,
+      provenance: provenance(item),
+      rights_basis: rightsBasis(item),
+      metadata: Object.fromEntries(Object.entries(item.metadata || {}).filter(([, value]) => typeof value === "string")),
+    },
+  }));
+  const file = await writeLibrary(name, recordings);
+  save(file, `${name.replace(/[^a-zA-Z0-9_-]+/g, "-")}.hmlib`);
+  libraryReport(`Saved “${name}”: ${recordings.length} recording(s), ${formatBytes(file.size)}.`);
+}
+
+// Add a library's recordings to the list, skipping the ones it holds already.
+async function loadLibrary(file) {
+  await restored;
+  await reading;
+  await loaded;
+  const version = await inputVersion();
+  libraryReport(`Reading ${file.name}…`);
+  const { name, recordings } = await readLibrary(file);
+  const known = await sources();
+  let added = 0;
+  let present = 0;
+  let other = 0;
+  for (const { entry, tokens } of recordings) {
+    if (entry.preprocessing !== version) { other++; continue; }
+    if (known.has(entry.source_sha256)) { present++; continue; }
+    known.add(entry.source_sha256);
+    const usedIds = new Set(items.map((item) => item.item_id));
+    let index = items.length;
+    while (usedIds.has(safeItemId(entry.filename, index))) index++;
+    const item = {
+      item_id: safeItemId(entry.filename, index), original_filename: entry.filename,
+      source_key: `library:${entry.source_sha256}`, source_sha256: entry.source_sha256,
+      added: Date.now() + index, state: "ADDED", split: entry.split,
+      metadata: entry.metadata, provenance: entry.provenance, rights_basis: entry.rights_basis,
+      pcm: { audio_sha256: entry.source_sha256, duration_ms: entry.duration_ms, sample_rate: entry.sample_rate, channels: entry.channels },
+      tokens: new Blob([await tokens.arrayBuffer()]), token_version: entry.preprocessing,
+    };
+    items.push(item);
+    await persistItem(item);
+    added++;
+  }
+  if (added) {
+    changed();
+    renderManifest();
+  }
+  if (!$("libraryName").value.trim()) $("libraryName").value = name;
+  renderFiles();
+  await persist();
+  libraryReport(`Loaded “${name}”: ${added} added, ${present} already in the list${other ? `, ${other} made by another version of the tokenizer and left out` : ""}.`);
+}
+
+$("saveLibrary").addEventListener("click", () => saveLibrary().catch((error) => libraryReport(error.message, true)));
+$("loadLibrary").addEventListener("click", () => $("loadLibraryFile").click());
+$("loadLibraryFile").addEventListener("change", (event) => {
+  const [file] = event.target.files;
+  event.target.value = "";
+  if (file) loadLibrary(file).catch((error) => libraryReport(`Could not load ${file.name}: ${error.message}`, true));
 });
 
 on("viewshown", (view) => {

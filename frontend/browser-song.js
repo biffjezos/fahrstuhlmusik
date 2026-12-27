@@ -3,19 +3,22 @@
 const spawn = () => new Worker("./generate-worker.js?v=dev", { type: "module" });
 const failed = (event) => event.message || "the browser could not start the generator";
 
-// Why WebGPU cannot be used here; null if it can.
-export function webgpuUnavailable() {
+// What this browser can do: why WebGPU cannot be used (null if it can) and the
+// input version of the tokens it makes (null if it cannot tell).
+export function detect() {
   return new Promise((resolve) => {
     const worker = spawn();
-    const end = (reason) => {
+    const end = (webgpuUnavailable, version = null) => {
       worker.terminate();
-      resolve(reason);
+      resolve({ webgpuUnavailable, version });
     };
     worker.addEventListener("error", (event) => end(failed(event)));
-    worker.addEventListener("message", ({ data }) => end(data.error ?? data.webgpuUnavailable));
+    worker.addEventListener("message", ({ data }) => end(data.error ?? data.webgpuUnavailable, data.version));
     worker.postMessage({ detect: true });
   });
 }
+
+export const webgpuUnavailable = () => detect().then((found) => found.webgpuUnavailable);
 
 // One question to a worker of its own, answered once.
 function ask(message, transfer) {

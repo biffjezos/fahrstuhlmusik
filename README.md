@@ -47,6 +47,10 @@ The Transformer trains on EnCodec tokens. **Recordings → Where to process** sa
 
 On the Recordings tab choose where to process, add recordings and press **Process**: one recording at a time goes to its result: in the browser it is decoded and tokenized; **your original files** go to the server as they are and are tokenized there (only MP4/M4A, which the server cannot read, are decoded here); **decoded audio** is decoded here, sent and tokenized there. The server queues what it was sent, tokenizes it on the device chosen for training and goes on when the page is closed. Decoded audio is not stored. Nothing starts by itself. **Stop** ends the work and keeps what is done. A recording that cannot be processed says why and is tried again only when asked. A removed recording is not worked on or sent. **Train** does not process.
 
+## Recording libraries
+
+**Libraries → Recordings** saves the recordings in the browser to a library file (`.hmlib`, `hmmly-library`): their tokens and descriptions, not their audio. Saving needs the recordings processed in this browser. Loading one adds its recordings to the list; a file that is already there, told by the SHA-256 of its bytes, is skipped, when loading and when adding files. The Spectral model needs the audio and leaves out recordings that came from a library.
+
 ## Model size
 
 **Train** shows a new or existing Transformer's parameter count and estimated memory to train and to generate once a backend is chosen. **Create model and save to file** creates the untrained model and downloads it.

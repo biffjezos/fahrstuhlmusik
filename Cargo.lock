@@ -60,7 +60,9 @@ name = "audio-preprocessor"
 version = "0.1.0"
 dependencies = [
  "hmmly-audio",
+ "hmmly-codec-tokens",
  "hmmly-dataset",
+ "hmmly-library",
  "serde_json",
  "sha2",
  "wasm-bindgen",
@@ -622,6 +624,18 @@ name = "hmmly-dataset"
 version = "0.1.0"
 source = "git+https://github.com/biffjezos/hmmly-media?rev=91360e297470375260df06b19c2e1c231ccfd1fb#91360e297470375260df06b19c2e1c231ccfd1fb"
 dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "hmmly-library"
+version = "0.1.0"
+source = "git+https://github.com/biffjezos/hmmly-media?rev=91360e297470375260df06b19c2e1c231ccfd1fb#91360e297470375260df06b19c2e1c231ccfd1fb"
+dependencies = [
+ "hmmly-codec-tokens",
+ "hmmly-dataset",
  "serde",
  "serde_json",
  "sha2",

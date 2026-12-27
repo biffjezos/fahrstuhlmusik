@@ -41,7 +41,7 @@ self.addEventListener("message", async ({ data }) => {
   try {
     await init();
     if (data.detect) {
-      self.postMessage({ webgpuUnavailable: await webgpuUnavailable() ?? null });
+      self.postMessage({ webgpuUnavailable: await webgpuUnavailable() ?? null, version: inputVersion() });
       return;
     }
     if (data.describe) {
