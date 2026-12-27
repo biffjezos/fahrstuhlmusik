@@ -1,5 +1,5 @@
 // Generates and tokenizes on this computer, off the page's thread.
-import init, { codec_url as codecUrl, generate, generate_spectral as generateSpectral, input_version as inputVersion, model_info as modelInfo, new_model as newModel, Tokenizer, webgpu_unavailable as webgpuUnavailable } from "./pkg-song/song_wasm.js";
+import init, { codec_url as codecUrl, generate, generate_spectral as generateSpectral, input_version as inputVersion, model_info as modelInfo, new_model as newModel, Splitter, Tokenizer, webgpu_unavailable as webgpuUnavailable } from "./pkg-song/song_wasm.js";
 
 const CACHE = "encodec";
 
@@ -27,14 +27,31 @@ async function make({ trainer, backend, model, seconds, temperature, seed }) {
     (wav, report) => piece(wav, JSON.parse(report)));
 }
 
-// Kept for the recordings that follow.
+// One of these per worker: the encoder of a pool's worker, kept for all the
+// segments it gets, or the recording a splitting worker cuts up.
 let tokenizer = null;
+let splitter = null;
 
-async function tokens({ backend, pcm }) {
-  tokenizer ||= await Tokenizer.open(backend, new Uint8Array(await codecWeights(codecUrl())));
-  const file = await tokenizer.tokenize(new Uint8Array(pcm),
-    (segments) => self.postMessage({ segments }));
-  self.postMessage({ tokens: file, version: inputVersion() }, [file.buffer]);
+// Tokenizing, one question at a time; false if `data` asks for something else.
+async function tokenizing(data) {
+  if (data.open) {
+    tokenizer = await Tokenizer.open(data.open, new Uint8Array(await codecWeights(codecUrl())));
+    self.postMessage({ opened: true });
+  } else if (data.split) {
+    splitter = new Splitter(new Uint8Array(data.split));
+    self.postMessage({ split: true });
+  } else if (data.next) {
+    self.postMessage({ segment: splitter.next_segment() ?? null });
+  } else if (data.segment) {
+    const ids = await tokenizer.encode(...data.segment);
+    self.postMessage({ ids }, [ids.buffer]);
+  } else if (data.assemble) {
+    const file = splitter.assemble(data.assemble);
+    self.postMessage({ tokens: file, version: inputVersion() }, [file.buffer]);
+  } else {
+    return false;
+  }
+  return true;
 }
 
 self.addEventListener("message", async ({ data }) => {
@@ -53,8 +70,7 @@ self.addEventListener("message", async ({ data }) => {
       self.postMessage({ file }, [file.buffer]);
       return;
     }
-    if (data.pcm) await tokens(data);
-    else {
+    if (!await tokenizing(data)) {
       await make(data);
       self.postMessage({ done: true });
     }
