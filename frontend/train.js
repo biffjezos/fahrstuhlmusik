@@ -34,6 +34,10 @@ let timer = null;
 let watch = 0;
 let state = null;
 let starting = false;
+// Stop pressed while a start is still trying to reach the server.
+let givenUp = false;
+// A job asked for whose answer was lost, until the server says whether it has it.
+let unconfirmed = null;
 let lastCheckpoint = null;
 let checkpoints = 0;
 // The last report of the job followed; its values outlive the final status.
@@ -55,10 +59,10 @@ function valid(ids) {
 function showButtons(checkpoint) {
   // Training runs on a server; this browser only makes new model files.
   const cannotTrain = !where("train") || where("train") === BROWSER || choiceMissing("train");
-  $("startTraining").disabled = starting || ACTIVE.includes(state) || cannotTrain;
+  $("startTraining").disabled = starting || !!unconfirmed || ACTIVE.includes(state) || cannotTrain;
   $("resumeTraining").disabled = cannotTrain;
   $("createModel").disabled = starting || !where("train") || choiceMissing("train");
-  $("cancelTraining").hidden = !ACTIVE.includes(state);
+  $("cancelTraining").hidden = !starting && !unconfirmed && !ACTIVE.includes(state);
   $("resumeTraining").hidden = starting || !RESUMABLE.includes(state);
   $("downloadModel").hidden = state !== "completed";
   $("downloadCheckpoint").hidden = !checkpoint;
@@ -150,6 +154,11 @@ async function follow() {
   if (!job()) return show(null);
   try {
     const result = await request(jobPath());
+    if (current !== watch) return;
+    if (unconfirmed) {
+      if (unconfirmed.stop && ACTIVE.includes(result.state)) await request(jobPath(), { method: "POST" });
+      unconfirmed = null;
+    }
     const load = await gpuTiles("train", result.backend === "cuda" ? result.cards : []);
     if (current !== watch) return;
     // The load is the job's only while it runs.
@@ -157,25 +166,86 @@ async function follow() {
     if (ACTIVE.includes(result.state)) timer = setTimeout(follow, 2500);
   } catch (error) {
     if (current !== watch) return;
+    if (error.status === 404 && unconfirmed) {
+      // The server may still be taking the request in: it is asked a few times.
+      if (++unconfirmed.misses < 3) {
+        timer = setTimeout(follow, 5000);
+        return report("Asking the server whether the job started…");
+      }
+      const { previous } = unconfirmed;
+      unconfirmed = null;
+      keep(previous);
+      state = null;
+      await follow();
+      showButtons(latest?.checkpoint_step);
+      return report("The server did not start the job.", true);
+    }
     if (error.status === 404) {
       // This server does not know the job.
       localStorage.removeItem(JOB_KEY);
-      return show(null);
+      show(null);
+      return report("The server no longer has this job.", true);
     }
-    report(`Cannot read the job: ${error.message} Retrying…`, true);
+    report(unconfirmed
+      ? `The job may be running, but the server does not answer: ${error.message} Retrying…${unconfirmed.stop ? " Stop is sent once it answers." : ""}`
+      : `Cannot read the job: ${error.message} Retrying…`, true);
     timer = setTimeout(follow, 5000);
   }
 }
 
+// One step of starting a job, tried again while the server cannot be reached.
+// Each is safe to repeat.
+const reached = (step) => self.untilReached(step, { stopped: () => givenUp, tell: (message) => report(message, true) });
+
+// The job this browser follows, as kept.
+const keep = (record) => (record ? localStorage.setItem(JOB_KEY, record) : localStorage.removeItem(JOB_KEY));
+
 async function begin(type, modelId, datasetId, resume) {
-  const previous = job();
-  const started = await request("/models/train", { method: "POST", json: {
+  // Named here, so that asking again after a lost answer starts no second job.
+  const jobId = resume ? job().jobId : `job-${crypto.randomUUID()}`;
+  const asked = {
     ...settings(type), ...(type === "spectral" ? { batch_size: getSettings().batchSize } : {}),
-    model_id: modelId, dataset_id: datasetId, resume, ...chosen("train"),
-    ...(resume ? { job_id: previous.jobId } : {}),
-  } });
-  localStorage.setItem(JOB_KEY, JSON.stringify({ jobId: started.job_id, trainer: type, modelId, datasetId }));
+    model_id: modelId, dataset_id: datasetId, resume, job_id: jobId, ...chosen("train"),
+  };
+  const previous = localStorage.getItem(JOB_KEY);
+  // The job followed until now is left alone, and the new one kept before it is
+  // asked for: if the answer is lost it can still be seen and stopped.
+  clearTimeout(timer);
+  watch += 1;
+  keep(JSON.stringify({ jobId, trainer: type, modelId, datasetId }));
+  let sent = false;
+  let lost = false;
+  try {
+    await reached(async () => {
+      if (sent) {
+        // Did the request whose answer was lost start it?
+        const known = await request(jobPath()).catch((error) => {
+          if (error.status !== 404) throw error;
+          return null;
+        });
+        if (known && (!resume || ACTIVE.includes(known.state))) return;
+      }
+      const again = sent;
+      sent = true;
+      await request("/models/train", { method: "POST", json: asked }).catch((error) => {
+        // No answer of the server itself: it may or may not have the request.
+        lost ||= error.status === undefined || error.status >= 500;
+        // The lost request may still be taking its claims: ask once more.
+        if (again && error.status === 409) error.status = 504;
+        throw error;
+      });
+    });
+  } catch (error) {
+    if (!lost) {
+      // Refused: what was followed before still is.
+      keep(previous);
+      await follow();
+      throw error;
+    }
+    unconfirmed = { previous, misses: 0, stop: givenUp };
+  }
   state = null;
+  if (!unconfirmed && givenUp) await request(jobPath(), { method: "POST" });
   await follow();
 }
 
@@ -227,11 +297,12 @@ on("modelschanged", showFit);
 
 async function starter(action) {
   starting = true;
+  givenUp = false;
   showButtons();
   try {
     await action();
   } catch (error) {
-    report(error.message, true);
+    report(givenUp ? "Stopped." : error.message, !givenUp);
   } finally {
     starting = false;
     showButtons();
@@ -245,8 +316,9 @@ $("startTraining").addEventListener("click", () => {
   return starter(async () => {
     const modelId = $(nameField()).value.trim();
     report("Checking the recordings…");
-    const datasetId = await ensureDataset(report);
-    await ensureModel(modelId, type, newModel);
+    const datasetId = await reached(() => ensureDataset(report));
+    await reached(() => ensureModel(modelId, type, newModel));
+    if (givenUp) return report("Stopped.");
     report("Starting the job…");
     await begin(type, modelId, datasetId, false);
   });
@@ -277,6 +349,15 @@ async function attempt(action) {
 }
 
 $("cancelTraining").addEventListener("click", () => attempt(async () => {
+  if (starting) {
+    givenUp = true;
+    return report("Stopping…");
+  }
+  if (unconfirmed) {
+    unconfirmed.stop = true;
+    report("Stopping…");
+    return follow();
+  }
   await request(jobPath(), { method: "POST" });
   report("Stopping…");
   await follow();
