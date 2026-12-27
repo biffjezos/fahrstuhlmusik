@@ -1,9 +1,6 @@
 // A recording library file: the recordings' descriptions and tokens, to be
 // loaded again instead of preprocessing them anew.
-import { library_header as header, library_record as record, LibraryReader } from "./pkg/audio_preprocessor.js";
-
-// Name length, magic and the longest name of a library.
-const HEADER_BYTES = 268;
+import { library_header as header, library_header_bytes as headerBytes, library_record as record, LibraryReader } from "./pkg/audio_preprocessor.js";
 
 const bytes = async (file, start, end) => new Uint8Array(await file.slice(start, end).arrayBuffer());
 
@@ -19,7 +16,7 @@ export async function writeLibrary(name, recordings) {
 // The library's name and recordings, every one checked; a damaged or cut off
 // file fails as a whole.
 export async function readLibrary(file) {
-  const reader = new LibraryReader(await bytes(file, 0, HEADER_BYTES));
+  const reader = new LibraryReader(await bytes(file, 0, headerBytes()));
   try {
     const recordings = [];
     while (reader.end() < file.size) {

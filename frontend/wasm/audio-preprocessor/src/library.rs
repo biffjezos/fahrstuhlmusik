@@ -5,6 +5,12 @@ use hmmly_codec_tokens::TokenFile;
 use hmmly_library::{Entry, Index, Stored};
 use wasm_bindgen::prelude::*;
 
+/// The bytes to read first: no header is longer.
+#[wasm_bindgen]
+pub fn library_header_bytes() -> usize {
+    hmmly_library::MAX_HEADER_BYTES
+}
+
 /// The start of a library file called `name`.
 #[wasm_bindgen]
 pub fn library_header(name: &str) -> Result<Vec<u8>, JsError> {
@@ -31,7 +37,8 @@ pub struct LibraryReader {
 
 #[wasm_bindgen]
 impl LibraryReader {
-    /// `start` is the file's first 268 bytes, or all of a shorter file.
+    /// `start` is the file's first [`library_header_bytes`] bytes, or all of a
+    /// shorter file.
     #[wasm_bindgen(constructor)]
     pub fn new(start: &[u8]) -> Result<LibraryReader, JsError> {
         let (name, header) = hmmly_library::read_header(start).map_err(error)?;
