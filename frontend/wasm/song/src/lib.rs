@@ -3,6 +3,7 @@
 //! in for the other.
 use fahrstuhlmusik_song::models::{NewModel, CPU_PRECISION};
 use fahrstuhlmusik_song::spectral::{frames_of_pcm, preprocessing};
+use fahrstuhlmusik_song::training::examples;
 use fahrstuhlmusik_song::{
     render, spectral_wav, stereo, wav_bytes, Report, CODEC_URL, DEFAULT_TOP_K,
 };
@@ -18,9 +19,12 @@ use hmmly_ml_audio::{
     },
     generate::{CpuEngine, Engine, GenerateOptions},
     model::Frame,
-    spectral::{self, Engine as _, Model},
+    spectral::{self, Engine as _, Frames, Model},
+    train::{self, Data, Event, Settings},
 };
-use hmmly_ml_audio_wgpu::{SpectralEngine, WgpuEncodecDecoder, WgpuEncodecEncoder, WgpuEngine};
+use hmmly_ml_audio_wgpu::{
+    SpectralEngine, WgpuEncodecDecoder, WgpuEncodecEncoder, WgpuEngine, WgpuTrainer,
+};
 use std::{
     collections::VecDeque, io::Cursor, ops::ControlFlow, sync::atomic::AtomicBool, time::Duration,
 };
@@ -344,4 +348,154 @@ pub async fn generate_spectral(
             .map_err(error)?,
     };
     spectral_wav(samples).map_err(error)
+}
+
+/// Hand `report` as JSON, and a model file where there is one, to `event`.
+fn tell(
+    event: &js_sys::Function,
+    report: &serde_json::Value,
+    model: Option<&[u8]>,
+) -> Result<(), String> {
+    let file = model.map_or(JsValue::NULL, |bytes| {
+        js_sys::Uint8Array::from(bytes).into()
+    });
+    event
+        .call2(
+            &JsValue::NULL,
+            &JsValue::from_str(&report.to_string()),
+            &file,
+        )
+        .map(drop)
+        .map_err(|_| "the page no longer listens".to_owned())
+}
+
+fn file_of(model: &artifact::MusicTransformer, scale: f32) -> Result<Vec<u8>, String> {
+    let mut model = model.clone();
+    model
+        .set_decode_scale(scale)
+        .map_err(|cause| cause.to_string())?;
+    let mut file = Vec::new();
+    model.save(&mut file).map_err(|cause| cause.to_string())?;
+    Ok(file)
+}
+
+/// Train a Transformer through WebGPU on token files: `files[i]` is the
+/// recording `ids[i]`, held out for validation if `validation[i]` is not 0.
+/// `event(json, model)` gets every step and, with a model file, every
+/// checkpoint; the last one is the trained model. Ending the worker stops it.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)] // what the page passes, as it has it
+pub async fn train_transformer(
+    model: Vec<u8>,
+    ids: Vec<String>,
+    files: Vec<js_sys::Uint8Array>,
+    validation: Vec<u8>,
+    epochs: u32,
+    learning_rate: f32,
+    checkpoint_every: u32,
+    event: js_sys::Function,
+) -> Result<(), JsError> {
+    let model = artifact::load(model.as_slice()).map_err(error)?;
+    let (mut learned, mut held_out, mut scales) = (Vec::new(), Vec::new(), Vec::new());
+    for ((id, file), held) in ids.iter().zip(&files).zip(&validation) {
+        let (chunks, found) = examples(id, &file.to_vec()).map_err(error)?;
+        if *held == 0 {
+            learned.extend(chunks);
+            scales.extend(found);
+        } else {
+            held_out.extend(chunks);
+        }
+    }
+    // The trainer needs something to check against; without a recording held
+    // out its first chunk stands in, and no validation loss is told.
+    let checked = !held_out.is_empty();
+    if !checked {
+        held_out.extend(learned.first().cloned());
+    }
+    let scale = train::decode_scale(&scales);
+    let chunks = learned.len();
+    let device = WgpuDevice::request(0).await.map_err(error)?;
+    let mut trainer = WgpuTrainer::new(&device, model, None)
+        .await
+        .map_err(error)?;
+    let settings = Settings {
+        epochs,
+        learning_rate,
+        checkpoint_every,
+    };
+    train::train(
+        &mut trainer,
+        Data {
+            train: &learned,
+            validation: &held_out,
+        },
+        &mut || settings,
+        &AtomicBool::new(false),
+        &mut |happened| match happened {
+            Event::Step {
+                epoch,
+                done,
+                step,
+                loss,
+            } => tell(
+                &event,
+                &serde_json::json!({
+                    "epoch": epoch, "step": step, "loss": loss,
+                    "completed_chunks": (epoch as usize - 1) * chunks + done,
+                    "total_chunks": epochs as usize * chunks,
+                }),
+                None,
+            ),
+            Event::Checkpoint { model, optimizer } => tell(
+                &event,
+                &serde_json::json!({ "checkpoint_step": optimizer.step }),
+                Some(&file_of(model, scale)?),
+            ),
+            Event::Validated { loss, .. } => tell(
+                &event,
+                &serde_json::json!({ "validation_loss": checked.then_some(loss) }),
+                None,
+            ),
+        },
+    )
+    .await
+    .map_err(error)?;
+    Ok(())
+}
+
+/// Train a Spectral model through WebGPU on recordings' frames, each a batch;
+/// `event` as for [`train_transformer`].
+#[wasm_bindgen]
+pub async fn train_spectral(
+    model: Vec<u8>,
+    frames: Vec<js_sys::Uint8Array>,
+    fft_size: u32,
+    epochs: u32,
+    event: js_sys::Function,
+) -> Result<(), JsError> {
+    let mut model = Model::load(model.as_slice()).map_err(error)?;
+    let preprocessing = preprocessing(fft_size).map_err(error)?;
+    let device = WgpuDevice::request(0).await.map_err(error)?;
+    let engine = SpectralEngine::new(&device).await.map_err(error)?;
+    let total = epochs as usize * frames.len();
+    for epoch in 0..epochs {
+        for (at, recording) in frames.iter().enumerate() {
+            let batch =
+                Frames::from_le_bytes(&recording.to_vec(), &preprocessing).map_err(error)?;
+            engine.train(&mut model, &batch).await.map_err(error)?;
+            let done = epoch as usize * frames.len() + at + 1;
+            let mut file = Vec::new();
+            model.save(&mut file).map_err(error)?;
+            tell(
+                &event,
+                &serde_json::json!({
+                    "epoch": epoch + 1, "step": done, "checkpoint_step": done,
+                    "completed_chunks": done, "total_chunks": total,
+                }),
+                Some(&file),
+            )
+            .map_err(error)?;
+        }
+    }
+    Ok(())
 }

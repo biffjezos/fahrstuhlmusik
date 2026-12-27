@@ -1165,6 +1165,31 @@ async function savedDataset(name) {
   return manifest.dataset_id;
 }
 
+// What Train in this browser learns from: the token files, or the frames for
+// `fft`, of the library shown or of the manifest chosen on Train.
+export async function browserData(fft) {
+  await restored;
+  await reading;
+  const picked = localStorage.getItem("trainData") || "";
+  if (picked.startsWith("server:")) throw new Error("A manifest on a server trains on that server. Choose other training data.");
+  let chosenItems = items.filter((item) => !(fft && fromLibrary(item))).map((item) => ({ item, split: item.split, name: item.original_filename }));
+  if (picked.startsWith("saved:")) {
+    const saved = savedManifests().find((entry) => entry.name === picked.slice(6));
+    if (!saved) throw new Error("The manifest is no longer here. Choose the training data again.");
+    const all = [...items, ...shelved];
+    chosenItems = saved.manifest.items.map((entry) => ({
+      item: all.find((item) => item.pcm?.audio_sha256 === entry.audio_sha256 && held(item, fft)),
+      split: entry.split,
+      name: entry.item_id,
+    }));
+  }
+  if (!chosenItems.length) throw new Error("Add recordings under Libraries → Recordings first.");
+  const missing = chosenItems.filter(({ item }) => !item || !held(item, fft));
+  if (missing.length) throw new Error(`This browser has no ${fft ? "frames" : "tokens"} for: ${missing.map((entry) => entry.name).join(", ")}. Press Process under Libraries → Recordings.`);
+  return chosenItems.map(({ item, split }) => ({ id: item.item_id, held: split === "validation", skip: split === "test", data: fft ? item.frames[fft] : item.tokens }))
+    .filter((entry) => !entry.skip);
+}
+
 const MANIFESTS = "trainingManifests";
 
 // The training manifests kept in this browser, each under a name.

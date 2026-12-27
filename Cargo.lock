@@ -392,6 +392,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "hmmly-audio",
+ "hmmly-codec-tokens",
  "hmmly-ml-audio",
  "serde",
  "serde_json",

@@ -148,7 +148,7 @@ export function browserTokenizer(backend) {
 
 // Start a song. `onPiece(wav, report)` gets each piece and
 // `onEnd(error, stopped)` the end. Returns the function that stops it.
-export function browserSong(model, options, onPiece, onEnd) {
+export function browserSong(model, options, onPiece, onEnd, onNote = () => {}) {
   const worker = spawn();
   let over = false;
   const end = (error, stopped = false) => {
@@ -159,9 +159,31 @@ export function browserSong(model, options, onPiece, onEnd) {
   };
   worker.addEventListener("error", (event) => end(failed(event)));
   worker.addEventListener("message", ({ data }) => {
-    if (data.wav) onPiece(new Blob([data.wav], { type: "audio/wav" }), data.report);
+    if (data.note) onNote(data.note);
+    else if (data.wav) onPiece(new Blob([data.wav], { type: "audio/wav" }), data.report);
     else end(data.error);
   });
   worker.postMessage({ ...options, model }, [model]);
+  return () => end(undefined, true);
+}
+
+// Train in this browser through WebGPU. `onStep(report, model)` gets each step
+// and, with a model file, each checkpoint; `onEnd(error, stopped)` the end.
+// Returns the function that stops it.
+export function browserTrain(job, onStep, onEnd) {
+  const worker = spawn();
+  let over = false;
+  const end = (error, stopped = false) => {
+    if (over) return;
+    over = true;
+    worker.terminate();
+    onEnd(error, stopped);
+  };
+  worker.addEventListener("error", (event) => end(failed(event)));
+  worker.addEventListener("message", ({ data }) => {
+    if (data.step) onStep(data.step, data.model);
+    else end(data.error);
+  });
+  worker.postMessage({ train: job }, [job.model, ...job.files]);
   return () => end(undefined, true);
 }

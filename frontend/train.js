@@ -4,6 +4,7 @@ import { ensureModel, newModelSpec } from "./local-models.js?v=dev";
 import { blobRequest, connectedTo, request, save } from "./http.js?v=dev";
 import { $, emit, invalid, on, status } from "./ui.js?v=dev";
 import { ensureDataset } from "./datasets.js?v=dev";
+import { stopHere, trainHere } from "./train-here.js?v=dev";
 import { choiceMissing, chosen, newModelPrecision, warnFit } from "./places.js?v=dev";
 import { BROWSER, chosenServer, where } from "./servers.js?v=dev";
 import { duration, gpuTiles, number, tiles } from "./metrics.js?v=dev";
@@ -58,10 +59,10 @@ function valid(ids) {
 }
 
 function showButtons(checkpoint) {
-  // Training runs on a server.
-  const cannotTrain = !where("train") || where("train") === BROWSER || choiceMissing("train");
+  const cannotTrain = !where("train") || choiceMissing("train");
   $("startTraining").disabled = starting || !!unconfirmed || ACTIVE.includes(state) || cannotTrain;
-  $("resumeTraining").disabled = cannotTrain;
+  // A run in this browser starts again from its last checkpoint with Train.
+  $("resumeTraining").disabled = cannotTrain || where("train") === BROWSER;
   $("cancelTraining").hidden = !starting && !unconfirmed && !ACTIVE.includes(state);
   $("resumeTraining").hidden = starting || !RESUMABLE.includes(state);
   $("downloadModel").hidden = state !== "completed";
@@ -297,12 +298,53 @@ async function starter(action) {
   }
 }
 
+// Training in this browser; the page's job on a server, if any, is left alone.
+async function beginHere(type, modelId) {
+  clearTimeout(timer);
+  watch += 1;
+  const began = performance.now();
+  const points = [];
+  let values = { state: "running", settings: settings(type) };
+  const update = (more) => {
+    values = { ...values, ...more, elapsed_seconds: (performance.now() - began) / 1000 };
+    metrics(values, []);
+  };
+  state = "running";
+  emit("busy", { source: "training", running: true });
+  showButtons();
+  $("lossChart").replaceChildren();
+  try {
+    update({});
+    const ending = await trainHere({
+      type, name: modelId, describe: newModel, tell: report,
+      epochs: values.settings.epochs, learningRate: values.settings.learning_rate, checkpointEvery: values.settings.checkpoint_every,
+      stopped: () => givenUp,
+      step: (more) => {
+        update(more);
+        if (typeof more.loss === "number") {
+          points.push({ step: more.step, loss: more.loss, validation: null });
+          lossChart($("lossChart"), points);
+        }
+      },
+    });
+    update({ state: ending });
+    report(ending === "completed" ? `Trained ${modelId}. It is under Libraries → Models.` : "Stopped. The last checkpoint is kept.");
+  } catch (error) {
+    update({ state: "failed" });
+    throw error;
+  } finally {
+    state = null;
+    emit("busy", { source: "training", running: false });
+  }
+}
+
 $("startTraining").addEventListener("click", () => {
   const type = trainer();
   const fields = [nameField(), ...liveFields(type)];
   if (!valid(fields)) return report("Correct the marked values first.", true);
   return starter(async () => {
     const modelId = $(nameField()).value.trim();
+    if (where("train") === BROWSER) return beginHere(type, modelId);
     report("Checking the recordings…");
     const datasetId = await reached(() => ensureDataset(report, () => givenUp));
     await reached(() => {
@@ -335,6 +377,7 @@ async function attempt(action) {
 $("cancelTraining").addEventListener("click", () => attempt(async () => {
   if (starting) {
     givenUp = true;
+    stopHere();
     return report("Stopping…");
   }
   if (unconfirmed) {

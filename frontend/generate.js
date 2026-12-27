@@ -331,7 +331,7 @@ $("generateModelFile").addEventListener("change", async (event) => {
 
 async function generateHere(model, seconds, temperature) {
   continuous = false;
-  status("transformerGenerateStatus", "Loading the model and EnCodec (76 MB the first time)…");
+  status("transformerGenerateStatus", "Loading the model and EnCodec…");
   try {
     await newSong();
     const { bytes, name } = await localModel(model);
@@ -356,7 +356,7 @@ async function generateHere(model, seconds, temperature) {
         : `${stopped ? "Stopped" : "Done"}: ${duration(report.seconds)}. Seed ${seed}.`, !!error);
       if (segments.length) keepSoFar();
       finished();
-    });
+    }, (note) => status("transformerGenerateStatus", note));
     buttons();
   } catch (error) {
     status("transformerGenerateStatus", `Generation failed: ${error.message}`, true);

@@ -1,6 +1,6 @@
 # fahrstuhlmusik
 
-Fahrstuhlmusik is a music-model workspace: a web page and a server. Train a model on your own recordings and generate music with it, on a server with CUDA, Vulkan or its CPU, or in the browser on your own computer with WebGPU or the CPU.
+Fahrstuhlmusik is a music-model workspace: a web page and a server. Train a model on your own recordings and generate music with it, on a server with CUDA, Vulkan or its CPU, or in the browser on your own computer: training with WebGPU, generating with WebGPU or the CPU. Training in the browser runs while the page is open and keeps each checkpoint as the model; it has no resume, so **Train** again continues from the last checkpoint with a new optimizer state.
 
 ## User guide
 

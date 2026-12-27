@@ -2,9 +2,9 @@
 //! chunks by `hmmly-codec-tokens` and labelled with their split.
 use crate::digest;
 use anyhow::{anyhow, Context, Result};
-use hmmly_codec_tokens::{chunks, Frame, SpecialTokens, TokenFile};
+use fahrstuhlmusik_song::training::{special_tokens, PAD};
+use hmmly_codec_tokens::{chunks, Frame, TokenFile};
 use hmmly_dataset::conditioning;
-use hmmly_ml_audio::model::{BOS, EOS};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -16,17 +16,6 @@ use std::{
 };
 
 pub const SCHEMA_VERSION: u32 = 1;
-/// Fills a batch; chunks contain none.
-const PAD: u16 = 1026;
-/// The model's ids for what is not audio.
-fn special_tokens() -> SpecialTokens {
-    SpecialTokens {
-        bos: BOS,
-        eos: EOS,
-        pad: PAD,
-        vocabulary_size: u32::from(PAD) + 1,
-    }
-}
 static WRITE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Serialize)]

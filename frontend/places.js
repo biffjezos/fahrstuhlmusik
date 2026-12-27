@@ -18,7 +18,8 @@ const frames = (step) => step === "process" && trainer() === "spectral";
 const several = (step) => step !== "generate" && trainer() === "transformer" && backendOf(step) === "cuda";
 
 const browserBackends = (step) => [
-  { id: "cpu", name: "CPU" },
+  // Training in this browser is for WebGPU only.
+  ...(step === "train" ? [] : [{ id: "cpu", name: "CPU" }]),
   ...(frames(step) ? [] : [{ id: "webgpu", name: "WebGPU", missing: here ? here.webgpuUnavailable : "being checked" }]),
 ];
 
@@ -219,7 +220,7 @@ function draw(host) {
   // For recordings every way there is stands in this list, so that none of them
   // has to be looked for.
   const offers = (text) => (step === "process" ? ` · ${text}` : "");
-  const here_ = step === "train" ? "This browser (cannot train)" : "This browser";
+  const here_ = "This browser";
   const machines = [
     { id: BROWSER, name: here_ + offers(frames(step) ? "CPU" : "CPU or WebGPU") },
     ...list().map((server) => ({ id: server.id, name: nameOf(server) + offers("original files or decoded audio") })),
