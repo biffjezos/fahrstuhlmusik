@@ -13,9 +13,11 @@ export function inBackground(message, moved = []) {
   }).finally(() => background.terminate());
 }
 
-// Whether the file may go to the server as it is: the server can read it itself
-// and it holds no video. A video's audio is decoded here and only that is sent.
-export const sendable = (file) => inBackground({ sendable: file }).then(() => true, () => false);
+// What of the file may go to the server undecoded: all of it if the server can
+// read it and it holds no video, else its audio track, copied out as it is.
+// null if neither: then it is decoded here and only the audio is sent.
+export const sendable = (file) => inBackground({ sendable: file })
+  .then((found) => (found.whole ? { blob: file, copied: false } : { blob: found.track, copied: true }), () => null);
 
 // The samples are copied in pieces, so that the page answers in between.
 const COPY_SAMPLES = 1 << 22;

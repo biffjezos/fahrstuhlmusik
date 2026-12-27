@@ -445,11 +445,16 @@ async function read(backend) {
         // Sent before and not tokenized yet: the server has it.
         if (!inBrowser(backend) && sentFor(item, backend)) continue;
         // A file the server reads itself is not decoded here.
-        if (backend === "original" && await sendable(item.sourceFile)) {
-          readingNow = `Checking ${name}…`;
+        if (backend === "original") {
+          readingNow = `Processing ${name} · extracting audio from ${formatOf(item) || "the file"}…`;
           report(readingNow);
-          originals.push({ id: item.item_id, name: item.original_filename, format: `${formatOf(item)} audio`.trim(), blob: item.sourceFile, sha256: await inBackground({ digest: item.sourceFile }) });
-          continue;
+          const found = await sendable(item.sourceFile);
+          // Removed or stopped meanwhile: nothing more is done with it.
+          if (!items.includes(item) || stop.signal.aborted) continue;
+          if (found) {
+            originals.push({ id: item.item_id, name: item.original_filename, format: `${found.copied ? "AAC" : formatOf(item)} audio`.trim(), blob: found.blob, sha256: await inBackground({ digest: found.blob }) });
+            continue;
+          }
         }
         const { payload, sha256, facts } = await decode(context, item, name);
         // Removed or stopped while it was decoded: nothing more is done with it.
