@@ -41,6 +41,8 @@ let running = false;
 let spectralAudio = null;
 let spectralBusy = false;
 let models = [];
+// A song asked of the server and not answered yet.
+let starting = false;
 // Stops what is being made in this browser; `songName` is its file name.
 let stopHere = null;
 let songName = "";
@@ -48,7 +50,9 @@ let songName = "";
 function buttons() {
   const transformer = trainer() === "transformer";
   const unchosen = here() ? !$("generateBackend").value : cardsMissing("generate");
-  $("generate").disabled = (transformer ? running : spectralBusy) || unchosen;
+  // Asking the server for a new song stops the one it is making.
+  const busy = transformer ? (here() ? running : starting) : spectralBusy;
+  $("generate").disabled = busy || unchosen;
   $("generateStop").disabled = !(transformer ? running : spectralBusy && stopHere);
   $("generateSave").disabled = transformer ? !segments.length : !spectralAudio;
 }
@@ -131,6 +135,7 @@ async function loadModels() {
     models = [];
   }
   showModels();
+  await findSong();
 }
 
 for (const event of ["connected", "generationconnected", "serverschanged", "modelschanged"]) on(event, loadModels);
@@ -227,8 +232,39 @@ async function follow(id) {
   }
 }
 
+// A song the server is making that this page lost, as after a reload: it is
+// shown again, so that it can be heard and stopped.
+async function findSong() {
+  if (running || here()) return;
+  let report;
+  try {
+    report = await api("/models/transformer/generation-jobs");
+  } catch {
+    // Not connected: Settings says why.
+    return;
+  }
+  if (!report.job_id || running) return;
+  continuous = report.continuous;
+  await newSong();
+  job = report.job_id;
+  songName = job;
+  // A continuous song keeps only what was not yet heard.
+  fetched = continuous ? Math.max(0, report.segments - LEAD_SECONDS) : 0;
+  buttons();
+  // A browser plays nothing until the page is clicked; a click on Stop is not
+  // a wish to hear it.
+  const hear = (event) => {
+    if (event.target === $("generateStop")) return;
+    document.removeEventListener("click", hear);
+    if (audio.state === "suspended") audio.resume();
+  };
+  document.addEventListener("click", hear);
+  await follow(job);
+}
+
 async function generateSong(model, seconds, temperature) {
   continuous = $("generateContinuous").checked;
+  starting = true;
   status("transformerGenerateStatus", "Starting…");
   try {
     await newSong();
@@ -239,8 +275,11 @@ async function generateSong(model, seconds, temperature) {
     } });
     job = started.job_id;
     songName = job;
+    starting = false;
+    buttons();
     await follow(job);
   } catch (error) {
+    starting = false;
     status("transformerGenerateStatus", `Generation failed: ${error.message}`, true);
     finished();
   }
