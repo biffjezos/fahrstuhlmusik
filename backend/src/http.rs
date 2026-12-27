@@ -2,9 +2,9 @@
 use crate::jobs::{self, Jobs, Kind};
 use anyhow::{anyhow, Result};
 use axum::{
-    body::Body,
+    body::{to_bytes, Body},
     extract::{FromRequest, Request},
-    http::{header, HeaderValue, StatusCode},
+    http::{header, HeaderValue, Method, StatusCode},
     middleware::{from_fn, Next},
     response::{IntoResponse, Response},
     Json, Router,
@@ -16,6 +16,31 @@ use std::{path::PathBuf, sync::Arc};
 
 /// Largest request body a handler reads.
 pub(crate) const MAX_BODY_BYTES: usize = 512 * 1024 * 1024;
+
+/// `GET …?from=N` answers 206 with the file from byte N on, so that a download
+/// that broke off can go on. The handler still makes the whole answer.
+pub(crate) async fn resume(request: Request, next: Next) -> Response {
+    let from = request
+        .uri()
+        .query()
+        .and_then(|query| query.strip_prefix("from="))
+        .and_then(|from| from.parse::<usize>().ok())
+        .filter(|_| request.method() == Method::GET);
+    let response = next.run(request).await;
+    let Some(from) = from.filter(|_| response.status() == StatusCode::OK) else {
+        return response;
+    };
+    let (mut head, body) = response.into_parts();
+    let Ok(bytes) = to_bytes(body, MAX_BODY_BYTES).await else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    if from > bytes.len() {
+        return StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+    }
+    head.status = StatusCode::PARTIAL_CONTENT;
+    head.headers.remove(header::CONTENT_LENGTH);
+    Response::from_parts(head, Body::from(bytes.slice(from..)))
+}
 
 #[derive(Serialize)]
 pub(crate) struct ApiErrorBody {

@@ -176,6 +176,7 @@ async fn main() -> Result<()> {
 
     let app = api(Arc::new(token), &state.jobs, proxies)?
         .layer(RequestBodyLimitLayer::new(http::MAX_BODY_BYTES))
+        .layer(axum::middleware::from_fn(http::resume))
         .layer(cors)
         .with_state(state);
 

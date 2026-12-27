@@ -31,8 +31,15 @@ export async function request(path, { server = "train", ...options } = {}) {
   }
 }
 
-export async function blobRequest(path, options) {
-  return (await request(path, options)).blob();
+// A file from the server, resumed if the connection drops. `options` also takes
+// `stopped`, `tell` and `progress`. A request that changes something is sent
+// once.
+export async function blobRequest(path, { stopped, tell, progress, ...options } = {}) {
+  if (options.method) return (await request(path, options)).blob();
+  return self.download(
+    (from, signal) => request(from ? `${path}?from=${from}` : path, { ...options, signal }),
+    { stopped, tell, progress },
+  );
 }
 
 // The server `role` talks to, if one is connected.

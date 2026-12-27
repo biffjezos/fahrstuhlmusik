@@ -29,6 +29,50 @@ self.serverRequest = async (base, token, path, { json, headers, ...options } = {
   return type.includes("application/json") ? response.json() : response;
 };
 
+// A download that breaks off goes on where it stopped. `get(from, signal)` asks
+// for the file from that byte on; a server that cannot do that sends all of it
+// again, with status 200. A minute without data counts as a break.
+self.download = async (get, { stopped = () => false, tell = () => {}, progress = () => {} } = {}) => {
+  let pieces = [];
+  let have = 0;
+  let total = 0;
+  let type = "";
+  await self.untilReached(async () => {
+    const stall = new AbortController();
+    let timer;
+    const wait = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => stall.abort(), 60000);
+    };
+    try {
+      wait();
+      const response = await get(have, stall.signal);
+      if (response.status !== 206) {
+        pieces = [];
+        have = 0;
+        total = Number(response.headers.get("content-length")) || 0;
+        type = response.headers.get("content-type") || "";
+      }
+      const reader = response.body.getReader();
+      for (;;) {
+        wait();
+        const { done, value } = await reader.read();
+        if (done) break;
+        pieces.push(value);
+        have += value.length;
+        progress(have, total);
+        if (stopped()) throw new Error("Stopped.");
+      }
+      if (have < total) throw new TypeError("the download was cut off");
+    } catch (error) {
+      throw error.name === "AbortError" ? new TypeError("no data for a minute") : error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }, { stopped, tell });
+  return new Blob(pieces, { type });
+};
+
 // A connection that drops, or a proxy that cannot reach the server for a
 // moment, does not end the work: `run` is tried again until the server answers
 // or the person stops it. `run` must be safe to repeat.

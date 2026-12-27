@@ -1,4 +1,5 @@
 // Generates and tokenizes on this computer, off the page's thread.
+import "./api.js?v=dev";
 import init, { codec_url as codecUrl, generate, generate_spectral as generateSpectral, input_version as inputVersion, model_info as modelInfo, new_model as newModel, new_model_precision as newModelPrecision, Splitter, Tokenizer, train_spectral as trainSpectral, train_transformer as trainTransformer, webgpu_unavailable as webgpuUnavailable } from "./pkg-song/song_wasm.js";
 
 const CACHE = "encodec";
@@ -32,9 +33,20 @@ async function codecWeights(url, note = () => {}) {
   note("Downloading EnCodec (76 MB)…");
   // Asks the browser not to drop what this page keeps when space runs low.
   await navigator.storage?.persist?.().catch(() => false);
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`HTTP ${response.status} for the EnCodec weights`);
-  const bytes = await response.arrayBuffer();
+  let shown = 0;
+  const file = await self.download(async (from, signal) => {
+    const response = await fetch(url, { signal, headers: from ? { Range: `bytes=${from}-` } : {} });
+    if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status} for the EnCodec weights`), { status: response.status });
+    return response;
+  }, {
+    tell: note,
+    progress: (done) => {
+      if (done - shown < 2e6) return;
+      shown = done;
+      note(`Downloading EnCodec · ${(done / 1e6).toFixed(0)} of 76 MB…`);
+    },
+  });
+  const bytes = await file.arrayBuffer();
   await caches.open(CACHE).then((cache) => cache.put(url, new Response(bytes.slice(0))))
     .catch(() => database("readwrite", (store) => store.put(bytes, url)))
     .catch((error) => note(`This browser cannot keep EnCodec (${error?.name}: ${error?.message}): it is downloaded again next time.`));

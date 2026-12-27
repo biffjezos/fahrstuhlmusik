@@ -340,10 +340,14 @@ async function generateSong(model, seconds, temperature) {
 }
 
 // The model to make a song from here, the one the list shows.
-async function localModel(model) {
+async function localModel(model, stopped) {
   const meant = listedModels().find((listed) => listed.model_id === model);
   const own = !meant || meant.file ? await kept.localModel(model) : null;
-  const bytes = await (own?.file ?? await modelBlob(model, { server: modelServer() })).arrayBuffer();
+  const say = (message) => status(`${trainer()}GenerateStatus`, message);
+  const bytes = await (own?.file ?? await modelBlob(model, {
+    server: modelServer(), stopped, tell: say,
+    progress: (done, total) => say(`Loading the model · ${(done / 1e6).toFixed(0)}${total ? ` of ${(total / 1e6).toFixed(0)}` : ""} MB…`),
+  })).arrayBuffer();
   return { bytes, name: model };
 }
 
@@ -378,7 +382,7 @@ async function generateHere(model, seconds, temperature) {
       finished();
     };
     buttons();
-    const { bytes, name } = await localModel(model);
+    const { bytes, name } = await localModel(model, () => given);
     if (given) return;
     const backend = backendOf("generate");
     const seed = Number($("generateSeed").value.trim() || crypto.getRandomValues(new Uint32Array(1))[0]);
