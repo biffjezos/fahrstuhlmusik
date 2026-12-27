@@ -23,13 +23,6 @@ const inBrowser = (backend) => backend === "cpu" || backend === "webgpu";
 // The seconds the tokenizer counts for a recording: it takes the audio in steps
 // of just under one.
 const tokenSteps = (facts) => Math.ceil(facts.duration_ms / 990);
-// The time the rest takes at the pace since `from`, once a pace is known.
-function timeLeft(done, total, from) {
-  const seconds = (performance.now() - from.at) / 1000;
-  if (done <= from.done || seconds < 5) return "";
-  const left = Math.max(0, total - done) * seconds / (done - from.done);
-  return ` · about ${left < 90 ? `${Math.ceil(left)} s` : `${Math.ceil(left / 60)} min`} left`;
-}
 // A recording loaded from a library has no audio, only the tokens kept of it,
 // so there is nothing left to process wherever the others are processed.
 const fromLibrary = (item) => !item.sourceFile;
@@ -63,6 +56,8 @@ function chosen() {
 }
 // The recording being processed, so that removing it ends its work.
 let current = null;
+// What is being done with a recording and how far it is, for its row.
+const progress = new Map();
 
 let items = [];
 // What the training server holds completely: tokens or the frames of one window.
@@ -302,31 +297,86 @@ function removeItem(id) {
   return persist();
 }
 
+// The row of each recording, so that progress is shown without rebuilding the
+// list under the pointer.
+const rows = new Map();
+
+function showProgress(row, id) {
+  const now = progress.get(id);
+  row.step.textContent = now?.text || "";
+  row.bar.hidden = now?.done === undefined;
+  if (now?.done !== undefined) {
+    row.bar.max = now.total || 1;
+    row.bar.value = Math.min(now.done, row.bar.max);
+  }
+}
+
+// Say what is being done with a recording; `done` of `total` where it is known.
+function track(item, text, done, total) {
+  if (text) progress.set(item.item_id, { text, done, total });
+  else progress.delete(item.item_id);
+  const row = rows.get(item.item_id);
+  if (row) showProgress(row, item.item_id);
+}
+
+// The names a person knows a recording by.
+const named = (item) => [item.metadata?.artist_name, item.metadata?.track_name].filter(Boolean).join(" - ")
+  || item.original_filename;
+
+// What is held of a recording here, each with its size.
+function holdings(item) {
+  return [
+    item.sourceFile ? `${formatOf(item) || "source"} file ${formatBytes(item.sourceFile.size)}` : "",
+    item.tokens ? `tokens ${formatBytes(item.tokens.size)}` : "",
+    ...Object.entries(item.frames || {}).map(([fft, frames]) => `frames ${fft}: ${formatBytes(frames.size)}`),
+  ].filter(Boolean).join(" · ");
+}
+
+// Artist and title go into the manifest and the library file.
+async function rename(item) {
+  const artist = prompt("Artist:", item.metadata?.artist_name || "");
+  if (artist === null) return;
+  const title = prompt("Track name:", item.metadata?.track_name || item.original_filename);
+  if (title === null) return;
+  const slug = artist.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  item.metadata = { ...item.metadata, artist_name: artist.trim(), track_name: title.trim(), artist_id: slug || "unknown-artist" };
+  await persistItem(item);
+  changed();
+  if ($("datasetManifestEditor").value) renderManifest();
+  renderFiles();
+  await persist();
+}
+
 function renderFiles() {
   const backend = chosen();
+  rows.clear();
   $("datasetFileList").replaceChildren(...items.map((item) => {
-    const artist = item.metadata?.artist_name || "Artist not identified";
-    const title = item.metadata?.track_name || item.original_filename;
     const facts = item.pcm || item.sent;
     const audio = facts
-      ? ` · ${(facts.duration_ms / 1000).toFixed(1)} s · ${facts.sample_rate} Hz · ${facts.channels} ch`
+      ? `${(facts.duration_ms / 1000).toFixed(1)} s · ${facts.sample_rate} Hz · ${facts.channels} ch`
       : "";
     const remove = button("Remove", () => removeItem(item.item_id));
-    remove.disabled = uploading;
+    const edit = button("Edit", () => rename(item));
+    remove.disabled = edit.disabled = uploading;
+    const line = (text) => element("div", { className: "small-muted", textContent: text });
+    const row = { step: line(""), bar: element("progress", { className: "row-progress" }) };
+    rows.set(item.item_id, row);
+    showProgress(row, item.item_id);
     return element("div", { className: "dataset-file-row" }, [
       element("div", {}, [
-        element("strong", { textContent: item.original_filename }),
-        element("div", { className: "small-muted", textContent: `${artist} · ${title}${audio} · ${fromLibrary(item) ? "tokens from a library, no audio" : formatBytes(item.sourceFile.size)}` }),
-        ...(item.note ? [element("div", { className: "small-muted", textContent: `Note: ${item.note}` })] : []),
-        ...(item.error ? [
-          element("div", { className: "small-muted", textContent: `Failed: ${item.error}` }),
-          button("Retry", () => retry(item)),
-        ] : []),
+        element("strong", { textContent: named(item) }),
+        line([item.original_filename, audio].filter(Boolean).join(" · ")),
+        line(holdings(item)),
+        ...(item.note ? [line(`Note: ${item.note}`)] : []),
+        ...(item.error ? [line(`Failed: ${item.error}`), button("Retry", () => retry(item))] : []),
+        row.step,
+        row.bar,
       ]),
       element("span", { className: "tag-muted", textContent: stateOf(item, backend) }),
-      remove,
+      element("div", { className: "row-actions" }, [edit, remove]),
     ]);
   }));
+  emit("recordingschanged");
   for (const id of ["datasetManifestEditor", "datasetDescription", "datasetRightsBasis", "datasetRightsConfirmed", "datasetAutoSplits"]) {
     $(id).disabled = uploading;
   }
@@ -450,6 +500,7 @@ async function read(backend) {
         if (backend === "original") {
           readingNow = `Processing ${name} · extracting audio from ${formatOf(item) || "the file"}…`;
           report(readingNow);
+          track(item, "Extracting audio…");
           const found = await sendable(item.sourceFile);
           // Removed or stopped meanwhile: nothing more is done with it.
           if (!items.includes(item) || stop.signal.aborted) continue;
@@ -485,6 +536,7 @@ async function read(backend) {
         if (error.server) throw error;
         await fail(item, error.message || "no reason given");
       } finally {
+        track(item);
         if (item.state === "READING" || item.state === "UPLOADING") item.state = "ADDED";
       }
       // Kept at once: a later run goes on with the ones still to do.
@@ -518,6 +570,7 @@ async function processOnServer(pending, backend, fft) {
   const settle = async (item, state) => {
     if (state.state === "done") {
       report(`Downloading the ${fft ? "frames" : "tokens"} of ${item.original_filename}…`);
+      track(item, `Downloading the ${fft ? "frames" : "tokens"}…`);
       const path = fft ? `${url(item)}/data` : `${url(item)}/${version}`;
       // The body is read inside the retry: a download can drop halfway.
       const made = await retried(async () => (await request(path, { server: "process" })).blob());
@@ -533,6 +586,7 @@ async function processOnServer(pending, backend, fft) {
       open.set(item, state);
       return;
     }
+    track(item);
     open.delete(item);
     renderFiles();
   };
@@ -550,13 +604,14 @@ async function processOnServer(pending, backend, fft) {
         throw error;
       }));
     }
-    const paces = new Map();
     const secondsOf = (facts) => (fft ? Math.ceil(facts.duration_ms / 1000) : tokenSteps(facts));
     while (open.size) {
-      const [item, state] = [...open].find(([, known]) => known.state === "running") || [...open][0];
-      readingNow = `${doing} · ${sent.length - open.size + 1} of ${sent.length}: ${item.original_filename}${
-        state.state === "running" ? ` · ${state.segments} of about ${secondsOf(item.sent)} s${
-          timeLeft(state.segments, secondsOf(item.sent), paces.get(item) || paces.set(item, { done: state.segments, at: performance.now() }).get(item))}` : state.waiting ? ` · waiting: ${state.waiting}` : ""}…`;
+      const [item] = [...open].find(([, known]) => known.state === "running") || [...open][0];
+      readingNow = `${doing} · ${sent.length - open.size + 1} of ${sent.length}: ${item.original_filename}…`;
+      for (const [waitingItem, known] of open) {
+        if (known.state === "running") track(waitingItem, `${doing} ${known.segments}/${secondsOf(waitingItem.sent)} s`, known.segments, secondsOf(waitingItem.sent));
+        else track(waitingItem, known.waiting ? `Waiting: ${known.waiting}` : "Queued on the server");
+      }
       report(readingNow);
       await new Promise((resolve) => setTimeout(resolve, 1000));
       for (const waitingItem of [...open.keys()]) {
@@ -567,6 +622,7 @@ async function processOnServer(pending, backend, fft) {
       }
     }
   } catch (error) {
+    for (const item of open.keys()) track(item);
     if (!stop.signal.aborted) throw error;
     await Promise.all([...open.keys()].map((item) => request(url(item), { server: "process", method: "DELETE" })));
   }
@@ -587,6 +643,7 @@ async function decode(context, item, name) {
   report(readingNow);
   item.state = "READING";
   renderFiles();
+  track(item, "Extracting audio…");
   const audio = await decodeRecording(context, item.sourceFile);
   item.note = audio.note;
   const frames = audio.planar.length / audio.channels;
@@ -702,11 +759,17 @@ async function processRecordings() {
 async function uploadEvent(event, from, base) {
   const item = items.find((entry) => entry.item_id === event.id);
   if (event.message) report(event.message);
+  if (event.progress) {
+    const { id, done, total } = event.progress;
+    const sending = items.find((entry) => entry.item_id === id);
+    if (sending) track(sending, `Uploading ${formatBytes(done)} of ${formatBytes(total)}`, done, total);
+  }
   if (event.resume) {
     resume = { base, ...event.resume };
     persist();
   }
   if (!item) return;
+  if (event.facts || event.failed) track(item);
   if (event.facts) {
     item.sent = { base, from, ...declared(event.facts) };
     item.state = "ADDED";
@@ -839,6 +902,7 @@ async function send() {
 async function makeFrames(item, name, payload, facts, fft) {
   readingNow = `Processing ${name} · making frames…`;
   report(readingNow);
+  track(item, "Making frames…");
   item.frames = { ...item.frames, [fft]: await inBackground({ frames: payload, fft }) };
   item.pcm = facts;
   item.state = "ADDED";
@@ -848,11 +912,10 @@ async function makeTokens(tokenizer, item, name, payload, facts, signal) {
   const seconds = tokenSteps(facts);
   readingNow = `Processing ${name} · tokenizing…`;
   report(readingNow);
-  // Timed from the first step: loading the encoder is not part of the pace.
-  let from = null;
+  track(item, "Loading the tokenizer…");
   Object.assign(item, await tokenizer.tokens(payload, (second) => {
-    from ||= { done: second, at: performance.now() };
-    report(`Processing ${name} · tokenizing ${second}/${seconds} s${timeLeft(second, seconds, from)}…`);
+    report(`Processing ${name} · tokenizing ${second}/${seconds} s…`);
+    track(item, `Tokenizing ${second}/${seconds} s`, second, seconds);
   }, signal), { pcm: facts });
   item.state = "ADDED";
 }
@@ -905,20 +968,20 @@ async function preparedDataset() {
   await reading;
   const datasetId = $("transformerDatasetId").value.trim();
   if (!items.length) {
-    if (!datasetId) throw new Error("Add recordings on the Recordings tab first.");
+    if (!datasetId) throw new Error("Add recordings under Libraries → Recordings first.");
     await request(`/datasets/${encodeURIComponent(datasetId)}/status`);
     return datasetId;
   }
   const failed = items.filter((item) => item.error);
   if (failed.length) throw new Error(`Retry or remove what could not be read: ${failed.map((item) => item.original_filename).join(", ")}`);
   const backend = chosen();
-  if (!backend) throw new Error("Choose on the Recordings tab where the recordings are processed.");
+  if (!backend) throw new Error("Choose under Libraries → Recordings where the recordings are processed.");
   if (!usable().length) throw new Error("The recordings from a library hold tokens, which this model cannot use. Add audio files.");
   const unprocessed = usable().filter((item) => !doneAt(item, backend));
-  if (unprocessed.length) throw new Error(`${unprocessed.length} recording(s) are not processed. Press Process on the Recordings tab.`);
+  if (unprocessed.length) throw new Error(`${unprocessed.length} recording(s) are not processed. Press Process under Libraries → Recordings.`);
   // Sending is asked for: a stop from before no longer holds.
   goOn();
-  if (!$("datasetRightsConfirmed").checked) throw new Error("Confirm on the Recordings tab that you have permission to train on these recordings.");
+  if (!$("datasetRightsConfirmed").checked) throw new Error("Confirm under Libraries → Recordings that you have permission to train on these recordings.");
   report("Checking what the server has…");
   if (uploadComplete !== sentAs() || !await onServer(datasetId)) {
     await upload();
@@ -1046,8 +1109,8 @@ async function saveLibrary() {
   await reading;
   const name = $("libraryName").value.trim();
   if (!name) throw new Error("Enter a library name.");
-  if (!items.length) throw new Error("Add recordings on the Recordings tab first.");
-  if (items.some((item) => !rightsBasis(item))) throw new Error("Enter the rights / license basis on the Recordings tab (Advanced).");
+  if (!items.length) throw new Error("Add recordings under Libraries → Recordings first.");
+  if (items.some((item) => !rightsBasis(item))) throw new Error("Enter the rights / license basis under Libraries → Recordings (Advanced).");
   const version = await inputVersion();
   // Tokens of an older build are dropped, so that Process makes them again.
   for (const item of items.filter((entry) => !fromLibrary(entry) && entry.tokens && entry.token_version !== version)) {
@@ -1057,7 +1120,7 @@ async function saveLibrary() {
   renderFiles();
   const missing = items.filter((item) => !item.tokens);
   if (missing.length) {
-    throw new Error(`${missing.length} recording(s) have no tokens in this browser. On the Recordings tab press Process, with Where set to the server that processed them (their tokens are downloaded) or to This browser (they are made here), then save.`);
+    throw new Error(`${missing.length} recording(s) have no tokens in this browser. Under Libraries → Recordings press Process, with Where set to the server that processed them (their tokens are downloaded) or to This browser (they are made here), then save.`);
   }
   await sources();
   // Two files with the same bytes are one recording.
@@ -1133,6 +1196,22 @@ $("loadLibraryFile").addEventListener("change", (event) => {
   if (file) loadLibrary(file).catch((error) => libraryReport(`Could not load ${file.name}: ${error.message}`, true));
 });
 
-on("viewshown", (view) => {
-  if (view === "recordings") renderFiles();
-});
+// The name of the recording whose audio or file has this digest, if it is here.
+export function nameOfAudio(sha) {
+  const item = items.find((entry) => [entry.source_sha256, entry.pcm?.audio_sha256, entry.sent?.audio_sha256].includes(sha));
+  return item && named(item);
+}
+
+// A server no longer holds this audio: nothing here counts on it.
+export async function forgetServerAudio(base, sha) {
+  for (const item of items) {
+    const sent = item.sent?.base === base && item.sent.audio_sha256 === sha;
+    if (sent) delete item.sent;
+    const before = item.uploads?.length || 0;
+    if (before) item.uploads = item.uploads.filter((known) => known.base !== base || known.sha !== sha);
+    if (sent || before !== (item.uploads?.length || 0)) await persistItem(item);
+  }
+  changed();
+  renderFiles();
+  await persist();
+}

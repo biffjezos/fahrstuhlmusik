@@ -60,3 +60,4 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 .link-details>div+div{margin-top:12px}
 .link-details strong{display:block}.link-details strong::first-letter{text-transform:uppercase}
 .library-switch{margin:0 0 14px}.library-switch [aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#171a12}
+.row-progress { width: 100%; height: 6px; accent-color: var(--accent); }

@@ -18,7 +18,6 @@
 <a href="#models">Libraries</a>
 <a href="#settings">Settings</a>
 <div class="nav-divider" role="separator"></div>
-<a href="#recordings">Recordings</a>
 <a href="#train">Train</a>
 <a href="#generate">Generate</a>
 <div class="nav-divider" role="separator"></div>
@@ -48,38 +47,6 @@
 <div class="button-row"><a class="btn-primary-custom" href="#train">Train a model ↗</a><a class="btn-outline-custom" href="#generate">Generate music ↗</a></div>
 </section>
 
-<section data-view="recordings" data-title="Recordings" class="section-block">
-<div class="section-heading"><p>Choose where, add recordings, press Process. They are kept for your next visit.</p></div>
-<div class="panel">
-<fieldset id="processPlace" class="plain">
-<legend class="field-label">Processing</legend>
-<div data-place="process"></div>
-<label class="field-label" for="processDecode">Decoding</label>
-<select id="processDecode" class="form-select dark-input"><option value="">Select</option><option value="browser">In this browser: a server gets only the audio or the result</option><option value="server">On that server: uploads your original files (of a video only its audio track)</option></select>
-</fieldset>
-<div id="datasetAdapter" class="inline-status" hidden></div>
-<label class="field-label" for="datasetAudioFiles">Recordings</label>
-<input id="datasetAudioFiles" type="file" accept=".mp3,.aac,.m4a,.wav,.flac,.ogg,.mp4,.m4v,.mp4v,audio/*,video/mp4,video/x-m4v" multiple class="form-control file-input">
-<div class="button-row"><button id="processRecordings" class="btn-primary-custom" type="button">Process</button><button id="stopProcessing" class="btn-danger-quiet" type="button" hidden>Stop</button></div>
-<div id="datasetStatus" class="inline-status" role="status">No recordings yet.</div>
-<div id="datasetFileList" class="file-list" aria-live="polite"></div>
-<label class="check-line"><input id="datasetRightsConfirmed" type="checkbox"> I have the rights or permission to train on these recordings.</label>
-<details class="advanced">
-<summary>Advanced</summary>
-<div class="form-grid">
-<div><label class="field-label" for="transformerDatasetId">Dataset ID</label><input type="text" id="transformerDatasetId" class="form-control dark-input" placeholder="chosen for you"></div>
-<div><label class="field-label" for="datasetDescription">Dataset description</label><input type="text" id="datasetDescription" class="form-control dark-input" value="User-imported music training dataset"></div>
-<div><label class="field-label" for="datasetRightsBasis">Rights / license basis</label><textarea id="datasetRightsBasis" class="form-control dark-input" rows="2">I have permission to use these recordings for machine-learning training.</textarea></div>
-</div>
-<label class="check-line"><input id="datasetAutoSplits" type="checkbox" checked> Assign train / validation / test splits by artist group</label>
-<label class="field-label" for="datasetManifestEditor">Manifest (editable)</label>
-<textarea id="datasetManifestEditor" class="form-control dark-input" rows="10" spellcheck="false" placeholder="Written after the recordings are read."></textarea>
-<div class="button-row">
-<button id="deleteDataset" class="btn-danger-quiet" type="button">Delete dataset from server</button>
-</div>
-</details>
-</div>
-</section>
 
 <section data-view="train" data-title="Train" class="section-block">
 <div class="section-heading"><p>Name the model and press Train. <a class="text-link" href="#models">New models are made in Libraries ↗</a></p></div>
@@ -197,13 +164,40 @@
 <div class="panel">
 <div class="panel-kicker">IN THIS BROWSER</div>
 <div class="job-metrics" id="libraryRecordings"></div>
-<p class="panel-description">A library file keeps the recordings' tokens and descriptions, not their audio. Loading one adds its recordings to those in this browser.</p>
+<fieldset id="processPlace" class="plain">
+<legend class="field-label">Processing</legend>
+<div data-place="process"></div>
+<label class="field-label" for="processDecode">Decoding</label>
+<select id="processDecode" class="form-select dark-input"><option value="">Select</option><option value="browser">In this browser: a server gets only the audio or the result</option><option value="server">On that server: uploads your original files (of a video only its audio track)</option></select>
+</fieldset>
+<div id="datasetAdapter" class="inline-status" hidden></div>
+<label class="field-label" for="datasetAudioFiles">Add audio or video files</label>
+<input id="datasetAudioFiles" type="file" accept=".mp3,.aac,.m4a,.wav,.flac,.ogg,.mp4,.m4v,.mp4v,audio/*,video/mp4,video/x-m4v" multiple class="form-control file-input">
+<div class="button-row"><button id="processRecordings" class="btn-primary-custom" type="button">Process</button><button id="stopProcessing" class="btn-danger-quiet" type="button" hidden>Stop</button></div>
+<div id="datasetStatus" class="inline-status" role="status">No recordings yet.</div>
+<div id="datasetFileList" class="file-list" aria-live="polite"></div>
+<label class="check-line"><input id="datasetRightsConfirmed" type="checkbox"> I have the rights or permission to train on these recordings.</label>
 <label class="field-label" for="libraryName">Library name</label><input type="text" id="libraryName" class="form-control dark-input" data-save>
 <div class="button-row"><button id="saveLibrary" class="btn-outline-custom" type="button">Save library</button><button id="loadLibrary" class="btn-outline-custom" type="button">Load a library</button></div>
+<p class="panel-description">A library file keeps the recordings' tokens and descriptions, not their audio.</p>
 <input type="file" id="loadLibraryFile" accept=".hmlib" aria-label="Library file to load" hidden>
 <div id="recordingLibraryStatus" class="inline-status" role="status"></div>
-<a class="text-link" href="#recordings">Add recordings ↗</a>
+<details class="advanced">
+<summary>Advanced</summary>
+<div class="form-grid">
+<div><label class="field-label" for="transformerDatasetId">Dataset ID</label><input type="text" id="transformerDatasetId" class="form-control dark-input" placeholder="chosen for you"></div>
+<div><label class="field-label" for="datasetDescription">Dataset description</label><input type="text" id="datasetDescription" class="form-control dark-input" value="User-imported music training dataset"></div>
+<div><label class="field-label" for="datasetRightsBasis">Rights / license basis</label><textarea id="datasetRightsBasis" class="form-control dark-input" rows="2">I have permission to use these recordings for machine-learning training.</textarea></div>
 </div>
+<label class="check-line"><input id="datasetAutoSplits" type="checkbox" checked> Assign train / validation / test splits by artist group</label>
+<label class="field-label" for="datasetManifestEditor">Manifest (editable)</label>
+<textarea id="datasetManifestEditor" class="form-control dark-input" rows="10" spellcheck="false" placeholder="Written after the recordings are read."></textarea>
+<div class="button-row">
+<button id="deleteDataset" class="btn-danger-quiet" type="button">Delete dataset from server</button>
+</div>
+</details>
+</div>
+<div id="serverRecordings"></div>
 </div>
 </section>
 

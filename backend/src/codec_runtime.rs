@@ -205,6 +205,35 @@ fn write_receipt(root: &Path, dataset_id: &str, receipt: &TokenizedAudioReceipt)
     Ok(written?)
 }
 
+/// The size of the tokens a dataset keeps for an item, if it has some.
+pub(crate) fn item_token_bytes(root: &Path, dataset_id: &str, item_id: &str) -> Option<u64> {
+    let receipt = receipts_dir(root, dataset_id).join(format!("{item_id}.json"));
+    let value: serde_json::Value = serde_json::from_slice(&fs::read(receipt).ok()?).ok()?;
+    value.get("bytes")?.as_u64()
+}
+
+/// Remove what a dataset keeps of one item: its tokens, receipt and frames.
+pub(crate) fn remove_item_tokens(root: &Path, dataset_id: &str, item: &DatasetItem) -> Result<()> {
+    let digest = item.audio_sha256.to_ascii_lowercase();
+    let receipt = receipts_dir(root, dataset_id).join(format!("{}.json", item.item_id));
+    if let Some(stored) = stored_tokens(root, &receipt, &digest) {
+        dataset_ingest::remove_file_if_present(&root.join(stored.token_object_key))?;
+    }
+    dataset_ingest::remove_file_if_present(&receipt)?;
+    let folder = root.join("codec-tokens").join(dataset_id);
+    if folder.is_dir() {
+        for entry in fs::read_dir(folder)? {
+            let entry = entry?;
+            if entry.file_name().to_string_lossy().starts_with("frames-") {
+                dataset_ingest::remove_file_if_present(
+                    &entry.path().join(format!("{digest}.f32")),
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The most bytes a token file of audio this long takes: its frames at 150 a
 /// second, and a header entry for each segment of about a second.
 pub fn token_file_bound(duration_ms: u64) -> usize {
@@ -287,7 +316,7 @@ pub fn dataset_tokens(
         adopt_tokens(root, &manifest.dataset_id, item)?;
         let Some(stored) = stored_tokens(root, &receipt_path, &digest) else {
             return Err(anyhow!(
-                "Item '{}' is not processed. Press Process on the Recordings tab.",
+                "Item '{}' is not processed. Press Process under Libraries → Recordings.",
                 item.item_id
             ));
         };

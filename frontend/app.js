@@ -6,6 +6,7 @@ import "./places.js?v=dev";
 import { startServers } from "./servers-view.js?v=dev";
 import "./library.js?v=dev";
 import "./datasets.js?v=dev";
+import "./server-recordings.js?v=dev";
 import "./train.js?v=dev";
 import "./generate.js?v=dev";
 import "./link.js?v=dev";
@@ -17,7 +18,12 @@ window.addEventListener("unhandledrejection", (event) => notify(event.reason?.me
 const views = [...document.querySelectorAll("[data-view]")];
 
 function showView() {
-  const name = location.hash.slice(1);
+  let name = location.hash.slice(1);
+  // The recordings are one of the libraries.
+  if (name === "recordings") {
+    showLibrary(name);
+    name = "models";
+  }
   const view = views.find((node) => node.dataset.view === name) || views[0];
   for (const node of views) node.hidden = node !== view;
   for (const link of document.querySelectorAll(".side-nav a")) {

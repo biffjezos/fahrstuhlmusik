@@ -1,6 +1,7 @@
 //! Dataset routes.
 use crate::{
-    claims, codec_runtime,
+    claims::{self, Claim, Lease},
+    codec_runtime,
     compute::{self, Backend},
     dataset_ingest::{self, UploadRefused},
     frames,
@@ -35,6 +36,8 @@ pub(crate) fn routes() -> Router<AppState> {
             put(put_dataset_tokens),
         )
         .route("/audio/{sha256}", delete(delete_audio))
+        .route("/recordings", get(list_recordings))
+        .route("/recordings/{sha256}", delete(delete_recording))
         .route(
             "/audio/{sha256}/tokens",
             get(audio_tokens)
@@ -643,6 +646,65 @@ async fn delete_audio(State(s): State<AppState>, Path(sha256): Path<String>) -> 
     }
 }
 
+async fn list_recordings(State(s): State<AppState>) -> Response {
+    let guard = s.dataset_lock.clone().read_owned().await;
+    let root = s.dataset_dir.clone();
+    let listed = tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        dataset_ingest::stored_recordings(&root)
+    })
+    .await;
+    match listed {
+        Ok(Ok(recordings)) => Json(recordings).into_response(),
+        Ok(Err(error)) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "RECORDING_LIST_FAILED",
+            format!("{error:#}"),
+        ),
+        Err(error) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "RECORDING_LIST_TASK_FAILED",
+            format!("{error:#}"),
+        ),
+    }
+}
+
+/// A recording and all that was made of it, asked for by the person.
+async fn delete_recording(State(s): State<AppState>, Path(sha256): Path<String>) -> Response {
+    let Ok(digest) = dataset_ingest::digest_key(&sha256) else {
+        return invalid_digest();
+    };
+    s.tokenizing.cancel(&digest, None);
+    let guard = s.dataset_lock.clone().write_owned().await;
+    let root = s.dataset_dir.clone();
+    let removed = tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        let datasets = dataset_ingest::declaring_datasets(&root, &digest)?;
+        // A job that trains on one of them holds it.
+        let _lease = match Lease::acquire(datasets.into_iter().map(Claim::Dataset)) {
+            Ok(lease) => lease,
+            Err(taken) => return Ok(Some(taken)),
+        };
+        dataset_ingest::remove_recording(&root, &digest)?;
+        anyhow::Ok(None)
+    })
+    .await;
+    match removed {
+        Ok(Ok(None)) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Ok(Some(taken))) => claims::busy_response(taken),
+        Ok(Err(error)) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "RECORDING_DELETE_FAILED",
+            format!("{error:#}"),
+        ),
+        Err(error) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "RECORDING_DELETE_TASK_FAILED",
+            format!("{error:#}"),
+        ),
+    }
+}
+
 /// Either what the server already holds of this audio, or a session to send it.
 async fn create_audio_upload(State(s): State<AppState>, Path(sha256): Path<String>) -> Response {
     let _guard = s.dataset_lock.clone().read_owned().await;
@@ -812,6 +874,51 @@ mod tests {
         std::fs::remove_file(root.join("manifests/d.json")).unwrap();
         assert_eq!(store(sent).await, StatusCode::NOT_FOUND);
         assert!(!root.join("codec-tokens").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn a_deleted_recording_leaves_its_datasets() {
+        let root = std::env::temp_dir().join(format!("delete-recording-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let state = crate::test_state(&root);
+        let (gone, kept) = ("a".repeat(64), "b".repeat(64));
+        let item = |id: &str, digest: &str| {
+            serde_json::json!({"item_id": id, "audio_sha256": digest, "duration_ms": 1000,
+                "sample_rate": 48000, "channels": 2, "split": "train",
+                "provenance": "test", "rights_basis": "test"})
+        };
+        let manifest: DatasetManifest = serde_json::from_value(serde_json::json!({
+            "manifest_version": 1, "dataset_id": "d", "description": "test",
+            "items": [item("one", &gone), item("two", &kept)],
+        }))
+        .unwrap();
+        dataset_ingest::save_manifest(&root, &manifest)
+            .await
+            .unwrap();
+        for digest in [&gone, &kept] {
+            let folder = root.join("objects").join(&digest[..2]);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(digest), b"audio").unwrap();
+        }
+        let listed = dataset_ingest::stored_recordings(&root).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].name.as_deref(), Some("one"));
+        assert_eq!(listed[0].audio_bytes, Some(5));
+
+        let delete = async |digest: &String| {
+            delete_recording(State(state.clone()), Path(digest.clone()))
+                .await
+                .status()
+        };
+        assert_eq!(delete(&gone).await, StatusCode::NO_CONTENT);
+        let left = dataset_ingest::load_manifest(&root, "d").await.unwrap();
+        assert_eq!(left.items.len(), 1);
+        assert!(!root.join("objects/aa").join(&gone).exists());
+        // The last one takes the dataset with it.
+        assert_eq!(delete(&kept).await, StatusCode::NO_CONTENT);
+        assert!(dataset_ingest::stored_recordings(&root).unwrap().is_empty());
+        assert!(!root.join("manifests/d.json").exists());
         let _ = std::fs::remove_dir_all(root);
     }
 
