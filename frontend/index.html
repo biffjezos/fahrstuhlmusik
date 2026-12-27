@@ -51,8 +51,8 @@
 <section data-view="recordings" data-title="Recordings" class="section-block">
 <div class="section-heading"><p>Choose where, add recordings, press Process. They are kept for your next visit.</p></div>
 <div class="panel">
-<label class="field-label" for="datasetTokenizer">Where to process (Transformer)</label>
-<select id="datasetTokenizer" class="form-select dark-input" data-save><option value="">Select where</option><option value="original">On the server: uploads your original files</option><option value="server">On the server: uploads the decoded audio</option><option value="cpu">In this browser on the CPU: uploads tokens only</option><option value="webgpu">In this browser with WebGPU: uploads tokens only</option></select>
+<label class="field-label" for="datasetTokenizer">Where to process</label>
+<select id="datasetTokenizer" class="form-select dark-input" data-save><option value="">Select where</option><option value="original">On the server: uploads your original files</option><option value="server">On the server: uploads the decoded audio</option><option value="cpu">In this browser on the CPU: uploads only the result</option><option value="webgpu">In this browser with WebGPU: uploads only the result</option></select>
 <div id="datasetAdapter" class="inline-status" hidden></div>
 <label class="field-label" for="datasetAudioFiles">Recordings</label>
 <input id="datasetAudioFiles" type="file" accept=".mp3,.aac,.m4a,.wav,.flac,.ogg,.mp4,.m4v,.mp4v,audio/*,video/mp4,video/x-m4v" multiple class="form-control file-input">
@@ -83,9 +83,7 @@
 <div class="panel" data-trainer="transformer">
 <div class="form-grid">
 <div><label class="field-label" for="transformerModelId">Model name</label><input type="text" id="transformerModelId" class="form-control dark-input" maxlength="95" pattern="[A-Za-z0-9_\-]{1,95}" required data-save></div>
-<div><label class="field-label" for="transformerEpochs">Epochs</label><input id="transformerEpochs" class="form-control dark-input" required type="number" min="1" max="100" value="1" data-save></div>
 <div><label class="field-label" for="transformerLearningRate">Learning rate</label><input id="transformerLearningRate" class="form-control dark-input" required type="number" min="0.0000001" max="0.01" step="any" value="0.0001" data-save></div>
-<div><label class="field-label" for="checkpointEvery">Save a checkpoint every N steps</label><input id="checkpointEvery" class="form-control dark-input" required type="number" min="1" max="100000" value="200" data-save></div>
 <div><label class="field-label" for="downloadEvery">Download every Nth checkpoint (0 = off)</label><input id="downloadEvery" class="form-control dark-input" required type="number" min="0" max="1000" value="0" data-save></div>
 </div>
 <p class="panel-description">Size of a new model. An existing model keeps its own.</p>
@@ -99,6 +97,22 @@
 <div><label class="field-label" for="modelMemory">Memory tokens</label><input id="modelMemory" class="form-control dark-input" required type="number" min="1" step="1" data-save></div>
 </div>
 <div id="precisionField" class="form-grid" hidden><div><label class="field-label" for="modelPrecision">Precision of the new model</label><select id="modelPrecision" class="form-select dark-input" data-save><option value="">Select</option><option value="float32">32-bit float</option><option value="float16">16-bit float (Volta and Turing tensor cores)</option><option value="bfloat16">bfloat16 (Ampere and newer)</option></select></div></div>
+<details class="advanced">
+<summary>Advanced</summary>
+<div class="form-grid">
+<div><label class="field-label" for="transformerSeed">Random seed for a new model</label><input id="transformerSeed" class="form-control dark-input" required type="number" min="0" value="42" data-save></div>
+</div>
+</details>
+</div>
+<div class="panel" data-trainer="spectral">
+<label class="field-label" for="spectralModelId">Model name (an existing model is trained further)</label>
+<input type="text" id="spectralModelId" class="form-control dark-input" maxlength="95" pattern="[A-Za-z0-9_\-]{1,95}" required data-save>
+</div>
+<div class="panel">
+<div class="form-grid">
+<div><label class="field-label" for="transformerEpochs">Epochs</label><input id="transformerEpochs" class="form-control dark-input" required type="number" min="1" max="100" value="1" data-save></div>
+<div><label class="field-label" for="checkpointEvery">Save a checkpoint every N steps</label><input id="checkpointEvery" class="form-control dark-input" required type="number" min="1" max="100000" value="200" data-save></div>
+</div>
 <p id="machineStatus" class="panel-description"></p>
 <div class="button-row">
 <button id="startTraining" class="btn-primary-custom" type="button">Train ↗</button>
@@ -109,25 +123,11 @@
 <button id="downloadCheckpoint" class="btn-outline-custom" type="button" hidden>Download latest checkpoint</button>
 </div>
 <div class="inline-status" data-cardhint="train"></div>
-<div id="transformerSize" class="inline-status" role="status"></div>
-<div id="transformerFit" class="inline-status" role="status"></div>
+<div id="transformerSize" class="inline-status" role="status" data-trainer="transformer"></div>
+<div id="transformerFit" class="inline-status" role="status" data-trainer="transformer"></div>
 <div id="transformerStatus" class="inline-status" role="status"></div>
 <div class="job-metrics" id="transformerJobMetrics"></div>
 <div class="chart" id="lossChart"></div>
-<details class="advanced">
-<summary>Advanced</summary>
-<div class="form-grid">
-<div><label class="field-label" for="transformerSeed">Random seed for a new model</label><input id="transformerSeed" class="form-control dark-input" required type="number" min="0" value="42" data-save></div>
-</div>
-</details>
-</div>
-<div class="panel" data-trainer="spectral">
-<label class="field-label" for="spectralModelId">Model name (an existing model is trained further)</label>
-<input type="text" id="spectralModelId" class="form-control dark-input" pattern="[A-Za-z0-9_\-]{1,95}" required data-save>
-<div class="button-row"><button id="train" class="btn-primary-custom" type="button">Train ↗</button><button id="createSpectralModel" class="btn-outline-custom" type="button">Create model and save to file</button></div>
-<div class="inline-status" data-cardhint="train"></div>
-<div id="trainStatus" class="inline-status" role="status"></div>
-<div class="progress custom-progress" aria-hidden="true"><div id="progress" class="progress-bar"></div></div>
 </div>
 </section>
 

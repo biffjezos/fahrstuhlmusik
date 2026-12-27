@@ -1,9 +1,11 @@
-//! The server's tokenizing queue: a recording is tokenized while it is being
-//! processed, one after the other, so that training only trains.
+//! The server's processing queue: a recording is made into what a trainer
+//! reads, tokens or frames, while it is being processed, one after the other,
+//! so that training only trains.
 use crate::{
     claims::{self, Claim, Lease},
     codec_runtime,
     compute::{Backend, Device},
+    frames,
 };
 use anyhow::{anyhow, Result};
 use hmmly_ml_audio::codec::EncodecEncoder;
@@ -36,10 +38,29 @@ pub(crate) enum State {
     None,
 }
 
+/// What is made of a recording.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Product {
+    /// The Transformer's tokens, made on this device.
+    Tokens { backend: Backend, card: u32 },
+    /// The Spectral model's frames of this window.
+    Frames { fft_size: u32 },
+}
+
+impl Product {
+    /// What a recording's state is kept under.
+    fn key(self, digest: &str) -> String {
+        match self {
+            Self::Tokens { .. } => digest.to_owned(),
+            Self::Frames { fft_size } => format!("{digest}/{fft_size}"),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Inner {
     states: HashMap<String, State>,
-    order: VecDeque<(String, Backend, u32)>,
+    order: VecDeque<(String, Product)>,
     working: bool,
 }
 
@@ -62,13 +83,22 @@ impl Queue {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(crate) fn state(&self, digest: &str) -> State {
-        if let Some(state) = self.inner().states.get(digest) {
+    fn made(&self, digest: &str, product: Product) -> bool {
+        match product {
+            Product::Tokens { .. } => codec_runtime::has_audio_tokens(&self.root, digest),
+            Product::Frames { fft_size } => {
+                frames::audio_path(&self.root, fft_size, digest).is_file()
+            }
+        }
+    }
+
+    pub(crate) fn state(&self, digest: &str, product: Product) -> State {
+        if let Some(state) = self.inner().states.get(&product.key(digest)) {
             if *state != State::Done {
                 return state.clone();
             }
         }
-        if codec_runtime::has_audio_tokens(&self.root, digest) {
+        if self.made(digest, product) {
             State::Done
         } else {
             State::None
@@ -76,19 +106,19 @@ impl Queue {
     }
 
     /// Queue a recording the server holds, unless it is done or queued.
-    pub(crate) fn add(self: &Arc<Self>, digest: &str, backend: Backend, card: u32) -> State {
-        if codec_runtime::has_audio_tokens(&self.root, digest) {
+    pub(crate) fn add(self: &Arc<Self>, digest: &str, product: Product) -> State {
+        if self.made(digest, product) {
             return State::Done;
         }
+        let key = product.key(digest);
         let mut inner = self.inner();
-        if let Some(state @ (State::Queued { .. } | State::Running { .. })) =
-            inner.states.get(digest)
+        if let Some(state @ (State::Queued { .. } | State::Running { .. })) = inner.states.get(&key)
         {
             return state.clone();
         }
         let queued = State::Queued { waiting: None };
-        inner.states.insert(digest.to_owned(), queued.clone());
-        inner.order.push_back((digest.to_owned(), backend, card));
+        inner.states.insert(key, queued.clone());
+        inner.order.push_back((digest.to_owned(), product));
         if !inner.working {
             inner.working = true;
             let queue = Arc::clone(self);
@@ -97,11 +127,17 @@ impl Queue {
         queued
     }
 
-    /// Leave a recording out, or stop working on it.
-    pub(crate) fn cancel(&self, digest: &str) {
+    /// Leave a recording out, or stop working on it, for one product or all.
+    pub(crate) fn cancel(&self, digest: &str, product: Option<Product>) {
+        let wanted = |queued: &str| match product {
+            Some(product) => queued == product.key(digest),
+            None => queued.split('/').next() == Some(digest),
+        };
         let mut inner = self.inner();
-        inner.states.remove(digest);
-        inner.order.retain(|(queued, ..)| queued != digest);
+        inner.states.retain(|key, _| !wanted(key));
+        inner
+            .order
+            .retain(|(queued, product)| !wanted(&product.key(queued)));
     }
 
     /// Set the state of a recording that is still wanted.
@@ -125,16 +161,32 @@ impl Queue {
                 inner.working = next.is_some();
                 next
             };
-            let Some((digest, backend, card)) = next else {
+            let Some((digest, product)) = next else {
                 return;
             };
-            let state = match self.tokenize(&mut weights, &digest, backend, card) {
+            let key = product.key(&digest);
+            let made = match product {
+                Product::Tokens { backend, card } => {
+                    self.tokenize(&mut weights, &digest, backend, card)
+                }
+                Product::Frames { fft_size } => {
+                    self.set(&key, State::Running { segments: 0 });
+                    frames::make(
+                        &self.root,
+                        &digest,
+                        fft_size,
+                        &self.dataset_lock,
+                        |segments| self.set(&key, State::Running { segments }),
+                    )
+                }
+            };
+            let state = match made {
                 Ok(()) => State::Done,
                 Err(error) => State::Failed {
                     error: format!("{error:#}"),
                 },
             };
-            self.set(&digest, state);
+            self.set(&key, state);
         }
     }
 

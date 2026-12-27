@@ -1,6 +1,6 @@
 //! What the page does with recordings and their dataset, done by `hmmly-media`:
 //! the upload format, the Spectral model's input, file names and splits.
-use hmmly_audio::{decode::Decoder, pcm, spectrogram};
+use hmmly_audio::{decode::Decoder, pcm};
 use hmmly_dataset::{DatasetItem, FilenameKind};
 use sha2::{Digest as _, Sha256};
 use wasm_bindgen::prelude::*;
@@ -104,30 +104,6 @@ impl Digest {
             .map(|b| format!("{b:02x}"))
             .collect()
     }
-}
-
-/// The model input made from a recording, `window / 2 + 1` values per frame;
-/// see `hmmly_audio::spectrogram::spectral_frames`.
-#[wasm_bindgen]
-pub fn spectral_frames(
-    planar: &[f32],
-    channels: usize,
-    source_rate: u32,
-    target_rate: u32,
-    window: usize,
-    hop: usize,
-    max_frames: usize,
-) -> Result<Vec<f32>, JsError> {
-    spectrogram::spectral_frames(
-        &split(planar, channels)?,
-        source_rate,
-        target_rate,
-        window,
-        hop,
-        max_frames,
-    )
-    .map(|spectra| spectra.values)
-    .map_err(error)
 }
 
 /// What a track's file name says about it, as a JSON object.

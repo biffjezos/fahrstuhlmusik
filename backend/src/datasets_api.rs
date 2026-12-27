@@ -3,7 +3,9 @@ use crate::{
     claims, codec_runtime,
     compute::{self, Backend},
     dataset_ingest::{self, UploadRefused},
+    frames,
     http::{api_error, ApiJson},
+    tokenization::Product,
     AppState,
 };
 use axum::{
@@ -37,6 +39,16 @@ pub(crate) fn routes() -> Router<AppState> {
             get(audio_tokens)
                 .post(tokenize_audio)
                 .delete(stop_audio_tokens),
+        )
+        .route(
+            "/audio/{sha256}/frames/{fft_size}",
+            get(audio_frames)
+                .post(make_audio_frames)
+                .delete(stop_audio_frames),
+        )
+        .route(
+            "/datasets/{dataset_id}/items/{item_id}/frames/{fft_size}",
+            get(dataset_item_frames).put(put_dataset_frames),
         )
         .route("/audio/{sha256}/uploads", post(create_audio_upload))
         .route(
@@ -342,28 +354,203 @@ async fn tokenize_audio(
             "The server does not hold this recording. Process it again.",
         );
     }
-    Json(s.tokenizing.add(&digest, request.backend, request.card)).into_response()
+    let product = Product::Tokens {
+        backend: request.backend,
+        card: request.card,
+    };
+    Json(s.tokenizing.add(&digest, product)).into_response()
 }
+
+/// Tokens are the same on every device, so asking about them names none.
+const TOKENS: Product = Product::Tokens {
+    backend: Backend::Cpu,
+    card: 0,
+};
 
 async fn audio_tokens(State(s): State<AppState>, Path(sha256): Path<String>) -> Response {
     let Ok(digest) = dataset_ingest::digest_key(&sha256) else {
         return invalid_digest();
     };
-    Json(s.tokenizing.state(&digest)).into_response()
+    Json(s.tokenizing.state(&digest, TOKENS)).into_response()
 }
 
 async fn stop_audio_tokens(State(s): State<AppState>, Path(sha256): Path<String>) -> Response {
     let Ok(digest) = dataset_ingest::digest_key(&sha256) else {
         return invalid_digest();
     };
-    s.tokenizing.cancel(&digest);
+    s.tokenizing.cancel(&digest, Some(TOKENS));
     StatusCode::NO_CONTENT.into_response()
+}
+
+fn frames_of(sha256: &str, fft_size: u32) -> Result<(String, Product), Response> {
+    let digest = dataset_ingest::digest_key(sha256).map_err(|_| invalid_digest())?;
+    fahrstuhlmusik_song::spectral::preprocessing(fft_size).map_err(invalid_window)?;
+    Ok((digest, Product::Frames { fft_size }))
+}
+
+fn invalid_window(error: anyhow::Error) -> Response {
+    api_error(
+        StatusCode::BAD_REQUEST,
+        "INVALID_PREPROCESSING",
+        format!("{error:#}"),
+    )
+}
+
+/// Make the frames of a recording the server holds, as part of processing it.
+async fn make_audio_frames(
+    State(s): State<AppState>,
+    Path((sha256, fft_size)): Path<(String, u32)>,
+) -> Response {
+    let (digest, product) = match frames_of(&sha256, fft_size) {
+        Ok(found) => found,
+        Err(refused) => return refused,
+    };
+    if !frames::audio_path(&s.dataset_dir, fft_size, &digest).is_file()
+        && dataset_ingest::audio_path(&s.dataset_dir, &digest).is_err()
+    {
+        return api_error(
+            StatusCode::NOT_FOUND,
+            "AUDIO_NOT_ON_SERVER",
+            "The server does not hold this recording. Process it again.",
+        );
+    }
+    Json(s.tokenizing.add(&digest, product)).into_response()
+}
+
+async fn audio_frames(
+    State(s): State<AppState>,
+    Path((sha256, fft_size)): Path<(String, u32)>,
+) -> Response {
+    match frames_of(&sha256, fft_size) {
+        Ok((digest, product)) => Json(s.tokenizing.state(&digest, product)).into_response(),
+        Err(refused) => refused,
+    }
+}
+
+async fn stop_audio_frames(
+    State(s): State<AppState>,
+    Path((sha256, fft_size)): Path<(String, u32)>,
+) -> Response {
+    match frames_of(&sha256, fft_size) {
+        Ok((digest, product)) => {
+            s.tokenizing.cancel(&digest, Some(product));
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(refused) => refused,
+    }
+}
+
+/// Whether the dataset has, or can now be given, the frames of this item.
+async fn dataset_item_frames(
+    State(s): State<AppState>,
+    Path((dataset_id, item_id, fft_size)): Path<(String, String, u32)>,
+) -> Response {
+    let guard = s.dataset_lock.clone().read_owned().await;
+    let item = match dataset_ingest::load_manifest_item(&s.dataset_dir, &dataset_id, &item_id).await
+    {
+        Ok(item) => item,
+        Err(error) => {
+            return api_error(
+                StatusCode::NOT_FOUND,
+                "DATASET_ITEM_NOT_REGISTERED",
+                format!("{error:#}"),
+            )
+        }
+    };
+    if let Err(error) = fahrstuhlmusik_song::spectral::preprocessing(fft_size) {
+        return invalid_window(error);
+    }
+    let root = s.dataset_dir.clone();
+    let adopted = tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        frames::adopt(&root, &dataset_id, fft_size, &item)
+    })
+    .await;
+    match adopted {
+        Ok(Ok(available)) => Json(serde_json::json!({ "available": available })).into_response(),
+        Ok(Err(error)) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "FRAMES_STORE_FAILED",
+            format!("{error:#}"),
+        ),
+        Err(error) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "FRAMES_TASK_FAILED",
+            format!("{error:#}"),
+        ),
+    }
+}
+
+/// Frames made in the browser, for one manifest item made from `Source-Sha256`.
+async fn put_dataset_frames(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path((dataset_id, item_id, fft_size)): Path<(String, String, u32)>,
+    body: Body,
+) -> Response {
+    let Some(source) = headers.get("source-sha256").and_then(|v| v.to_str().ok()) else {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_FRAMES_UPLOAD",
+            "Provide the Source-Sha256 header.",
+        );
+    };
+    let source = source.to_owned();
+    // Not held while the client sends.
+    let item = {
+        let _guard = s.dataset_lock.clone().read_owned().await;
+        match token_item(&s.dataset_dir, &dataset_id, &item_id, &source).await {
+            Ok(item) => item,
+            Err(refused) => return refused,
+        }
+    };
+    let bound = match fahrstuhlmusik_song::spectral::preprocessing(fft_size)
+        .and_then(|preprocessing| frames::upload_bound(item.duration_ms, &preprocessing))
+    {
+        Ok(bound) => bound,
+        Err(error) => return invalid_window(error),
+    };
+    let bytes = match to_bytes(body, bound).await {
+        Ok(value) => value,
+        Err(error) => {
+            return api_error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "FRAMES_TOO_LARGE",
+                format!("{error}"),
+            )
+        }
+    };
+    let guard = s.dataset_lock.clone().read_owned().await;
+    // The dataset may have changed while the frames arrived.
+    let item = match token_item(&s.dataset_dir, &dataset_id, &item_id, &source).await {
+        Ok(item) => item,
+        Err(refused) => return refused,
+    };
+    let root = s.dataset_dir.clone();
+    let stored = tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        frames::store(&root, &dataset_id, fft_size, &item, &bytes)
+    })
+    .await;
+    match stored {
+        Ok(Ok(())) => StatusCode::CREATED.into_response(),
+        Ok(Err(error)) => api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_FRAMES",
+            format!("{error:#}"),
+        ),
+        Err(error) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "FRAMES_UPLOAD_TASK_FAILED",
+            format!("{error:#}"),
+        ),
+    }
 }
 
 /// Audio that no dataset declares, and what is left of its uploads. A declared
 /// recording goes with its dataset.
 async fn delete_audio(State(s): State<AppState>, Path(sha256): Path<String>) -> Response {
-    s.tokenizing.cancel(&sha256.to_ascii_lowercase());
+    s.tokenizing.cancel(&sha256.to_ascii_lowercase(), None);
     let guard = s.dataset_lock.clone().write_owned().await;
     let root = s.dataset_dir.clone();
     let removed = tokio::task::spawn_blocking(move || {

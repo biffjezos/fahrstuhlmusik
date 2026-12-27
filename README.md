@@ -41,7 +41,7 @@ Every NVIDIA card class, from Pascal on, runs matrix, attention and loss kernels
 
 ## Tokenizing
 
-The Transformer trains on EnCodec tokens. **Recordings → Where to process** says where they are made: on the training server, which takes your original files or the audio decoded in the browser, or in this browser on the CPU or through WebGPU, which sends only the token files (`PUT /datasets/<dataset>/items/<item>/tokens`). In the browser it downloads the EnCodec weights (76 MB) once, and the CPU is slow. Server and browser read WAV, FLAC, MP3, Ogg Vorbis and AAC (`.aac`, M4A, MP4) with the same decoder. What it refuses, or may read without its high band (HE-AAC, Opus), is decoded by the browser's own decoder and sent decoded. The Spectral model reads the audio in the browser either way.
+**Process** makes what the selected model type learns from: tokens for the Transformer, frames for the Spectral model (for the FFT size in Settings, always computed on the processor). **Train** only trains. **Recordings → Where to process** says where tokens are made: on the training server, which takes your original files or the audio decoded in the browser, or in this browser on the CPU or through WebGPU, which sends only the token files (`PUT /datasets/<dataset>/items/<item>/tokens`). In the browser it downloads the EnCodec weights (76 MB) once, and the CPU is slow. Server and browser read WAV, FLAC, MP3, Ogg Vorbis and AAC (`.aac`, M4A, MP4) with the same decoder. What it refuses, or may read without its high band (HE-AAC, Opus), is decoded by the browser's own decoder and sent decoded. Frames are made where the same choice says, by the same function; from the browser only the frames are sent (`PUT /datasets/<dataset>/items/<item>/frames/<fft>`).
 
 ## Processing recordings
 
@@ -49,11 +49,11 @@ On the Recordings tab choose where to process, add recordings and press **Proces
 
 ## Recording libraries
 
-**Libraries → Recordings** saves the recordings in the browser to a library file (`.hmlib`, `hmmly-library`): their tokens and descriptions, not their audio. Saving needs the recordings processed in this browser. Loading one adds its recordings to the list; a file that is already there, told by the SHA-256 of its bytes, is skipped, when loading and when adding files. The Spectral model needs the audio and leaves out recordings that came from a library.
+**Libraries → Recordings** saves the recordings in the browser to a library file (`.hmlib`, `hmmly-library`): their tokens and descriptions, not their audio. Saving needs the recordings processed in this browser. Loading one adds its recordings to the list; a file that is already there, told by the SHA-256 of its bytes, is skipped, when loading and when adding files. A library holds tokens, so the Spectral model leaves its recordings out.
 
 ## Model size
 
-**Train** shows a new or existing Transformer's parameter count and estimated memory to train and to generate once a backend is chosen. **Create model and save to file** creates the untrained model and downloads it.
+Both model types train as a job (`POST /models/train`) with status, stop and resume; the model decides which step loop runs. **Train** shows a new or existing Transformer's parameter count and estimated memory to train and to generate once a backend is chosen. **Create model and save to file** creates the untrained model and downloads it.
 
 ## Transformer generation
 

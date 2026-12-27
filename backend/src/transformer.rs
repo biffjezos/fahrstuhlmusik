@@ -45,17 +45,22 @@ use tokio::sync::RwLock;
 
 static JOB_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+mod spectral_training;
+
+/// How often a paused step loop looks again.
+const PAUSE_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/capabilities", get(capabilities_report))
         .route("/models/transformer/fit", post(fit))
-        .route("/models/transformer/train", post(start_training))
+        .route("/models/train", post(start_training))
         .route(
-            "/models/transformer/training-jobs/{job_id}",
+            "/models/training-jobs/{job_id}",
             get(training_status).post(cancel_training),
         )
         .route(
-            "/models/transformer/training-jobs/{job_id}/settings",
+            "/models/training-jobs/{job_id}/settings",
             post(update_training_settings),
         )
 }
@@ -163,6 +168,8 @@ async fn fit(State(s): State<AppState>, ApiJson(request): ApiJson<FitRequest>) -
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 struct TrainingSettings {
+    /// Spectral frames learned in one step.
+    batch_size: u32,
     epochs: u32,
     learning_rate: f64,
     checkpoint_every: u32,
@@ -171,6 +178,7 @@ struct TrainingSettings {
 impl Default for TrainingSettings {
     fn default() -> Self {
         Self {
+            batch_size: 128,
             epochs: 1,
             learning_rate: 1e-4,
             checkpoint_every: 200,
@@ -180,11 +188,12 @@ impl Default for TrainingSettings {
 
 impl TrainingSettings {
     fn validate(&self) -> Result<()> {
-        if !(1..=100).contains(&self.epochs)
+        if !(2..=50_000).contains(&self.batch_size)
+            || !(1..=100).contains(&self.epochs)
             || !(1e-7..=1e-2).contains(&self.learning_rate)
             || !(1..=100_000).contains(&self.checkpoint_every)
         {
-            return Err(anyhow!("Allowed: epochs 1-100, learning rate 1e-7 to 1e-2, checkpoint every 1-100000 steps."));
+            return Err(anyhow!("Allowed: batch size 2-50000, epochs 1-100, learning rate 1e-7 to 1e-2, checkpoint every 1-100000 steps."));
         }
         Ok(())
     }
@@ -205,6 +214,13 @@ struct TrainingRequest {
     settings: TrainingSettings,
 }
 
+/// Which step loop a model takes.
+#[derive(Clone, Copy)]
+enum Trainer {
+    Transformer,
+    Spectral,
+}
+
 struct TrainingJob {
     root: PathBuf,
     directory: PathBuf,
@@ -217,6 +233,7 @@ struct TrainingJob {
     cards: Vec<u32>,
     dataset_lock: Arc<RwLock<()>>,
     store: Arc<dyn ArtifactStore>,
+    spectral: Arc<compute::SpectralEngines>,
     run: Run,
 }
 
@@ -256,10 +273,13 @@ impl TrainingJob {
         Ok(codec_training_data::prepare(&self.root, &self.manifest, request)?.examples)
     }
 
+    fn settings_file(&self) -> Option<TrainingSettings> {
+        serde_json::from_value(read_json(&self.directory.join("settings.json"))?).ok()
+    }
+
     /// The settings as they are on disk now.
     fn settings_now(&self) -> Option<train::Settings> {
-        let settings: TrainingSettings =
-            serde_json::from_value(read_json(&self.directory.join("settings.json"))?).ok()?;
+        let settings = self.settings_file()?;
         Some(train::Settings {
             epochs: settings.epochs,
             learning_rate: settings.learning_rate as f32,
@@ -378,13 +398,16 @@ impl TrainingJob {
         self.run.complete()
     }
 
-    fn work(&self) {
-        let result = self.run.begin().and_then(|()| {
-            let prepared = self.prepare()?;
-            if self.run.cancelled() {
-                return Ok(());
+    fn work(&self, trainer: Trainer) {
+        let result = self.run.begin().and_then(|()| match trainer {
+            Trainer::Spectral => self.train_spectral(),
+            Trainer::Transformer => {
+                let prepared = self.prepare()?;
+                if self.run.cancelled() {
+                    return Ok(());
+                }
+                self.train(&prepared)
             }
-            self.train(&prepared)
         });
         match result {
             Err(error) if !self.run.cancelled() => {
@@ -478,20 +501,27 @@ async fn start_training(
     let (models, name) = (store.clone(), request.model_id.clone());
     let checked = tokio::task::spawn_blocking(move || {
         let weights = model_store::read(models.as_ref(), &name)?.context("No such model.")?;
+        if spectral_training::stored(&weights).is_ok() {
+            if chosen.len() != 1 {
+                return Err(anyhow!("The Spectral model trains on one device."));
+            }
+            return Ok(Trainer::Spectral);
+        }
         let config = model_store::transformer(&weights)?.1;
         // Examples are whole chunks with their start token.
         let chunk = hmmly_codec_tokens::FRAMES_PER_CHUNK as u64;
         if (config.chunk_frames as u64) < chunk || config.context_frames as u64 <= chunk {
             return Err(anyhow!("Training needs chunk_frames of at least {chunk} and more context_frames than that."));
         }
-        capabilities::check_fits_all(&chosen, &config, Work::Train)
+        capabilities::check_fits_all(&chosen, &config, Work::Train)?;
+        Ok(Trainer::Transformer)
     }).await;
-    match checked {
-        Ok(Ok(())) => {}
+    let trainer = match checked {
+        Ok(Ok(trainer)) => trainer,
         Ok(Err(error)) => {
             return api_error(
                 StatusCode::UNPROCESSABLE_ENTITY,
-                "TRANSFORMER_MODEL_NOT_TRAINABLE",
+                "MODEL_NOT_TRAINABLE",
                 format!("{error:#}"),
             )
         }
@@ -502,7 +532,7 @@ async fn start_training(
                 format!("{error:#}"),
             )
         }
-    }
+    };
     if directory.exists() && !request.resume {
         return api_error(
             StatusCode::CONFLICT,
@@ -514,7 +544,11 @@ async fn start_training(
         store: store.as_ref(),
         job: &job_id,
     };
-    if request.resume && !matches!(checkpoints.can_resume(), Ok(true)) {
+    let resumable = match trainer {
+        Trainer::Transformer => matches!(checkpoints.can_resume(), Ok(true)),
+        Trainer::Spectral => directory.join("position.json").is_file(),
+    };
+    if request.resume && !resumable {
         return api_error(
             StatusCode::CONFLICT,
             "TRAINING_CHECKPOINT_NOT_FOUND",
@@ -554,11 +588,12 @@ async fn start_training(
         cards: request.cards,
         dataset_lock: s.dataset_lock.clone(),
         store,
+        spectral: s.spectral_engines.clone(),
         run,
     };
     tokio::task::spawn_blocking(move || {
         let _lease = lease;
-        job.work();
+        job.work(trainer);
     });
     (
         StatusCode::ACCEPTED,

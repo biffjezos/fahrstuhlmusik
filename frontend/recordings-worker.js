@@ -3,6 +3,14 @@
 import { sha256Hex } from "./digest.js?v=dev";
 import init, { pcm_header as pcmHeader, pcm_piece as pcmPiece, check_readable as checkReadable, decode_audio as decodeAudio } from "./pkg/audio_preprocessor.js";
 
+// The Spectral model's frames of an upload file, made by the module that also
+// generates in this browser; loaded only when asked for.
+async function spectralFrames(pcm, fftSize) {
+  const song = await import("./pkg-song/song_wasm.js");
+  await song.default();
+  return new Blob([song.spectral_frames(new Uint8Array(await pcm.arrayBuffer()), fftSize)]);
+}
+
 // Frames converted at a time.
 const PIECE = 1 << 20;
 
@@ -21,6 +29,7 @@ function pcmFile({ planar, rate, channels }) {
 
 async function answer(data) {
   if (data.digest) return sha256Hex(data.digest);
+  if (data.frames) return spectralFrames(data.frames, data.fft);
   if (data.planar) {
     const file = pcmFile(data);
     return { payload: file, sha256: await sha256Hex(file) };
