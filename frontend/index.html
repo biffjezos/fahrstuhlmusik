@@ -116,6 +116,7 @@
 <div class="form-grid">
 <div><label class="field-label" for="transformerEpochs">Epochs</label><input id="transformerEpochs" class="form-control dark-input" required type="number" min="1" max="100" value="1" data-save></div>
 <div><label class="field-label" for="checkpointEvery">Save a checkpoint every N steps</label><input id="checkpointEvery" class="form-control dark-input" required type="number" min="1" max="100000" value="200" data-save></div>
+<div><label class="field-label" for="idleStopMinutes">Stop if no connection for N minutes (0 = keep training)</label><input id="idleStopMinutes" class="form-control dark-input" required type="number" min="0" max="4294967295" step="1" value="0" data-save></div>
 </div>
 <p id="machineStatus" class="panel-description"></p>
 <div class="button-row">

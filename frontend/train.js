@@ -19,7 +19,7 @@ const RESUMABLE = ["interrupted", "failed", "cancelled"];
 const trainer = () => window.Trainers.selected().id;
 const nameField = () => (trainer() === "spectral" ? "spectralModelId" : "transformerModelId");
 // The settings a running job takes; the learning rate is the Transformer's.
-const liveFields = (type) => ["transformerEpochs", "checkpointEvery", ...(type === "transformer" ? ["transformerLearningRate"] : [])];
+const liveFields = (type) => ["transformerEpochs", "checkpointEvery", "idleStopMinutes", ...(type === "transformer" ? ["transformerLearningRate"] : [])];
 // The dimensions of a new model, by the names the server takes.
 const SHAPE_FIELDS = window.Trainers.list.find((entry) => entry.id === "transformer").shape;
 
@@ -46,6 +46,7 @@ let latest = null;
 const settings = (type) => ({
   epochs: Number($("transformerEpochs").value),
   checkpoint_every: Number($("checkpointEvery").value),
+  idle_stop_minutes: Number($("idleStopMinutes").value),
   ...(type === "transformer" ? { learning_rate: Number($("transformerLearningRate").value) } : {}),
 });
 
@@ -71,6 +72,7 @@ function showButtons(checkpoint) {
 function detail(current) {
   if (current.state === "preparing") return ` · preparing ${current.items_done ?? 0}/${current.items_total ?? "?"} files`;
   if (current.error) return ` · ${current.error}`;
+  if (current.reason) return ` · ${current.reason}; press Resume training`;
   if (current.state === "paused") return " · waiting while audio is generated on its device";
   if (current.state === "interrupted") return " · the server restarted; press Resume training";
   const parts = [];

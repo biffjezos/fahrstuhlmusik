@@ -16,8 +16,8 @@ use hmmly_auth_core::{
 use hmmly_ml_server::{Authenticator, Principal, PrincipalKind, MAX_TOKEN_BYTES};
 use std::{
     net::{IpAddr, SocketAddr},
-    sync::Arc,
-    time::Duration,
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
 };
 
 // Every token the server starts with has to fit in a request.
@@ -40,23 +40,57 @@ const WRONG_TOKENS: Limit = Limit {
     window: Duration::from_secs(5 * 60),
 };
 
+/// When a client that holds the token was last heard from.
+#[derive(Clone)]
+pub(crate) struct Seen(Arc<Mutex<Instant>>);
+
+impl Default for Seen {
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new(Instant::now())))
+    }
+}
+
+impl Seen {
+    fn now(&self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+    }
+
+    /// How long no request with the token has arrived.
+    pub(crate) fn idle(&self) -> Duration {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .elapsed()
+    }
+}
+
 /// The server token. The server never runs without authentication.
-pub(crate) struct ServerToken(StaticToken);
+pub(crate) struct ServerToken(StaticToken, Seen);
 
 impl ServerToken {
     pub(crate) fn new(value: Option<String>) -> Result<Self> {
         StaticToken::new(value, &PUBLISHED_API_TOKENS)
-            .map(Self)
+            .map(|token| Self(token, Seen::default()))
             .map_err(|_| anyhow!("API_TOKEN must be a secret of your own with at least {MIN_STATIC_TOKEN_CHARS} characters, without spaces."))
+    }
+}
+
+impl ServerToken {
+    /// Told of every request that carries the token.
+    pub(crate) fn seen(&self) -> Seen {
+        self.1.clone()
     }
 }
 
 #[async_trait]
 impl Authenticator for ServerToken {
     async fn authenticate(&self, bearer: &str) -> Option<Principal> {
-        self.0.matches(bearer).then(|| Principal {
-            subject: SUBJECT.to_owned(),
-            kind: PrincipalKind::User,
+        self.0.matches(bearer).then(|| {
+            self.1.now();
+            Principal {
+                subject: SUBJECT.to_owned(),
+                kind: PrincipalKind::User,
+            }
         })
     }
 }

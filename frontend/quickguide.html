@@ -36,7 +36,8 @@
       <li>On <strong>Recordings</strong>, add your files (MP3, AAC, M4A, WAV, FLAC, OGG, MP4 or M4V) and confirm you have permission to train on them. The browser processes and keeps them; no server is needed, and a video is not uploaded, only its audio.</li>
       <li>On <strong>Train</strong>, name the model, pick a size the server says fits, and set epochs and learning rate.</li>
       <li>Press <strong>Train</strong>. The app uploads the recordings, creates the model if needed and starts the job.</li>
-      <li>Epochs, learning rate and the checkpoint interval can be changed while the job runs.</li>
+      <li>Epochs, learning rate, the checkpoint interval and <strong>Stop if no connection</strong> can be changed while the job runs.</li>
+      <li>Closing the page does not stop training. With <strong>Stop if no connection for N minutes</strong> above 0, the server stops the job once it heard nothing from the page for that long; <strong>Resume training</strong> goes on.</li>
       <li>When the job is <strong>completed</strong>, press <strong>Download trained model</strong>.</li>
     </ol>
     <p class="small-muted">The dataset needs at least three independent artist or audio groups. Filenames like <code>Artist - Track.ext</code> are read for the artist. Under <strong>Advanced</strong> on Recordings you can edit the manifest: provenance, rights, artist IDs and splits.</p>
