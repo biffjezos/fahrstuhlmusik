@@ -95,8 +95,28 @@ function showTrainer() {
   buttons();
 }
 
+// The server's and this browser's. Of two with one name the server's is meant,
+// unless only the browser's is trained.
+function listedModels() {
+  const all = new Map(models.map((model) => [model.model_id, model]));
+  for (const own of ownModels) {
+    const held = all.get(own.model_id);
+    if (!held || (own.trained && !held.trained)) all.set(own.model_id, own);
+  }
+  return [...all.values()];
+}
+
+// The server keeps its copy of a name, so this browser's cannot be sent to it.
+async function toServer(model) {
+  const meant = listedModels().find((entry) => entry.model_id === model);
+  if (meant?.file && models.some((entry) => entry.model_id === model)) {
+    throw new Error(`The server has an untrained model ${model}, so your trained one cannot be sent. Generate on This browser, or delete the server's copy once nothing is training it.`);
+  }
+  await kept.onServer(model, "generate");
+}
+
 function showModels() {
-  const listed = [...models, ...ownModels.filter((own) => !models.some((model) => model.model_id === own.model_id))];
+  const listed = listedModels();
   // Both types are listed: the model chosen says which one is at work.
   const own = listed.filter((model) => model.type === "transformer" || model.trained);
   const options = own.map((model) =>
@@ -124,7 +144,7 @@ for (const id of ["generateModel", "generateSeconds", "generateTemperature"]) {
 }
 $("generateContinuous").addEventListener("change", showTrainer);
 $("generateModel").addEventListener("change", () => {
-  if (!followModel([...models, ...ownModels])) showFit();
+  if (!followModel(listedModels())) showFit();
 });
 on("cardschanged", showFit);
 on("placeschanged", (step) => {
@@ -302,7 +322,7 @@ async function generateSong(model, seconds, temperature) {
   try {
     await newSong();
     const seed = $("generateSeed").value.trim();
-    await kept.onServer(model, "generate");
+    await toServer(model);
     const { backend, cards: [card] } = chosen("generate");
     const started = await api("/models/transformer/generate", { method: "POST", json: {
       model_id: model, backend, card, seconds: continuous ? 0 : seconds, temperature, ...(seed ? { seed: Number(seed) } : {}),
@@ -319,10 +339,10 @@ async function generateSong(model, seconds, temperature) {
   }
 }
 
-// The model to make a song from here, the one the list shows: the server's if
-// it has that name, else the one kept here.
+// The model to make a song from here, the one the list shows.
 async function localModel(model) {
-  const own = models.some((listed) => listed.model_id === model) ? null : await kept.localModel(model);
+  const meant = listedModels().find((listed) => listed.model_id === model);
+  const own = !meant || meant.file ? await kept.localModel(model) : null;
   const bytes = await (own?.file ?? await modelBlob(model, { server: modelServer() })).arrayBuffer();
   return { bytes, name: model };
 }
@@ -394,7 +414,7 @@ function showFile(blob, seconds, began) {
 }
 
 async function fromServer(model, seconds, temperature) {
-  await kept.onServer(model, "generate");
+  await toServer(model);
   const { backend, cards: [card] } = chosen("generate");
   return blobRequest("/generate", { server: "generate", method: "POST", json: { model_id: model, backend, card, seconds, temperature } });
 }

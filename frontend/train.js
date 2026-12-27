@@ -40,6 +40,7 @@ let givenUp = false;
 // A job asked for whose answer was lost, until the server says whether it has it.
 let unconfirmed = null;
 let lastCheckpoint = null;
+let checkpoints = 0;
 // The last report of the job followed; its values outlive the final status.
 let latest = null;
 
@@ -86,11 +87,9 @@ async function downloadDueCheckpoint(current) {
   lastCheckpoint = `${current.job_id}:${step}`;
   // The server has stored the model with this checkpoint.
   emit("modelschanged");
+  checkpoints += 1;
   const every = Number($("downloadEvery").value);
-  // The first checkpoint at or past each multiple of `every` steps, once.
-  const due = every > 0 ? `${current.job_id}:${Math.floor(step / every)}` : null;
-  if (due && step >= every && localStorage.getItem("downloadedSteps") !== due) {
-    localStorage.setItem("downloadedSteps", due);
+  if (every > 0 && checkpoints % every === 0) {
     save(await blobRequest(checkpointPath(current)), `${current.model_id}-${current.job_id}-step${step}.safetensors`);
   }
 }
