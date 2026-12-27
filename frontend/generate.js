@@ -61,6 +61,10 @@ function buttons() {
   $("generateStop").disabled = !(transformer ? running : spectralBusy && stopHere);
   $("generateSave").disabled = transformer ? !segments.length : !spectralAudio;
   $("generateKeep").disabled = $("generateSave").disabled;
+  // A file has its own player; a song made in pieces is played from here.
+  $("generatePlay").hidden = !transformer;
+  $("generatePlay").disabled = !segments.length;
+  $("generatePlay").textContent = audio?.state === "running" ? "Pause" : "Play";
 }
 
 // Length and temperature are kept per trainer.
@@ -183,8 +187,13 @@ async function newSong() {
   buttons();
   $("transformerGenerateMetrics").replaceChildren();
   await audio?.close();
-  // Opened on the click, so that the browser allows sound.
+  newAudio();
+}
+
+// Silent until Play: the pieces are lined up as they come.
+function newAudio() {
   audio = new AudioContext({ sampleRate: 48000 });
+  audio.suspend();
   playAt = 0;
 }
 
@@ -241,14 +250,6 @@ async function findSong() {
   // A continuous song keeps only what was not yet heard.
   fetched = continuous ? Math.max(0, report.segments - LEAD_SECONDS) : 0;
   buttons();
-  // A browser plays nothing until the page is clicked; a click on Stop is not
-  // a wish to hear it.
-  const hear = (event) => {
-    if (event.target === $("generateStop")) return;
-    document.removeEventListener("click", hear);
-    if (audio.state === "suspended") audio.resume();
-  };
-  document.addEventListener("click", hear);
   await follow(job);
 }
 
@@ -334,7 +335,7 @@ async function generateHere(model, seconds, temperature) {
   }
 }
 
-async function showFile(blob, seconds, began) {
+function showFile(blob, seconds, began) {
   spectralAudio = blob;
   const took = (performance.now() - began) / 1000;
   URL.revokeObjectURL($("player").src);
@@ -345,8 +346,6 @@ async function showFile(blob, seconds, began) {
     ["SPEED", `${number(seconds / Math.max(took, 0.001), 1)} × real time`],
   ]);
   status("spectralGenerateStatus", "Audio is ready.");
-  // The browser may refuse to play by itself; the player stays usable.
-  await $("player").play().catch(() => status("spectralGenerateStatus", "Audio is ready. Press play."));
 }
 
 async function fromServer(model, seconds, temperature) {
@@ -379,7 +378,7 @@ async function generateFile(model, seconds, temperature) {
   try {
     const began = performance.now();
     const blob = await (here() ? fromHere : fromServer)(model, seconds, temperature);
-    if (blob) await showFile(blob, seconds, began);
+    if (blob) showFile(blob, seconds, began);
     else status("spectralGenerateStatus", "Stopped.");
   } catch (error) {
     status("spectralGenerateStatus", `Generation failed: ${error.message}`, true);
@@ -400,9 +399,27 @@ $("generate").addEventListener("click", () => {
   return start(model, Number($("generateSeconds").value), Number($("generateTemperature").value));
 });
 
+$("generatePlay").addEventListener("click", async () => {
+  try {
+    // A finished song that was heard to its end starts over.
+    if (!running && audio.currentTime >= playAt) {
+      await audio.close();
+      newAudio();
+      for (const segment of segments) await play(segment);
+    }
+    await (audio.state === "running" ? audio.suspend() : audio.resume());
+  } catch (error) {
+    status("transformerGenerateStatus", `Could not play: ${error.message}`, true);
+  }
+  buttons();
+});
+
 $("generateStop").addEventListener("click", async () => {
   try {
-    if (trainer() === "transformer") await audio?.suspend();
+    if (trainer() === "transformer") {
+      await audio?.suspend();
+      buttons();
+    }
     if (stopHere) return stopHere();
     await api(`/models/transformer/generation-jobs/${job}`, { method: "POST" });
   } catch (error) {
