@@ -174,13 +174,13 @@ async function follow() {
         timer = setTimeout(follow, 5000);
         return report("Asking the server whether the job started…");
       }
-      const { previous } = unconfirmed;
+      const { previous, reason } = unconfirmed;
       unconfirmed = null;
       keep(previous);
       state = null;
       await follow();
       showButtons(latest?.checkpoint_step);
-      return report("The server did not start the job.", true);
+      return report(`The server did not start the job${reason ? `: ${reason}` : "."}`, true);
     }
     if (error.status === 404) {
       // This server does not know the job.
@@ -244,7 +244,8 @@ async function begin(type, modelId, datasetId, resume) {
       await follow();
       throw error;
     }
-    unconfirmed = { previous, misses: 0, stop: givenUp };
+    // An answer of the server itself says why; a lost one does not.
+    unconfirmed = { previous, misses: 0, stop: givenUp, reason: error.status >= 500 ? error.message : "" };
   }
   state = null;
   if (!unconfirmed && givenUp) await request(jobPath(), { method: "POST" });
