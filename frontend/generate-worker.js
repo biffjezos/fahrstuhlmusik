@@ -1,5 +1,5 @@
 // Generates and tokenizes on this computer, off the page's thread.
-import init, { codec_url as codecUrl, generate, generate_spectral as generateSpectral, input_version as inputVersion, model_info as modelInfo, Tokenizer, webgpu_unavailable as webgpuUnavailable } from "./pkg-song/song_wasm.js";
+import init, { codec_url as codecUrl, generate, generate_spectral as generateSpectral, input_version as inputVersion, model_info as modelInfo, new_model as newModel, Tokenizer, webgpu_unavailable as webgpuUnavailable } from "./pkg-song/song_wasm.js";
 
 const CACHE = "encodec";
 
@@ -46,6 +46,11 @@ self.addEventListener("message", async ({ data }) => {
     }
     if (data.describe) {
       self.postMessage({ info: JSON.parse(modelInfo(new Uint8Array(data.describe))) });
+      return;
+    }
+    if (data.create) {
+      const file = newModel(data.create.name, JSON.stringify(data.create.model));
+      self.postMessage({ file }, [file.buffer]);
       return;
     }
     if (data.pcm) await tokens(data);

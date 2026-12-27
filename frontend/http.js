@@ -43,6 +43,15 @@ export async function blobRequest(path, options) {
 }
 
 // The newest file of a model.
+// The server `role` talks to, if one is connected.
+export function connectedTo(role) {
+  try {
+    return connection(role).base;
+  } catch {
+    return null;
+  }
+}
+
 export async function modelBlob(name, options) {
   const path = `/v1/artifacts/${encodeURIComponent(name)}`;
   const { version } = await request(path, options);

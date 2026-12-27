@@ -1,7 +1,9 @@
 //! The server's model routes. None of them knows a model type.
 use crate::{
+    capabilities::{self, Work},
     claims::{self, Claim, Lease},
-    http::{api_error, MAX_BODY_BYTES},
+    compute::{self, Backend},
+    http::{api_error, ApiJson, MAX_BODY_BYTES},
     model_store::{self, Added},
     AppState,
 };
@@ -15,12 +17,16 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use fahrstuhlmusik_song::models::{self, NewModel};
+use hmmly_ml_audio::config::GeneratorConfig;
 use serde::Deserialize;
 use serde_json::json;
+use std::io::Write;
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/models", get(list).post(import))
+        .route("/models/initialize", post(initialize))
         .route("/models/{id}/copy", post(copy))
 }
 
@@ -98,6 +104,55 @@ async fn import(State(s): State<AppState>, body: Body) -> Response {
     match added.await {
         Ok(Added::Stored(id)) => {
             (StatusCode::CREATED, Json(json!({"model_id": id}))).into_response()
+        }
+        Ok(Added::Taken) => taken(),
+        Ok(Added::Busy(claim)) => claims::busy_response(claim),
+        Err(response) => response,
+    }
+}
+
+#[derive(Deserialize)]
+struct InitializeRequest {
+    model_id: String,
+    #[serde(flatten)]
+    model: NewModel,
+    /// What will train it, as the training request names it.
+    backend: Backend,
+    cards: Vec<u32>,
+}
+
+async fn initialize(
+    State(s): State<AppState>,
+    ApiJson(request): ApiJson<InitializeRequest>,
+) -> Response {
+    let chosen = match compute::chosen(compute::offers(), request.backend, &request.cards) {
+        Ok(chosen) => chosen,
+        Err(message) => return compute::invalid(message),
+    };
+    let precision =
+        match compute::new_model_precision(compute::offers(), request.backend, &request.cards) {
+            Ok(precision) => precision,
+            Err(error) => return compute::invalid(format!("{error:#}")),
+        };
+    let store = s.jobs.artifacts();
+    let name = request.model_id.clone();
+    let made = blocking(
+        "MODEL_INITIALIZATION_FAILED",
+        StatusCode::BAD_REQUEST,
+        move || {
+            if let NewModel::Transformer { shape, .. } = &request.model {
+                let config = GeneratorConfig::new(*shape, precision);
+                capabilities::check_fits_all(&chosen, &config, Work::Train)?;
+            }
+            let bytes = models::new_file(&request.model_id, &request.model, precision)?;
+            model_store::create(store.as_ref(), &request.model_id, |sink| {
+                Ok(sink.write_all(&bytes)?)
+            })
+        },
+    );
+    match made.await {
+        Ok(Added::Stored(_)) => {
+            (StatusCode::CREATED, Json(json!({"model_id": name}))).into_response()
         }
         Ok(Added::Taken) => taken(),
         Ok(Added::Busy(claim)) => claims::busy_response(claim),

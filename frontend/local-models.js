@@ -1,8 +1,9 @@
 // The model files this browser keeps: loaded without a server, used here, and
 // sent to a server when it is to work with one.
-import { describeModel } from "./browser-song.js?v=dev";
-import { request } from "./http.js?v=dev";
+import { describeModel, newModelFile } from "./browser-song.js?v=dev";
+import { connectedTo, modelBlob, request, save } from "./http.js?v=dev";
 import { emit } from "./ui.js?v=dev";
+import { chosen } from "./cards.js?v=dev";
 
 const DATABASE = "fahrstuhlmusik-models";
 const STORE = "models";
@@ -68,4 +69,37 @@ export async function onServer(name, server) {
   if (!kept) return;
   await request("/models", { server, method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: kept.file });
   emit("modelschanged");
+}
+
+// The model `name` of `type`: the one that exists, or a new one as `describe()`
+// says, made on the training server if one is connected and else here.
+export async function ensureModel(name, type, describe) {
+  const connected = connectedTo("train");
+  let found;
+  if (connected) {
+    await onServer(name, "train");
+    found = (await request("/models", { server: "train" })).find((model) => model.model_id === name);
+  } else {
+    found = await localModel(name);
+  }
+  if (found && found.type !== type) throw new Error(`"${name}" is a ${found.type} model. Choose another name.`);
+  const file = () => (connected ? modelBlob(name, { server: "train" }) : found.file);
+  if (found) return { created: false, file };
+  const model = { type, ...describe() };
+  if (connected) {
+    await request("/models/initialize", { server: "train", method: "POST", json: { model_id: name, ...model, ...chosen("train") } });
+    emit("modelschanged");
+    return { created: true, file };
+  }
+  const made = new Blob([await newModelFile(name, model)]);
+  const { problem } = await keepModel(made, () => false);
+  return { created: true, file: () => made, problem };
+}
+
+// The same, saved as a file; returns what to tell the user.
+export async function saveModel(name, type, describe) {
+  const { created, file, problem } = await ensureModel(name, type, describe);
+  save(await file(), `${name}.safetensors`);
+  const done = created ? `Model ${name} created and saved to a file.` : `Model ${name} already exists; saved it to a file.`;
+  return problem ? `${done} The browser could not keep it: ${problem}` : done;
 }

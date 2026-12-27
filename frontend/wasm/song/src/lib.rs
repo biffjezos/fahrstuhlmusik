@@ -62,6 +62,15 @@ pub fn model_info(model: Vec<u8>) -> Result<String, JsError> {
     serde_json::to_string(&info).map_err(error)
 }
 
+/// The file of a new model, described as the server's initialize route takes
+/// it. Without a server's device it is made in full precision.
+#[wasm_bindgen]
+pub fn new_model(name: &str, model: &str) -> Result<Vec<u8>, JsError> {
+    let model = serde_json::from_str(model).map_err(error)?;
+    fahrstuhlmusik_song::models::new_file(name, &model, hmmly_ml_audio::config::Precision::Float32)
+        .map_err(error)
+}
+
 /// How audio reaches the encoder; the server takes only tokens of its own.
 #[wasm_bindgen]
 pub fn input_version() -> String {

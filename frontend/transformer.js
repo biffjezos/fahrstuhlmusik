@@ -1,7 +1,7 @@
 // Transformer training: what the server's machine can train, one button from
 // recordings to a running job, and the job's progress.
-import { onServer } from "./local-models.js?v=dev";
-import { blobRequest, modelBlob, request, save } from "./http.js?v=dev";
+import { ensureModel, saveModel } from "./local-models.js?v=dev";
+import { blobRequest, request, save } from "./http.js?v=dev";
 import { $, emit, invalid, on, status } from "./ui.js?v=dev";
 import { ensureDataset } from "./datasets.js?v=dev";
 import { cardsMissing, chosen, warnFit } from "./cards.js?v=dev";
@@ -179,20 +179,13 @@ async function begin(modelId, datasetId, resume) {
   await follow();
 }
 
-async function ensureModel(modelId) {
-  await onServer(modelId, "train");
-  const models = await request("/models");
-  const existing = models.find((model) => model.model_id === modelId);
-  if (existing && existing.type !== "transformer") throw new Error(`"${modelId}" is a ${existing.type} model. Choose another name.`);
-  if (existing) return false;
+// What a new model of this name would be, from the fields.
+function newModel() {
   if (!valid(Object.values(SHAPE_FIELDS))) throw new Error("Enter the size of the new model.");
-  report(`Creating model ${modelId}…`);
-  await request("/models/transformer/initialize", { method: "POST", json: {
-    model_id: modelId, seed: Number($("transformerSeed").value), ...chosen("train"),
+  return {
+    seed: Number($("transformerSeed").value),
     shape: Object.fromEntries(Object.entries(SHAPE_FIELDS).map(([key, id]) => [key, Number($(id).value)])),
-  } });
-  emit("modelschanged");
-  return true;
+  };
 }
 
 // Said as soon as the model and the cards are chosen, not only at the start.
@@ -229,7 +222,7 @@ $("startTraining").addEventListener("click", () => {
     const modelId = $("transformerModelId").value.trim();
     report("Checking the recordings…");
     const datasetId = await ensureDataset(report);
-    await ensureModel(modelId);
+    await ensureModel(modelId, "transformer", newModel);
     report("Starting the job…");
     await begin(modelId, datasetId, false);
   });
@@ -238,12 +231,7 @@ $("startTraining").addEventListener("click", () => {
 // A file of the model before any training.
 $("createModel").addEventListener("click", () => {
   if (!valid(["transformerModelId", "transformerSeed"])) return report("Correct the marked values first.", true);
-  return starter(async () => {
-    const modelId = $("transformerModelId").value.trim();
-    const created = await ensureModel(modelId);
-    save(await modelBlob(modelId), `${modelId}.safetensors`);
-    report(created ? `Model ${modelId} created and saved to a file.` : `Model ${modelId} already exists; saved it to a file.`);
-  });
+  return starter(async () => report(await saveModel($("transformerModelId").value.trim(), "transformer", newModel)));
 });
 
 $("resumeTraining").addEventListener("click", () => {

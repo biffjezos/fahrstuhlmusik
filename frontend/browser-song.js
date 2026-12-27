@@ -17,9 +17,8 @@ export function webgpuUnavailable() {
   });
 }
 
-// What a model file says about itself, read here without a server.
-export async function describeModel(file) {
-  const bytes = await file.arrayBuffer();
+// One question to a worker of its own, answered once.
+function ask(message, transfer) {
   return new Promise((resolve, reject) => {
     const worker = spawn();
     const end = (settle, value) => {
@@ -27,9 +26,20 @@ export async function describeModel(file) {
       settle(value);
     };
     worker.addEventListener("error", (event) => end(reject, new Error(failed(event))));
-    worker.addEventListener("message", ({ data }) => (data.error ? end(reject, new Error(data.error)) : end(resolve, data.info)));
-    worker.postMessage({ describe: bytes }, [bytes]);
+    worker.addEventListener("message", ({ data }) => (data.error ? end(reject, new Error(data.error)) : end(resolve, data)));
+    worker.postMessage(message, transfer);
   });
+}
+
+// What a model file says about itself, read here without a server.
+export async function describeModel(file) {
+  const bytes = await file.arrayBuffer();
+  return (await ask({ describe: bytes }, [bytes])).info;
+}
+
+// The file of a new model, made here without a server.
+export async function newModelFile(name, model) {
+  return (await ask({ create: { name, model } })).file;
 }
 
 // Makes token files on `backend`, one recording at a time, in a worker that

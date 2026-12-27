@@ -2,10 +2,11 @@
 //! a browser that keeps models without one.
 use anyhow::{anyhow, Context, Result};
 use hmmly_ml_audio::{
-    artifact::{self, ModelInfo},
-    spectral::SAMPLE_RATE as SPECTRAL_SAMPLE_RATE,
+    artifact::{self, ModelInfo, MusicTransformer},
+    config::{GeneratorConfig, Precision, Shape},
+    spectral::{Model, Preprocessing, SAMPLE_RATE as SPECTRAL_SAMPLE_RATE},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -23,6 +24,34 @@ pub struct Info {
     pub parameter_count: u64,
     pub trained: bool,
     pub training: Value,
+}
+
+/// A model before any training.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum NewModel {
+    Transformer { shape: Shape, seed: u64 },
+    Spectral { preprocessing: Preprocessing },
+}
+
+/// The file of a new model of either type, made the same way by the server and
+/// by a browser without one.
+///
+/// # Errors
+///
+/// The name or the sizes cannot make a model.
+pub fn new_file(name: &str, model: &NewModel, precision: Precision) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    match model {
+        NewModel::Transformer { shape, seed } => {
+            let config = GeneratorConfig::new(*shape, precision);
+            MusicTransformer::initialize(name, config, *seed)?.save(&mut bytes)?;
+        }
+        NewModel::Spectral { preprocessing } => {
+            Model::new(name, preprocessing.bins()?)?.save(&mut bytes)?;
+        }
+    }
+    Ok(bytes)
 }
 
 /// The one rule for model and job IDs, which become file names and artifact ids.

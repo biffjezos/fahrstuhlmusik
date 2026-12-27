@@ -2,7 +2,7 @@
 // them to the server.
 import init, * as library from "./pkg/audio_preprocessor.js";
 import { browserTokenizer, webgpuUnavailable } from "./browser-song.js?v=dev";
-import { connection, request } from "./http.js?v=dev";
+import { connection, request, connectedTo } from "./http.js?v=dev";
 import { $, button, element, emit, on, status } from "./ui.js?v=dev";
 import { chosen as computeChosen } from "./cards.js?v=dev";
 
@@ -28,22 +28,15 @@ function timeLeft(done, total, from) {
 }
 const factsAt = (item, backend) => (inBrowser(backend) ? item.pcm : item.sent);
 // The server's address; null while none is set.
-function serverBase() {
-  try {
-    return connection().base;
-  } catch {
-    return null;
-  }
-}
 function doneAt(item, backend) {
   if (!backend) return false;
   if (inBrowser(backend)) return !!item.tokens && !!item.pcm;
-  if (!item.sent || item.sent.base !== serverBase()) return false;
+  if (!item.sent || item.sent.base !== connectedTo("train")) return false;
   return item.sent.tokens === true && sentFor(item, backend);
 }
 // Whether the audio this choice sends is on the server.
 function sentFor(item, backend) {
-  if (!item.sent || item.sent.base !== serverBase()) return false;
+  if (!item.sent || item.sent.base !== connectedTo("train")) return false;
   // A container the server cannot read goes decoded at either server choice.
   return item.sent.from === "container" || item.sent.from === (backend === "original" ? "file" : "decoded");
 }
@@ -185,7 +178,7 @@ function discard(gone) {
 // What a server holds is deleted when that server is set; until then it is
 // kept in the list. Browser processing never needs one.
 async function deleteDiscarded() {
-  const base = serverBase();
+  const base = connectedTo("train");
   let failure = null;
   for (const entry of discarded.filter((known) => known.base === base)) {
     try {
@@ -640,7 +633,7 @@ async function processRecordings() {
   const backend = chosen();
   if (!backend) return report("Choose where to process the recordings first.", true);
   if (!inBrowser(backend)) {
-    if (!serverBase()) return report("Connect a server in Settings, or choose to process in this browser.", true);
+    if (!connectedTo("train")) return report("Connect a server in Settings, or choose to process in this browser.", true);
     if (!$("datasetRightsConfirmed").checked) return report("Confirm that you have permission to train on these recordings: processing on the server sends them to it.", true);
   }
   goOn();
