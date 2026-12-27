@@ -367,9 +367,19 @@ $("generateModelFile").addEventListener("change", async (event) => {
 async function generateHere(model, seconds, temperature) {
   continuous = false;
   status("transformerGenerateStatus", "Loading the model and EnCodec…");
+  // Stop also ends the wait for the model, before anything is made.
+  let given = false;
   try {
     await newSong();
+    stopHere = () => {
+      given = true;
+      stopHere = null;
+      status("transformerGenerateStatus", "Stopped.");
+      finished();
+    };
+    buttons();
     const { bytes, name } = await localModel(model);
+    if (given) return;
     const backend = backendOf("generate");
     const seed = Number($("generateSeed").value.trim() || crypto.getRandomValues(new Uint32Array(1))[0]);
     songName = `${name}-${seed}`;
@@ -394,6 +404,8 @@ async function generateHere(model, seconds, temperature) {
     }, (note) => status("transformerGenerateStatus", note));
     buttons();
   } catch (error) {
+    if (given) return;
+    stopHere = null;
     status("transformerGenerateStatus", `Generation failed: ${error.message}`, true);
     finished();
   }
@@ -486,6 +498,8 @@ $("generateStop").addEventListener("click", async () => {
       buttons();
     }
     if (stopHere) return stopHere();
+    // A song made here has no job on a server.
+    if (!job) return;
     await api(`/models/transformer/generation-jobs/${job}`, { method: "POST" });
   } catch (error) {
     status("transformerGenerateStatus", error.message, true);
