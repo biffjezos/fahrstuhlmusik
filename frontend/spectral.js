@@ -6,6 +6,7 @@ import { getSettings } from "./settings.js?v=dev";
 import { cardsMissing, chosen } from "./cards.js?v=dev";
 import { onServer, saveModel } from "./local-models.js?v=dev";
 import { recordingFiles } from "./datasets.js?v=dev";
+import { decodeRecording } from "./recording-decode.js?v=dev";
 
 // A long recording contributes at most this many frames, spread over its length.
 const MAX_FRAMES_PER_FILE = 4000;
@@ -13,11 +14,8 @@ let wasm = null;
 let training = false;
 
 async function spectralFrames(file, context, { sampleRate, fftSize }) {
-  const decoded = await context.decodeAudioData(await file.arrayBuffer());
-  const planar = new Float32Array(decoded.length * decoded.numberOfChannels);
-  for (let c = 0; c < decoded.numberOfChannels; c++) planar.set(decoded.getChannelData(c), c * decoded.length);
-  // The context resamples while decoding; the library takes the step down.
-  return spectralInput(planar, decoded.numberOfChannels, context.sampleRate, sampleRate, fftSize, fftSize / 4, MAX_FRAMES_PER_FILE);
+  const { planar, rate, channels } = await decodeRecording(context, file);
+  return spectralInput(planar, channels, rate, sampleRate, fftSize, fftSize / 4, MAX_FRAMES_PER_FILE);
 }
 
 // All recordings' frames in one array.

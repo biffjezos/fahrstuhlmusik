@@ -35,20 +35,43 @@ pub fn pcm_piece(planar: &[f32], channels: usize) -> Result<Vec<u8>, JsError> {
     pcm::interleave(&split(planar, channels)?).map_err(error)
 }
 
-/// Why the server's decoder cannot read this file; nothing if it can.
+fn open(file: Vec<u8>) -> Result<Decoder, JsError> {
+    Decoder::from_reader(std::io::Cursor::new(file), None).map_err(error)
+}
+
+/// Whether the server's decoder reads this file; the reason if it does not.
+/// Only the start of the file is looked at.
 #[wasm_bindgen]
-pub fn unreadable_reason(file: Vec<u8>) -> Option<String> {
-    let mut decoder = match Decoder::from_reader(std::io::Cursor::new(file), None) {
-        Ok(decoder) => decoder,
-        Err(cause) => return Some(cause.to_string()),
-    };
-    loop {
-        match decoder.next_chunk() {
-            Ok(Some(_)) => {}
-            Ok(None) => return None,
-            Err(cause) => return Some(cause.to_string()),
+pub fn check_readable(file: Vec<u8>) -> Result<(), JsError> {
+    open(file).map(drop)
+}
+
+/// A file's audio, the channels one after the other.
+#[wasm_bindgen(getter_with_clone)]
+pub struct Audio {
+    pub sample_rate: u32,
+    pub channels: usize,
+    pub planar: Vec<f32>,
+}
+
+/// The audio of a WAV, FLAC, MP3, Ogg Vorbis or AAC file, at its own rate.
+#[wasm_bindgen]
+pub fn decode_audio(file: Vec<u8>) -> Result<Audio, JsError> {
+    let mut decoder = open(file)?;
+    let channels = decoder.channels();
+    let mut split = vec![Vec::new(); channels];
+    while let Some(chunk) = decoder.next_chunk().map_err(error)? {
+        for frame in chunk.chunks_exact(channels) {
+            for (channel, sample) in split.iter_mut().zip(frame) {
+                channel.push(*sample);
+            }
         }
     }
+    Ok(Audio {
+        sample_rate: decoder.sample_rate(),
+        channels,
+        planar: split.concat(),
+    })
 }
 
 /// SHA-256 of a file read piece by piece, in hex.

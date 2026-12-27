@@ -1,7 +1,7 @@
 // The heavy work on a recording, off the page's thread. One worker does one
 // piece of work, so that its memory goes with it.
 import { sha256Hex } from "./digest.js?v=dev";
-import init, { pcm_header as pcmHeader, pcm_piece as pcmPiece, unreadable_reason as unreadableReason } from "./pkg/audio_preprocessor.js";
+import init, { pcm_header as pcmHeader, pcm_piece as pcmPiece, check_readable as checkReadable, decode_audio as decodeAudio } from "./pkg/audio_preprocessor.js";
 
 // Frames converted at a time.
 const PIECE = 1 << 20;
@@ -25,13 +25,18 @@ async function answer(data) {
     const file = pcmFile(data);
     return { payload: file, sha256: await sha256Hex(file) };
   }
-  return unreadableReason(new Uint8Array(await data.file.arrayBuffer())) ?? null;
+  const file = new Uint8Array(await (data.decode || data.readable).arrayBuffer());
+  // Both throw with the reason if the file cannot be read.
+  if (data.readable) return checkReadable(file);
+  const audio = decodeAudio(file);
+  return { planar: audio.planar, rate: audio.sample_rate, channels: audio.channels };
 }
 
 self.addEventListener("message", async ({ data }) => {
   try {
     await init();
-    self.postMessage({ result: await answer(data) });
+    const result = await answer(data);
+    self.postMessage({ result }, result?.planar ? [result.planar.buffer] : []);
   } catch (error) {
     self.postMessage({ error: String(error.message ?? error) });
   }

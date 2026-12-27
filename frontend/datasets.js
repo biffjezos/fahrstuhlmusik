@@ -5,6 +5,7 @@ import { browserTokenizer, detect } from "./browser-song.js?v=dev";
 import { connection, request, connectedTo, save } from "./http.js?v=dev";
 import { readLibrary, writeLibrary } from "./recording-library.js?v=dev";
 import { $, button, element, emit, on, status } from "./ui.js?v=dev";
+import { decodeRecording, inBackground, serverReads } from "./recording-decode.js?v=dev";
 import { chosen as computeChosen } from "./cards.js?v=dev";
 
 const DATABASE = "fahrstuhlmusik-dataset-workspace";
@@ -41,7 +42,7 @@ function doneAt(item, backend) {
 // Whether the audio this choice sends is on the server.
 function sentFor(item, backend) {
   if (!item.sent || item.sent.base !== connectedTo("train")) return false;
-  // A container the server cannot read goes decoded at either server choice.
+  // A file the server cannot read ("container") goes decoded at either server choice.
   return item.sent.from === "container" || item.sent.from === (backend === "original" ? "file" : "decoded");
 }
 const chosen = () => $("datasetTokenizer").value;
@@ -348,40 +349,6 @@ function safeItemId(filename, index) {
   const slug = stem.normalize("NFKD").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
   return `${slug || "audio"}-${index + 1}`;
 }
-// One piece of work in a worker of its own, so that the page stays responsive.
-function inBackground(message, moved = []) {
-  const background = new Worker("./recordings-worker.js?v=dev", { type: "module" });
-  return new Promise((resolve, reject) => {
-    background.onerror = (event) => reject(new Error(event.message || "the browser could not start the worker"));
-    background.onmessage = ({ data }) => (data.error ? reject(new Error(data.error)) : resolve(data.result));
-    background.postMessage(message, moved);
-  }).finally(() => background.terminate());
-}
-
-// The samples are copied in pieces, so that the page answers in between.
-const COPY_SAMPLES = 1 << 22;
-
-async function pcmFromAudioBuffer(buffer) {
-  const planar = new Float32Array(buffer.length * buffer.numberOfChannels);
-  for (let c = 0; c < buffer.numberOfChannels; c++) {
-    const channel = buffer.getChannelData(c);
-    for (let at = 0; at < buffer.length; at += COPY_SAMPLES) {
-      planar.set(channel.subarray(at, at + COPY_SAMPLES), c * buffer.length + at);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-  }
-  return inBackground({ planar, rate: buffer.sampleRate, channels: buffer.numberOfChannels }, [planar.buffer]);
-}
-
-// Why a file the browser failed on cannot be read.
-async function whyUnreadable(item, error) {
-  const said = error.message || "no reason given";
-  if (error.name !== "EncodingError") return said;
-  const found = await inBackground({ file: item.sourceFile }).then(
-    (reason) => reason ?? "its contents can be read otherwise", (cause) => cause.message);
-  return `the browser cannot decode this file (${said}); ${found}.`;
-}
-
 // Keeps each artist in one split. With fewer than three artists everything is
 // for training and false is returned: the recordings can still be uploaded.
 function assignInitialSplits(entries, seed) {
@@ -457,7 +424,7 @@ async function read(backend) {
         // Sent before and not tokenized yet: the server has it.
         if (!inBrowser(backend) && sentFor(item, backend)) continue;
         // A file the server reads itself is not decoded here.
-        if (backend === "original" && !await isContainer(item.sourceFile)) {
+        if (backend === "original" && await serverReads(item.sourceFile)) {
           readingNow = `Checking ${name}…`;
           report(readingNow);
           originals.push({ id: item.item_id, name: item.original_filename, blob: item.sourceFile, sha256: await inBackground({ digest: item.sourceFile }) });
@@ -481,7 +448,7 @@ async function read(backend) {
         if (stop.signal.aborted || !items.includes(item)) continue;
         // The server or the connection failing is not this file's fault.
         if (error.server) throw error;
-        await fail(item, await whyUnreadable(item, error));
+        await fail(item, error.message || "no reason given");
       } finally {
         if (item.state === "READING" || item.state === "UPLOADING") item.state = "ADDED";
       }
@@ -558,25 +525,20 @@ async function fail(item, reason) {
   await persistItem(item);
 }
 
-// MP4 and M4A files, which the server cannot decode.
-async function isContainer(file) {
-  return await file.slice(4, 8).text() === "ftyp";
-}
-
 async function decode(context, item, name) {
   readingNow = `Processing ${name} · decoding…`;
   report(readingNow);
   item.state = "READING";
   renderFiles();
-  const decoded = await context.decodeAudioData(await item.sourceFile.arrayBuffer());
-  const { payload, sha256 } = await pcmFromAudioBuffer(decoded);
+  const audio = await decodeRecording(context, item.sourceFile);
+  const frames = audio.planar.length / audio.channels;
   const facts = {
-    audio_sha256: sha256,
-    duration_ms: Math.max(1, Math.round(decoded.duration * 1000)),
-    sample_rate: decoded.sampleRate,
-    channels: Math.min(2, decoded.numberOfChannels),
+    duration_ms: Math.max(1, Math.round(frames / audio.rate * 1000)),
+    sample_rate: audio.rate,
+    channels: Math.min(2, audio.channels),
   };
-  return { payload, sha256, facts };
+  const { payload, sha256 } = await inBackground(audio, [audio.planar.buffer]);
+  return { payload, sha256, facts: { audio_sha256: sha256, ...facts } };
 }
 
 // Puts the recordings' splits in place once all their facts are known.

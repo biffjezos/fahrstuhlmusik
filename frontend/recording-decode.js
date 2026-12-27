@@ -1,0 +1,48 @@
+// The one way a recording is decoded in this browser, for every format and every
+// model: by the decoder the server also has, in a worker. The browser's own
+// decoder is used only for what that one refuses (HE-AAC, Opus, more than two
+// channels).
+
+// One piece of work in a worker of its own, so that the page stays responsive.
+export function inBackground(message, moved = []) {
+  const background = new Worker("./recordings-worker.js?v=dev", { type: "module" });
+  return new Promise((resolve, reject) => {
+    background.onerror = (event) => reject(new Error(event.message || "the browser could not start the worker"));
+    background.onmessage = ({ data }) => (data.error ? reject(new Error(data.error)) : resolve(data.result));
+    background.postMessage(message, moved);
+  }).finally(() => background.terminate());
+}
+
+// Whether the server can read the file itself.
+export const serverReads = (file) => inBackground({ readable: file }).then(() => true, () => false);
+
+// The samples are copied in pieces, so that the page answers in between.
+const COPY_SAMPLES = 1 << 22;
+
+async function browserDecode(context, file) {
+  const buffer = await context.decodeAudioData(await file.arrayBuffer());
+  const planar = new Float32Array(buffer.length * buffer.numberOfChannels);
+  for (let c = 0; c < buffer.numberOfChannels; c++) {
+    const channel = buffer.getChannelData(c);
+    for (let at = 0; at < buffer.length; at += COPY_SAMPLES) {
+      planar.set(channel.subarray(at, at + COPY_SAMPLES), c * buffer.length + at);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  }
+  return { planar, rate: buffer.sampleRate, channels: buffer.numberOfChannels };
+}
+
+// The audio of a file: the channels one after the other, their rate and number.
+export async function decodeRecording(context, file) {
+  let reason;
+  try {
+    return await inBackground({ decode: file });
+  } catch (error) {
+    reason = error.message;
+  }
+  try {
+    return await browserDecode(context, file);
+  } catch (error) {
+    throw new Error(`This file cannot be decoded: ${reason}; the browser: ${error.message || "no reason given"}.`);
+  }
+}
