@@ -38,16 +38,7 @@ pub fn frames_of_pcm(
         |values: &[f32]| -> Vec<u8> { values.iter().flat_map(|v| v.to_le_bytes()).collect() };
     let mut read = 0usize;
     while let Some(piece) = reader.next_chunk()? {
-        let split: Vec<Vec<f32>> = (0..channels)
-            .map(|channel| {
-                piece
-                    .iter()
-                    .skip(channel)
-                    .step_by(channels)
-                    .copied()
-                    .collect()
-            })
-            .collect();
+        let split = crate::split_channels(&piece, channels);
         let slices: Vec<&[f32]> = split.iter().map(Vec::as_slice).collect();
         write(&bytes(&frames.push(&slices)?.values))?;
         read += piece.len() / channels;

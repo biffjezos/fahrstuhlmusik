@@ -9,13 +9,12 @@ use crate::{
     capabilities::{self, Work},
     claims::{self, Claim, Lease},
     compute::{self, Backend, Device},
+    files::replace,
     http::{api_error, cancel_job, file_response, invalid_id, job_not_found, job_status, ApiJson},
     jobs::{new_id, Kind, Run},
     model_store,
     model_store::safe_id,
-    training,
-    training::replace,
-    AppState,
+    training, AppState,
 };
 use anyhow::{anyhow, Context, Result};
 use axum::{

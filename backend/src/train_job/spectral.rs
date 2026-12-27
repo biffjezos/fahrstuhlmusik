@@ -29,20 +29,23 @@ struct Batch {
     frames: u64,
 }
 
-/// Each recording in batches of about `size` frames, none smaller.
+/// Each recording in batches of at most `size` frames, none of a single one.
+/// Where `size` is 2 and a recording's frames are odd in number, its last batch
+/// takes a frame of the one before again.
 fn batches(counts: &[u64], size: u64) -> Vec<Batch> {
     let mut batches = Vec::new();
     for (file, &count) in counts.iter().enumerate() {
-        let parts = (count / size).max(1);
-        let mut start = 0;
+        let parts = count.div_ceil(size).max(1);
+        let mut end = 0;
         for part in 0..parts {
-            let frames = count / parts + u64::from(part < count % parts);
+            let share = count / parts + u64::from(part < count % parts);
+            end += share;
+            let frames = share.max(2);
             batches.push(Batch {
                 file,
-                start,
+                start: end - frames,
                 frames,
             });
-            start += frames;
         }
     }
     batches
@@ -187,11 +190,22 @@ mod tests {
     use super::batches;
 
     #[test]
-    fn batches_cover_every_frame_once_and_are_not_small() {
+    fn batches_cover_every_frame_within_the_chosen_size() {
         let cut: Vec<_> = batches(&[3, 10, 2], 4)
             .iter()
             .map(|b| (b.file, b.start, b.frames))
             .collect();
-        assert_eq!(cut, [(0, 0, 3), (1, 0, 5), (1, 5, 5), (2, 0, 2)]);
+        assert_eq!(cut, [(0, 0, 3), (1, 0, 4), (1, 4, 3), (1, 7, 3), (2, 0, 2)]);
+        for size in 2..9 {
+            for count in 2..40 {
+                let mut covered = 0;
+                for batch in batches(&[count], size) {
+                    assert!((2..=size).contains(&batch.frames), "{count} by {size}");
+                    assert!(batch.start <= covered);
+                    covered = batch.start + batch.frames;
+                }
+                assert_eq!(covered, count);
+            }
+        }
     }
 }

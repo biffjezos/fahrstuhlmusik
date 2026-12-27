@@ -752,7 +752,7 @@ async function sendRecordings(recordings, from) {
 async function onServer(datasetId) {
   try {
     const state = await request(`/datasets/${encodeURIComponent(datasetId)}/status`);
-    return state.missing_count === 0 && state.item_count === items.length;
+    return state.missing_count === 0 && state.item_count === usable().length;
   } catch (error) {
     if (error.status === 404) return false;
     throw error;

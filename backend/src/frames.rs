@@ -2,14 +2,14 @@
 //! is processed, on the server or in the browser, by the same function of
 //! `hmmly-audio`. A file holds one frame after the other, as little-endian
 //! `f32`.
-use crate::{audio_decode::decode_to_pcm, dataset_ingest};
+use crate::{audio_decode::decode_to_pcm, dataset_ingest, files::replace};
 use anyhow::{anyhow, Context, Result};
 use fahrstuhlmusik_song::spectral::{frames_of_pcm, preprocessing};
 use hmmly_dataset::DatasetItem;
 use hmmly_ml_audio::spectral::Preprocessing;
 use std::{
     fs::{self, File},
-    io::{BufReader, BufWriter, Write},
+    io::{BufReader, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -46,16 +46,10 @@ pub(crate) fn dataset_path(
         .join(file(&item.audio_sha256.to_ascii_lowercase()))
 }
 
-/// Writes beside `destination` and moves the result there, so that a reader
-/// finds it whole or not at all.
-fn put(destination: &Path, write: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
-    let parent = destination.parent().context("A file without a folder.")?;
-    fs::create_dir_all(parent)?;
-    let nonce = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let temporary = parent.join(format!(".{}-{nonce}", std::process::id()));
-    let written = write(&temporary).and_then(|()| Ok(fs::rename(&temporary, destination)?));
-    let _ = fs::remove_file(&temporary);
-    written
+fn folder(path: &Path) -> Result<()> {
+    Ok(fs::create_dir_all(
+        path.parent().context("A file without a folder.")?,
+    )?)
 }
 
 /// Make the frames of the stored audio `digest`. `progress` gets the seconds
@@ -73,16 +67,16 @@ pub(crate) fn make(
     fs::create_dir_all(&staging)?;
     let nonce = COUNTER.fetch_add(1, Ordering::Relaxed);
     let decoded = staging.join(format!("frames-{}-{nonce}.pcm", std::process::id()));
-    let result = put(&audio_path(root, fft_size, digest), |temporary| {
+    let destination = audio_path(root, fft_size, digest);
+    folder(&destination)?;
+    let result = replace(&destination, |out| {
         decode_to_pcm(&source, &decoded).context("Cannot decode the recording.")?;
-        let mut out = BufWriter::new(File::create(temporary)?);
         frames_of_pcm(
             BufReader::new(File::open(&decoded)?),
             &preprocessing,
             |bytes| Ok(out.write_all(bytes)?),
             &mut progress,
         )?;
-        out.flush()?;
         // The audio may have been removed meanwhile; then nothing is kept.
         let _guard = dataset_lock.blocking_read();
         dataset_ingest::audio_path(root, digest)?;
@@ -107,8 +101,9 @@ pub(crate) fn adopt(
     if !made.is_file() {
         return Ok(false);
     }
-    put(&destination, |temporary| {
-        fs::copy(&made, temporary)?;
+    folder(&destination)?;
+    replace(&destination, |out| {
+        std::io::copy(&mut File::open(&made)?, out)?;
         Ok(())
     })?;
     Ok(true)
@@ -152,8 +147,7 @@ pub(crate) fn store(
             item.duration_ms
         ));
     }
-    put(
-        &dataset_path(root, dataset_id, fft_size, item),
-        |temporary| Ok(fs::write(temporary, bytes)?),
-    )
+    let destination = dataset_path(root, dataset_id, fft_size, item);
+    folder(&destination)?;
+    replace(&destination, |out| Ok(out.write_all(bytes)?))
 }

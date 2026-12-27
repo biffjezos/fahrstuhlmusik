@@ -7,12 +7,14 @@ mod codec_training_data;
 mod compute;
 mod dataset_ingest;
 mod digest;
+mod files;
 mod frames;
 mod generation;
 mod gpu_check;
 mod model_publish;
 mod model_store;
 mod tokenization;
+mod train_job;
 mod training;
 mod transformer;
 
@@ -78,6 +80,7 @@ fn api(
     let artifacts = models_api::claimed(jobs.artifact_routes(auth.clone())?);
     let routes = Router::new()
         .merge(transformer::routes())
+        .merge(train_job::routes())
         .merge(gpu_check::routes())
         .merge(generation::routes())
         .merge(models_api::routes())
