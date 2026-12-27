@@ -1,21 +1,22 @@
 // What a server computes on: which backend and which of its cards train, and
 // which generate. Nothing is chosen by default, except a server's only usable
 // card.
-import { request, SERVERS, separate } from "./http.js?v=dev";
+import { request } from "./http.js?v=dev";
+import { chosenServer } from "./servers.js?v=dev";
 import { element, emit, on, status } from "./ui.js?v=dev";
 
-// Each server's backends as it lists them; null while they are not known.
-const listed = { train: null, generate: null };
+// Each server's backends as it lists them, by its entry in the list.
+const listed = new Map();
+const backendsFor = (role) => listed.get(chosenServer(role)?.id) || null;
 
-const serverFor = (role) => (role === "generate" && separate() ? "generate" : "train");
 const trainer = () => window.Trainers.selected().id;
 // Only a Transformer step can be shared by several cards, and only CUDA's.
 const several = (role) => role === "train" && trainer() === "transformer";
 const shared = (entry) => entry.backend === "cuda";
-const key = (role) => `cards.${role}.${trainer()}.${sessionStorage.getItem(SERVERS[serverFor(role)].url) || ""}`;
+const key = (role) => `cards.${role}.${trainer()}.${chosenServer(role)?.url || ""}`;
 
 // Every card of every backend. A choice belongs to the backend, number and name.
-const entries = (role) => (listed[serverFor(role)] || []).flatMap((backend) => backend.cards.map((card) => ({
+const entries = (role) => (backendsFor(role) || []).flatMap((backend) => backend.cards.map((card) => ({
   ...card, backend: backend.backend, label: `${backend.name} ${card.card}: ${card.name}`,
 })));
 
@@ -39,7 +40,7 @@ export function chosen(role) {
 }
 
 // True if the server's cards are known and the choice is still to be made.
-export const cardsMissing = (role) => listed[serverFor(role)] !== null && !chosen(role);
+export const cardsMissing = (role) => backendsFor(role) !== null && !chosen(role);
 
 // The newest question of each role; an older answer is dropped.
 const asked = { train: 0, generate: 0 };
@@ -100,7 +101,7 @@ function line(host, role, entry, picked) {
 function show() {
   for (const host of document.querySelectorAll("[data-cards]")) {
     const role = host.dataset.cards;
-    const backends = listed[serverFor(role)];
+    const backends = backendsFor(role);
     const picked = chosenEntries(role).map((entry) => entry.label);
     host.replaceChildren(
       ...entries(role).map((entry) => line(host, role, entry, picked)),
@@ -108,19 +109,20 @@ function show() {
       ...(backends || []).filter((backend) => !backend.cards.length).map((backend) =>
         element("div", { className: "panel-description" }, [`${backend.name}: not available. ${backend.reason || ""}`])),
     );
-    if (!backends) host.textContent = "Connect the server to see what it computes on.";
+    if (!backends) host.textContent = "Choose a connected server to see what it computes on.";
   }
   for (const hint of document.querySelectorAll("[data-cardhint]")) {
     const role = hint.dataset.cardhint;
     const usable = entries(role).some((entry) => entry.usable);
     hint.textContent = !cardsMissing(role) ? ""
-      : usable ? "Choose what computes in Settings." : "This server has nothing to compute on.";
+      : usable ? "Choose what computes." : "This server has nothing to compute on.";
   }
   emit("cardschanged");
 }
 
-export function setCards(server, backends) {
-  listed[server] = backends;
+export function setCards(id, backends) {
+  if (backends) listed.set(id, backends);
+  else listed.delete(id);
   show();
 }
 

@@ -1,6 +1,7 @@
 // The status light: whether the servers answer and accept the token, and
 // whether anything went wrong lately. A click or tap says why.
-import { connection, separate, SERVERS } from "./http.js?v=dev";
+import { connection, separate } from "./http.js?v=dev";
+import { chosenServer, ROLES } from "./servers.js?v=dev";
 import { $, element, on } from "./ui.js?v=dev";
 
 const PING_EVERY = 10000;
@@ -32,7 +33,7 @@ function link(server) {
 
 function judge(server) {
   const state = link(server);
-  if (!state) return ["red", "Not connected: no server address and API token in Settings."];
+  if (!state) return ["red", "Not connected: no server chosen, or it has no address and API token."];
   if (state.rejected) return ["red", "Not connected: the server rejected the API token."];
   if (!state.asked) return ["red", "Checking the connection…"];
   const lost = state.misses >= (busy.size ? MISSES : 1);
@@ -46,13 +47,16 @@ function judge(server) {
 const LABELS = { red: "Not connected", yellow: "Unstable", green: "Connected" };
 const WORST = ["red", "yellow", "green"];
 
+// Both roles if they are two servers, else the one in use.
+const inUse = () => (separate() ? ["train", "generate"] : [chosenServer("train") || !chosenServer("generate") ? "train" : "generate"]);
+
 function show() {
-  const servers = separate() ? ["train", "generate"] : ["train"];
+  const servers = inUse();
   const judged = servers.map((server) => [server, ...judge(server)]);
   const colour = WORST.find((name) => judged.some((entry) => entry[1] === name));
   const light = $("linkStatus");
   light.dataset.link = colour;
-  light.title = judged.map(([server, , why]) => (servers.length > 1 ? `${SERVERS[server].name}: ${why}` : why)).join("\n");
+  light.title = judged.map(([server, , why]) => (servers.length > 1 ? `${ROLES[server]}: ${why}` : why)).join("\n");
   $("linkLabel").textContent = LABELS[colour];
   $("linkDetails").replaceChildren(...judged.map(([server, , why]) => {
     const state = links[server];
@@ -60,7 +64,7 @@ function show() {
     if (typeof state?.ping === "number" && !state.misses) lines.push(`Ping ${Math.round(state.ping)} ms.`);
     if (state?.problem) lines.push(`Last error, ${new Date(state.problem.at).toLocaleTimeString()}: ${state.problem.message}`);
     return element("div", {}, [
-      element("strong", { textContent: SERVERS[server].name }),
+      element("strong", { textContent: ROLES[server] }),
       ...lines.map((line) => element("div", { textContent: line })),
     ]);
   }));
@@ -86,8 +90,7 @@ async function ping(server) {
 }
 
 function pingAll() {
-  ping("train");
-  if (separate()) ping("generate");
+  for (const server of inUse()) ping(server);
   show();
 }
 

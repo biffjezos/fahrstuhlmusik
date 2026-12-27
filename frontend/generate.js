@@ -7,7 +7,7 @@ import { duration, gpuTiles, number, tiles } from "./metrics.js?v=dev";
 import { browserSong, webgpuUnavailable } from "./browser-song.js?v=dev";
 import { cardsMissing, chosen, warnFit } from "./cards.js?v=dev";
 
-// Where a song is made. A server's backend is chosen in Settings, this
+// Where a song is made. A server's backend is chosen under "Generates on", this
 // browser's here. `missing` says why one cannot be used.
 const here = () => $("generateLocation").value === "browser";
 const BROWSER_BACKENDS = [{ id: "cpu", name: "CPU" }, { id: "webgpu", name: "WebGPU", missing: "being checked" }];

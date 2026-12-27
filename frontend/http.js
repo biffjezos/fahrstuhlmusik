@@ -1,39 +1,44 @@
 // The one authorized backend request and browser download, shared by the pages' scripts.
+import { byId, chosenServer, list, ROLES, tokenOf } from "./servers.js?v=dev";
 import { emit } from "./ui.js?v=dev";
 
-// Where the address and token of the two servers are kept. Without a
-// generation server of its own, generation uses the training server.
-export const SERVERS = {
-  train: { url: "backendUrl", token: "backendToken", name: "training server" },
-  generate: { url: "generationUrl", token: "generationToken", name: "generation server" },
-};
+// A server is named by its role, "train" or "generate", or by its list entry.
+const entry = (server) => (server in ROLES ? chosenServer(server) : byId(server));
 
-const address = (server) => (sessionStorage.getItem(SERVERS[server].url) || "").replace(/\/+$/, "").toLowerCase();
-
-// True if generation has a server of its own: the same address is the same server.
-export const separate = () => !!address("generate") && address("generate") !== address("train");
+// True if generation and training use two different servers.
+export function separate() {
+  const [train, generate] = ["train", "generate"].map((role) => chosenServer(role)?.url.toLowerCase());
+  return !!train && !!generate && train !== generate;
+}
 
 export function connection(server = "train") {
-  const keys = SERVERS[server === "generate" && !separate() ? "train" : server];
-  const base = (sessionStorage.getItem(keys.url) || "").replace(/\/+$/, "");
-  const token = sessionStorage.getItem(keys.token) || "";
-  if (!base) throw new Error("Add your backend URL in Settings first.");
+  const found = entry(server);
+  if (!found?.url) {
+    throw new Error(list().length ? `Choose the ${ROLES[server] || "server"} first.` : "Add a server in Settings first.");
+  }
+  const token = tokenOf(found.id);
   // Every route but the health check needs it, so nothing is sent without one.
   if (!token) throw new Error("Enter the server's API token in Settings first.");
-  return { base, token };
+  return { base: found.url, token, id: found.id };
+}
+
+// The status light hears of a server in use, whatever it was asked through.
+function tell(name, id, detail) {
+  for (const role of Object.keys(ROLES)) {
+    if (chosenServer(role)?.id === id) emit(name, { server: role, ...detail });
+  }
 }
 
 // JSON responses are returned parsed; anything else as the Response.
 export async function request(path, { server = "train", ...options } = {}) {
-  const { base, token } = connection(server);
-  const used = server === "generate" && separate() ? "generate" : "train";
+  const { base, token, id } = connection(server);
   try {
     const answer = await self.serverRequest(base, token, path, options);
-    emit("serveranswer", { server: used, path });
+    tell("serveranswer", id, { path });
     return answer;
   } catch (error) {
     // A request given up on by the page is no fault of the server.
-    if (error.name !== "AbortError") emit("serverfailure", { server: used, error });
+    if (error.name !== "AbortError") tell("serverfailure", id, { error });
     throw error;
   }
 }

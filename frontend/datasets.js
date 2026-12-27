@@ -488,7 +488,7 @@ async function processOnServer(pending, backend, fft) {
   if (!sent.length) return;
   // Frames are computed on the processor; tokens on the training device.
   const device = fft ? null : computeChosen("train");
-  if (!fft && !device) throw new Error("Choose a device for training in Settings: the server tokenizes on it.");
+  if (!fft && !device) throw new Error("Choose on the Train tab what trains: the server tokenizes on it.");
   const url = (item) => `/audio/${item.sent.audio_sha256}/${fft ? `frames/${fft}` : "tokens"}`;
   const doing = fft ? "Making frames on the server" : "Tokenizing on the server";
   const open = new Map();

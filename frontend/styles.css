@@ -32,6 +32,8 @@
 .advanced { margin-top: 18px; }
 .advanced summary { cursor: pointer; color: var(--muted); margin-bottom: 12px; }
 .log { max-height: 24rem; overflow: auto; white-space: pre-wrap; }
+.server-list { list-style: none; padding: 0; margin: 0 0 12px; }
+.server-entry { border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 12px; }
 .guide { max-width: 900px; }
 .progress-bar { width: 0; }
 .notification-host { position: fixed; top: 12px; right: 12px; z-index: 1090; display: grid; gap: 8px; max-width: 420px; }

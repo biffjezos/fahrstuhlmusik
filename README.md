@@ -23,21 +23,21 @@ The server speaks plain HTTP and listens on `127.0.0.1` only. The image reaches 
 
 ## Training and generation servers
 
-Training and generation can use different machines. **Settings → Training server** takes the backend for datasets and training; **Generation server** takes a second one, with its own API token, and stays empty to use the training server for both. Both need the app's address in `ALLOWED_ORIGINS`. Under **Libraries** choose a server, and **Send to …** copies a model to the other one through your browser. 
+**Settings → Servers** is the list of your servers: add as many as you like, test each one, change or remove it. A name and address are kept; an API token only until the tab is closed. The Train, Recordings and Generate pages say which server they use, so training and generation can use different machines; with one server there is nothing to choose. Every server needs the app's address in `ALLOWED_ORIGINS`. Under **Libraries** choose a server, and **Send to …** copies a model to the other one through your browser. 
 
 **Generate → Run on: This browser** generates with either model type on this computer's CPU or through WebGPU, whichever you select, from a model on the server or a model file (no server needed for a file). WebGPU is offered only where the browser has a hardware GPU; otherwise the list says why. A Transformer song downloads the EnCodec weights (76 MB) from their publisher once. The CPU is slow: on a 4-core test machine a 7 M parameter Transformer made audio at a third of real time and a 129 M parameter one at a twentieth.
 
 ## Graphics cards
 
-**Settings** lists what each server computes on: CUDA, Vulkan and CPU, with their cards, or why a backend is not available. Choose what trains (several CUDA cards for the Transformer, each taking one chunk of a step; otherwise one card) and what generates. Nothing is chosen for you unless a server has a single usable card, and no backend stands in for another. Each card does one thing at a time, so training and generation can run together on different cards. Generating on a device that is training is allowed too: training pauses until the song has ended or is stopped, a continuous one included; Vulkan's card may be any of the CUDA ones, so it is not used while one of them is. One song is generated at a time, and two jobs never write the same model, job or dataset: the second is refused with 409 at once. The GPU check and deleting a model wait until nothing computes. A model must fit on every card that trains it; the Train and Generate pages say so as soon as the model and the cards are chosen. A new Transformer model holds its weights in the format those cards compute in (bfloat16, fp16 or fp32; bfloat16 on Vulkan, fp32 on the CPU); a card without it computes in fp32. API: `GET /capabilities` lists the backends and cards; creating a Transformer model and training take `backend` and `cards` (numbers), generation and Spectral training `backend` and `card`. There is no default.
+The Train and Generate pages list what their server computes on: CUDA, Vulkan and CPU, with their cards, or why a backend is not available. Choose what trains (several CUDA cards for the Transformer, each taking one chunk of a step; otherwise one card) and what generates. Nothing is chosen for you unless a server has a single usable card, and no backend stands in for another. Each card does one thing at a time, so training and generation can run together on different cards. Generating on a device that is training is allowed too: training pauses until the song has ended or is stopped, a continuous one included; Vulkan's card may be any of the CUDA ones, so it is not used while one of them is. One song is generated at a time, and two jobs never write the same model, job or dataset: the second is refused with 409 at once. The GPU check and deleting a model wait until nothing computes. A model must fit on every card that trains it; the Train and Generate pages say so as soon as the model and the cards are chosen. A new Transformer model holds its weights in the format those cards compute in (bfloat16, fp16 or fp32; bfloat16 on Vulkan, fp32 on the CPU); a card without it computes in fp32. API: `GET /capabilities` lists the backends and cards; creating a Transformer model and training take `backend` and `cards` (numbers), generation and Spectral training `backend` and `card`. There is no default.
 
 ## Kernels and benchmarks
 
-Every NVIDIA card class, from Pascal on, runs matrix, attention and loss kernels written for it. The app picks the fastest one for the card, and **Settings → Check GPUs** benchmarks them side by side.
+Every NVIDIA card class, from Pascal on, runs matrix, attention and loss kernels written for it. The app picks the fastest one for the card, and **Check GPUs** (under **Advanced** of a server in Settings) benchmarks them side by side.
 
 ## GPU check
 
-**Settings → Check GPUs** runs `hmmly-ml`'s CUDA and Vulkan checks on the training server's cards and shows a log to copy. Where cuBLAS is installed (the server image has it), the log lists the result and speed of each way to compute the matrix products; tokenizing, training and generation use the one `hmmly-ml` expects to be fastest on the card (`Matmul::best`), cuBLAS included. It holds every card while it runs, so training and generation are refused until it ends or is cancelled. The API is `POST`/`GET /diagnostics/gpu-check` and `POST /diagnostics/gpu-check/cancel`, with the same bearer token as every other call.
+**Settings → Servers → Advanced → Check GPUs** runs `hmmly-ml`'s CUDA and Vulkan checks on that server's cards and shows a log to copy. Where cuBLAS is installed (the server image has it), the log lists the result and speed of each way to compute the matrix products; tokenizing, training and generation use the one `hmmly-ml` expects to be fastest on the card (`Matmul::best`), cuBLAS included. It holds every card while it runs, so training and generation are refused until it ends or is cancelled. The API is `POST`/`GET /diagnostics/gpu-check` and `POST /diagnostics/gpu-check/cancel`, with the same bearer token as every other call.
 
 ## Tokenizing
 
@@ -92,7 +92,7 @@ You do not need to create a manifest file manually. The app generates it from th
 
 - The server starts with a usable CUDA or Vulkan card, or with `ENABLE_CPU=1`.
 - Tokenizing (EnCodec), training and generation run on the backend you choose, with `hmmly-ml`.
-- Run **Settings → Check GPUs** and a short training run before a long experiment.
+- Run **Check GPUs** (Settings, **Advanced** of the server) and a short training run before a long experiment.
 - HE-AAC and Opus can only be read if the browser's own decoder reads them; the page says if a high band may be missing.
 - Published models live in `models/`. The app lists none until you enter a library address (an `index.json`) in **Settings → Published models**.
 

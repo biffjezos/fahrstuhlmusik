@@ -1,16 +1,17 @@
 // The models on the server and the published models.
-import { modelBlob, request, save, separate, SERVERS } from "./http.js?v=dev";
+import { connectedTo, modelBlob, request, save, separate } from "./http.js?v=dev";
+import { chosenServer, ROLES } from "./servers.js?v=dev";
 import { sha256Hex } from "./digest.js?v=dev";
 import { dropModel, keepModel, localModels, onServer } from "./local-models.js?v=dev";
 import { $, button, element, emit, on, status } from "./ui.js?v=dev";
 
 // The server whose models are listed, and the other one.
-const shown = () => (separate() ? $("libraryServer").value : "train");
-const other = () => (shown() === "train" ? "generate" : "train");
-const connected = () => {
-  const keys = SERVERS[shown()];
-  return !!sessionStorage.getItem(keys.url) && !!sessionStorage.getItem(keys.token);
+const shown = () => {
+  if (separate()) return $("libraryServer").value;
+  return chosenServer("train") || !chosenServer("generate") ? "train" : "generate";
 };
+const other = () => (shown() === "train" ? "generate" : "train");
+const connected = () => !!connectedTo(shown());
 const api = (path, options) => request(path, { server: shown(), ...options });
 const fail = (error) => status("libraryStatus", error.message, true);
 
@@ -35,9 +36,9 @@ async function exportModel(model) {
 // Through the browser, so that the servers need not reach each other.
 async function sendModel(model) {
   const to = other();
-  status("libraryStatus", `Sending ${model.model_id} to the ${SERVERS[to].name}…`);
+  status("libraryStatus", `Sending ${model.model_id} to the ${ROLES[to]}…`);
   await upload(await modelFile(model), to);
-  changed(`${model.model_id} is on the ${SERVERS[to].name}.`);
+  changed(`${model.model_id} is on the ${ROLES[to]}.`);
 }
 
 // Train is filled with this model, its name and size, and opened.
@@ -101,7 +102,7 @@ function row(model) {
       action("Export", exportModel, "btn-outline-custom"),
       action("Copy", fillTrain),
       action("Duplicate", duplicateModel),
-      ...(separate() ? [action(`Send to ${SERVERS[other()].name}`, sendModel)] : []),
+      ...(separate() ? [action(`Send to ${ROLES[other()]}`, sendModel)] : []),
       action("Delete", deleteModel, "btn-danger-quiet"),
     ]),
   ]);
