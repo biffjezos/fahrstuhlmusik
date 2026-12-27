@@ -1,19 +1,20 @@
 //! The server's processing queue: a recording is made into what a trainer
-//! reads, tokens or frames, while it is being processed, one after the other,
-//! so that training only trains.
+//! reads, tokens or frames, so that training only trains. Recordings are
+//! processed side by side: on the processor one for each core, on a graphics
+//! card one at a time, each card beside the others.
 use crate::{
     claims::{self, Claim, Lease},
     codec_runtime,
     compute::{Backend, Device},
     frames,
 };
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use hmmly_ml_audio::codec::EncodecEncoder;
 use serde::Serialize;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
     thread,
     time::Duration,
 };
@@ -57,17 +58,53 @@ impl Product {
     }
 }
 
+/// What work runs on: the processor's cores, or one graphics card.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Lane {
+    Processor,
+    Card(Claim),
+}
+
+impl Lane {
+    /// How many recordings it works on at once.
+    fn width(&self) -> usize {
+        match self {
+            Self::Processor => {
+                thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
+            }
+            Self::Card(_) => 1,
+        }
+    }
+}
+
+impl Product {
+    fn lane(self) -> Lane {
+        match self {
+            Self::Tokens { backend, card } if backend != Backend::Cpu => {
+                Lane::Card(Claim::on(backend, card))
+            }
+            _ => Lane::Processor,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Inner {
     states: HashMap<String, State>,
     order: VecDeque<(String, Product)>,
-    working: bool,
+    workers: HashMap<Lane, usize>,
+    /// Being worked on, so that no second worker takes the same.
+    running: HashSet<String>,
 }
 
 pub(crate) struct Queue {
     inner: Mutex<Inner>,
     root: PathBuf,
     dataset_lock: Arc<RwLock<()>>,
+    /// Read once for all recordings.
+    weights: Mutex<Option<Arc<EncodecEncoder>>>,
+    /// The processor is claimed once for all of its workers.
+    processor: Mutex<Weak<Lease>>,
 }
 
 impl Queue {
@@ -76,6 +113,8 @@ impl Queue {
             inner: Mutex::default(),
             root,
             dataset_lock,
+            weights: Mutex::default(),
+            processor: Mutex::default(),
         })
     }
 
@@ -119,10 +158,12 @@ impl Queue {
         let queued = State::Queued { waiting: None };
         inner.states.insert(key, queued.clone());
         inner.order.push_back((digest.to_owned(), product));
-        if !inner.working {
-            inner.working = true;
+        let lane = product.lane();
+        let workers = inner.workers.entry(lane.clone()).or_default();
+        if *workers < lane.width() {
+            *workers += 1;
             let queue = Arc::clone(self);
-            thread::spawn(move || queue.work());
+            thread::spawn(move || queue.work(&lane));
         }
         queued
     }
@@ -151,24 +192,31 @@ impl Queue {
         }
     }
 
-    fn work(&self) {
-        // Read once for all recordings queued meanwhile.
-        let mut weights = None;
-        loop {
-            let next = {
-                let mut inner = self.inner();
-                let next = inner.order.pop_front();
-                inner.working = next.is_some();
-                next
-            };
-            let Some((digest, product)) = next else {
-                return;
-            };
+    /// The next recording for this lane; none ends the worker.
+    fn take(&self, lane: &Lane) -> Option<(String, Product)> {
+        let mut inner = self.inner();
+        let found = inner.order.iter().position(|(digest, product)| {
+            product.lane() == *lane && !inner.running.contains(&product.key(digest))
+        });
+        let next = found.and_then(|at| inner.order.remove(at));
+        match &next {
+            Some((digest, product)) => {
+                inner.running.insert(product.key(digest));
+            }
+            None => {
+                if let Some(workers) = inner.workers.get_mut(lane) {
+                    *workers = workers.saturating_sub(1);
+                }
+            }
+        }
+        next
+    }
+
+    fn work(&self, lane: &Lane) {
+        while let Some((digest, product)) = self.take(lane) {
             let key = product.key(&digest);
             let made = match product {
-                Product::Tokens { backend, card } => {
-                    self.tokenize(&mut weights, &digest, backend, card)
-                }
+                Product::Tokens { backend, card } => self.tokenize(&digest, backend, card),
                 Product::Frames { fft_size } => {
                     self.set(&key, State::Running { segments: 0 });
                     frames::make(
@@ -186,20 +234,49 @@ impl Queue {
                     error: format!("{error:#}"),
                 },
             };
-            self.set(&key, state);
+            let mut inner = self.inner();
+            inner.running.remove(&key);
+            // Asked for again meanwhile: it stays queued.
+            let queued = inner
+                .order
+                .iter()
+                .any(|(other, product)| product.key(other) == key);
+            if let Some(held) = inner.states.get_mut(&key).filter(|_| !queued) {
+                *held = state;
+            }
         }
     }
 
-    fn tokenize(
-        &self,
-        weights: &mut Option<EncodecEncoder>,
-        digest: &str,
-        backend: Backend,
-        card: u32,
-    ) -> Result<()> {
+    fn lease(&self, claim: &Claim) -> std::result::Result<Arc<Lease>, Claim> {
+        if *claim != Claim::Cpu {
+            return Lease::acquire([claim.clone()]).map(Arc::new);
+        }
+        let mut shared = self
+            .processor
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(held) = shared.upgrade() {
+            return Ok(held);
+        }
+        let lease = Arc::new(Lease::acquire([claim.clone()])?);
+        *shared = Arc::downgrade(&lease);
+        Ok(lease)
+    }
+
+    fn encoder_weights(&self) -> Result<Arc<EncodecEncoder>> {
+        let mut weights = self.weights.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(held) = weights.as_ref() {
+            return Ok(Arc::clone(held));
+        }
+        let loaded = Arc::new(codec_runtime::load_encoder()?);
+        *weights = Some(Arc::clone(&loaded));
+        Ok(loaded)
+    }
+
+    fn tokenize(&self, digest: &str, backend: Backend, card: u32) -> Result<()> {
         let claim = Claim::on(backend, card);
         let _lease = loop {
-            match Lease::acquire([claim.clone()]) {
+            match self.lease(&claim) {
                 Ok(lease) => break lease,
                 Err(taken) => {
                     let waiting = Some(taken.describe());
@@ -213,10 +290,8 @@ impl Queue {
         if !self.set(digest, State::Running { segments: 0 }) {
             return Ok(());
         }
-        if weights.is_none() {
-            *weights = Some(codec_runtime::load_encoder()?);
-        }
-        let host = weights.as_ref().ok_or_else(|| anyhow!("No encoder."))?;
+        let weights = self.encoder_weights()?;
+        let host: &EncodecEncoder = &weights;
         let device = Device::open(backend, card)?;
         let encoder = device.encoder(host)?;
         let progress = |segments| {
