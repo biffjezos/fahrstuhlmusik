@@ -1,7 +1,7 @@
 //! What the page does with recordings and their dataset, done by `hmmly-media`:
 //! the upload format, the Spectral model's input, file names and splits.
 use hmmly_audio::{
-    decode::{video_track, Decoder, VideoTrack},
+    decode::{video_track, AudioTrack, Decoder, VideoTrack},
     pcm,
 };
 use hmmly_dataset::{DatasetItem, FilenameKind};
@@ -67,6 +67,20 @@ pub fn check_sendable(file: Vec<u8>) -> Result<(), JsError> {
         return Err(JsError::new("It may be HE-AAC."));
     }
     Ok(())
+}
+
+/// The AAC track of an MP4 file as an `.aac` stream, copied without decoding it:
+/// what may be sent of a video. An error if there is no such track, or if the
+/// copy itself may not be sent.
+#[wasm_bindgen]
+pub fn audio_track(file: Vec<u8>) -> Result<Vec<u8>, JsError> {
+    let mut track = AudioTrack::new(Cursor::new(file)).map_err(error)?;
+    let mut stream = Vec::new();
+    while let Some(piece) = track.next_chunk().map_err(error)? {
+        stream.extend_from_slice(&piece);
+    }
+    check_sendable(stream.clone())?;
+    Ok(stream)
 }
 
 /// A file's audio, the channels one after the other.
