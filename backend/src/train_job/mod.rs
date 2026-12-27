@@ -198,14 +198,7 @@ const STOPPED: &str = "stopped.json";
 fn watch_idle(jobs: &jobs::Jobs, seen: &Seen, job_id: &str, directory: &FsPath) {
     loop {
         std::thread::sleep(IDLE_POLL);
-        let ended = match jobs.status(jobs::Kind::Training, job_id) {
-            Ok(Some(status)) => !matches!(
-                status.get("state").and_then(Value::as_str),
-                Some("queued" | "preparing" | "running" | "paused" | "validating")
-            ),
-            _ => true,
-        };
-        if ended {
+        if !matches!(jobs.active(jobs::Kind::Training, job_id), Ok(true)) {
             return;
         }
         let minutes = read_json(&directory.join("settings.json"))
