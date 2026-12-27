@@ -1,6 +1,7 @@
 //! What the server's machine can compute, and whether a Transformer fits it.
 use crate::{
     capabilities::{self, Work},
+    claims,
     compute::{self, Backend},
     http::{api_error, invalid_id, ApiJson},
     model_store, AppState,
@@ -23,7 +24,32 @@ use serde_json::json;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/capabilities", get(capabilities_report))
+        .route("/compute/shared", post(shared_device))
         .route("/models/transformer/fit", post(fit))
+}
+
+#[derive(Deserialize)]
+struct Choice {
+    backend: Backend,
+    cards: Vec<u32>,
+}
+
+#[derive(Deserialize)]
+struct Pair {
+    one: Choice,
+    other: Choice,
+}
+
+/// Whether two steps, as chosen on a page, would meet on one device here.
+async fn shared_device(ApiJson(Pair { one, other }): ApiJson<Pair>) -> Response {
+    // Only cards this machine has: each list is then as short as its cards.
+    for choice in [&one, &other] {
+        if let Err(message) = compute::chosen(compute::offers(), choice.backend, &choice.cards) {
+            return compute::invalid(message);
+        }
+    }
+    let shared = claims::share_device((one.backend, &one.cards), (other.backend, &other.cards));
+    Json(serde_json::json!({ "shared": shared })).into_response()
 }
 
 async fn capabilities_report() -> Response {
