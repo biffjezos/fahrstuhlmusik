@@ -55,7 +55,7 @@ on("modelsloaded", (models) => {
   $("dashboardModelCount").textContent = String(own.length);
   $("dashboardModel").textContent = own[0]?.model_id || "No model yet";
 });
-on("datasetschanged", ({ total, processed, seconds, size, artists }) => {
+on("datasetschanged", ({ library, total, processed, seconds, size, artists }) => {
   const figures = [
     ["RECORDINGS", total],
     ["PROCESSED", processed],
@@ -66,7 +66,7 @@ on("datasetschanged", ({ total, processed, seconds, size, artists }) => {
   tiles($("dashboardRecordings"), total ? figures : []);
   tiles($("libraryRecordings"), figures);
   $("dashboardDatasetCount").textContent = total ? `${processed} of ${total} processed` : "0";
-  $("trainRecordings").textContent = total ? `${processed} of ${total} recording(s) processed.` : "No recordings yet.";
+  $("trainRecordings").textContent = `Library “${library}”: ${total ? `${processed} of ${total} recording(s) processed.` : "no recordings yet."}`;
 });
 
 showView();

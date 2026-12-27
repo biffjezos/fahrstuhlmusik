@@ -12,8 +12,15 @@ import { backendOf, chosen as computeChosen } from "./places.js?v=dev";
 
 const DATABASE = "fahrstuhlmusik-dataset-workspace";
 const STORE = "workspace";
-// Each recording has a record of its own, so that one change writes one.
-const itemKey = (id) => `item:${id}`;
+// The library that is there from the start, and the one that takes recordings
+// kept by an earlier build.
+const FIRST_LIBRARY = "Default";
+const libraryOf = (item) => item.library || FIRST_LIBRARY;
+// Each recording has a record of its own, so that one change writes one. A
+// library's records are its own: two may hold a recording of the same id.
+const itemKey = (item) => `item:${item.library ? `${item.library}\u0000` : ""}${item.item_id}`;
+// Each library has its own dataset settings.
+const stateKey = (name) => (name === FIRST_LIBRARY ? "current" : `current:${name}`);
 
 // The places that make tokens in this browser.
 const inBrowser = (backend) => backend === "cpu" || backend === "webgpu";
@@ -59,7 +66,11 @@ let current = null;
 // What is being done with a recording and how far it is, for its row.
 const progress = new Map();
 
+// The recordings of the chosen library; those of the others wait in `shelved`.
 let items = [];
+let shelved = [];
+let libraries = [FIRST_LIBRARY];
+let library_ = FIRST_LIBRARY;
 // What the training server holds completely: tokens or the frames of one window.
 let uploadComplete = false;
 let uploading = false;
@@ -122,21 +133,23 @@ const notKept = (error) => report(`Could not keep the recordings in this browser
   error.name === "QuotaExceededError" ? "its storage for this page is full. They are gone after a reload." : error.message || error.name
 }`, true);
 
-// The settings of the dataset, without the recordings.
+// The libraries and the settings of the chosen one's dataset, without the
+// recordings.
 async function write() {
   await restored;
-  await transact("readwrite", (store) => [store.put({
-    uploadComplete,
-    resume,
-    discarded,
-    stopped: stop.signal.aborted,
-    manifest: $("datasetManifestEditor").value,
-    datasetId: $("transformerDatasetId").value,
-    description: $("datasetDescription").value,
-    rights: $("datasetRightsBasis").value,
-    rightsConfirmed: $("datasetRightsConfirmed").checked,
-    autoSplits: $("datasetAutoSplits").checked,
-  }, "current")]);
+  await transact("readwrite", (store) => [
+    store.put({ libraries, discarded, stopped: stop.signal.aborted }, "shelf"),
+    store.put({
+      uploadComplete,
+      resume,
+      manifest: $("datasetManifestEditor").value,
+      datasetId: $("transformerDatasetId").value,
+      description: $("datasetDescription").value,
+      rights: $("datasetRightsBasis").value,
+      rightsConfirmed: $("datasetRightsConfirmed").checked,
+      autoSplits: $("datasetAutoSplits").checked,
+    }, stateKey(library_)),
+  ]);
 }
 
 function persist() {
@@ -146,21 +159,38 @@ function persist() {
 // A recording removed meanwhile is not written back.
 async function persistItem(item) {
   await restored;
-  if (!items.includes(item)) return;
-  await transact("readwrite", (store) => [store.put(item, itemKey(item.item_id))]).catch(notKept);
+  if (!items.includes(item) && !shelved.includes(item)) return;
+  await transact("readwrite", (store) => [store.put(item, itemKey(item))]).catch(notKept);
 }
 
+// The dataset fields as they are before anything is typed into them.
+const FIELD_DEFAULTS = Object.fromEntries(["datasetDescription", "datasetRightsBasis"].map((id) => [id, $(id).value]));
+
+function showDataset(state) {
+  uploadComplete = !!state.uploadComplete;
+  resume = state.resume || null;
+  $("datasetManifestEditor").value = state.manifest || "";
+  $("transformerDatasetId").value = state.datasetId || "";
+  $("datasetDescription").value = state.description || FIELD_DEFAULTS.datasetDescription;
+  $("datasetRightsBasis").value = state.rights || FIELD_DEFAULTS.datasetRightsBasis;
+  $("datasetRightsConfirmed").checked = !!state.rightsConfirmed;
+  $("datasetAutoSplits").checked = state.autoSplits !== false;
+}
+
+const stored = async (key) => (await transact("readonly", (store) => [store.get(key)]))[0];
+
 async function restore() {
-  const [state = {}, recordings] = await transact("readonly", (store) => [
-    store.get("current"),
+  const [shelf, recordings] = await transact("readonly", (store) => [
+    store.get("shelf"),
     store.getAll(IDBKeyRange.bound("item:", "item:\uffff")),
   ]);
-  items = recordings.sort((a, b) => a.added - b.added).map((item) => ({ ...item, state: "ADDED" }));
+  const all = recordings.sort((a, b) => a.added - b.added).map((item) => ({ ...item, state: "ADDED" }));
   // Decoded audio an earlier build kept is dropped: it is written over once.
-  for (const item of items.filter((entry) => entry.payload)) {
+  for (const item of all.filter((entry) => entry.payload)) {
     delete item.payload;
-    await transact("readwrite", (store) => [store.put(item, itemKey(item.item_id))]);
+    await transact("readwrite", (store) => [store.put(item, itemKey(item))]);
   }
+  const state = await stored("current") || {};
   // A record of the earlier layout still holds audio and upload state that
   // nothing reads: it is written over once.
   if (state.items || state.uploadQueue) {
@@ -168,19 +198,72 @@ async function restore() {
     delete state.uploadQueue;
     await transact("readwrite", (store) => [store.put(state, "current")]);
   }
-  if (state.stopped) stop.abort();
-  for (const item of items) if (item.error) item.state = "UNREADABLE";
-  uploadComplete = !!state.uploadComplete;
-  resume = state.resume || null;
-  discarded = state.discarded || [];
-  $("datasetManifestEditor").value = state.manifest || "";
-  $("transformerDatasetId").value = state.datasetId || "";
-  if (state.description) $("datasetDescription").value = state.description;
-  if (state.rights) $("datasetRightsBasis").value = state.rights;
-  $("datasetRightsConfirmed").checked = !!state.rightsConfirmed;
-  $("datasetAutoSplits").checked = state.autoSplits !== false;
+  // An earlier build had one library, and kept these with its dataset.
+  const global = shelf || state;
+  libraries = [...new Set([FIRST_LIBRARY, ...(shelf?.libraries || []), ...all.map(libraryOf)])];
+  const chosenLibrary = localStorage.getItem("recordingLibrary");
+  library_ = libraries.includes(chosenLibrary) ? chosenLibrary : FIRST_LIBRARY;
+  items = all.filter((item) => libraryOf(item) === library_);
+  shelved = all.filter((item) => libraryOf(item) !== library_);
+  if (global.stopped) stop.abort();
+  for (const item of all) if (item.error) item.state = "UNREADABLE";
+  discarded = global.discarded || [];
+  showDataset(library_ === FIRST_LIBRARY ? state : await stored(stateKey(library_)) || {});
+  showLibraries();
   renderFiles();
   if (items.length) report(`${items.length} recording(s) kept from an earlier visit.`);
+}
+
+function showLibraries() {
+  $("recordingLibrary").replaceChildren(...libraries.map((name) => new Option(name, name)));
+  $("recordingLibrary").value = library_;
+  $("deleteLibrary").hidden = library_ === FIRST_LIBRARY;
+}
+
+// Work on the recordings belongs to the library it started in.
+const atWork = () => runAsked || uploading;
+
+// Show the library `name`, made if there is none of that name.
+async function openLibrary(name) {
+  await restored;
+  await reading;
+  if (name === library_) return;
+  if (atWork()) throw new Error("Wait until the recordings are done with, or press Stop.");
+  await persist();
+  const all = [...items, ...shelved];
+  if (!libraries.includes(name)) libraries.push(name);
+  const state = await stored(stateKey(name)) || {};
+  library_ = name;
+  localStorage.setItem("recordingLibrary", name);
+  items = all.filter((item) => libraryOf(item) === name).sort((a, b) => a.added - b.added);
+  shelved = all.filter((item) => libraryOf(item) !== name);
+  showDataset(state);
+  showLibraries();
+  renderFiles();
+  await persist();
+  report(`${items.length} recording(s) in “${name}”.`);
+}
+
+async function newLibrary() {
+  const name = prompt("Name of the new library:")?.trim();
+  if (!name) return;
+  if (libraries.includes(name)) throw new Error(`There is a library “${name}” already.`);
+  await openLibrary(name);
+}
+
+async function deleteLibrary() {
+  await restored;
+  if (library_ === FIRST_LIBRARY) return;
+  if (atWork()) throw new Error("Wait until the recordings are done with, or press Stop.");
+  const name = library_;
+  if (!confirm(`Delete the library “${name}” and its ${items.length} recording(s) from this browser?`)) return;
+  for (const item of [...items]) await removeItem(item.item_id);
+  await openLibrary(FIRST_LIBRARY);
+  libraries = libraries.filter((known) => known !== name);
+  await transact("readwrite", (store) => [store.delete(stateKey(name))]);
+  showLibraries();
+  await persist();
+  report(`Deleted the library “${name}”.`);
 }
 
 const restored = restore().catch((error) => report(`Could not restore the recordings: ${error.message}`, true));
@@ -188,7 +271,7 @@ const restored = restore().catch((error) => report(`Could not restore the record
 // Ask the server to delete what these recordings sent. What a dataset declares
 // stays until the dataset is deleted.
 function discard(gone) {
-  const still = new Set(items.filter((item) => !gone.includes(item)).flatMap((item) => (item.uploads || []).map(({ sha }) => sha)));
+  const still = new Set([...items, ...shelved].filter((item) => !gone.includes(item)).flatMap((item) => (item.uploads || []).map(({ sha }) => sha)));
   discarded.push(...gone.flatMap((item) => item.uploads || []).filter(({ sha }) => !still.has(sha)));
   return deleteDiscarded();
 }
@@ -225,6 +308,7 @@ function showControls() {
   const busy = runAsked || uploading;
   $("processRecordings").disabled = busy;
   $("processPlace").disabled = busy;
+  for (const id of ["recordingLibrary", "newLibrary", "deleteLibrary"]) $(id).disabled = busy;
   $("stopProcessing").hidden = !busy;
   $("stopProcessing").disabled = stop.signal.aborted;
 }
@@ -293,7 +377,7 @@ function removeItem(id) {
   }
   renderFiles();
   report(`${items.length} recording(s).`);
-  transact("readwrite", (store) => [store.delete(itemKey(id))]).catch(notKept);
+  transact("readwrite", (store) => gone.map((item) => store.delete(itemKey(item)))).catch(notKept);
   return persist();
 }
 
@@ -382,6 +466,7 @@ function renderFiles() {
   }
   const processed = items.filter((item) => doneAt(item, backend));
   emit("datasetschanged", {
+    library: library_,
     total: items.length,
     processed: processed.length,
     seconds: processed.reduce((sum, item) => sum + item.pcm.duration_ms / 1000, 0),
@@ -577,6 +662,10 @@ async function processOnServer(pending, backend, fft) {
       if (fft) item.frames = { ...item.frames, [fft]: made };
       else Object.assign(item, { tokens: made, token_version: version });
       item.pcm = declared(item.sent);
+      // The server has dropped the audio: more of it would be sent anew.
+      const { base, audio_sha256: sha } = item.sent;
+      delete item.sent;
+      item.uploads = item.uploads?.filter((known) => known.base !== base || known.sha !== sha);
       await persistItem(item);
     } else if (state.state === "failed") {
       await fail(item, state.error);
@@ -698,6 +787,7 @@ $("datasetAudioFiles").addEventListener("change", async (event) => {
     while (usedIds.has(safeItemId(file.name, index))) index++;
     changed();
     const item = {
+      ...(library_ === FIRST_LIBRARY ? {} : { library: library_ }),
       item_id: safeItemId(file.name, index), original_filename: file.name, source_key: sourceKey, sourceFile: file,
       added: Date.now() + index, state: "ADDED",
       metadata: { source_filename: file.name, artist_id: artistId || "unknown-artist", ...parsed },
@@ -1107,8 +1197,7 @@ async function sources() {
 async function saveLibrary() {
   await restored;
   await reading;
-  const name = $("libraryName").value.trim();
-  if (!name) throw new Error("Enter a library name.");
+  const name = library_;
   if (!items.length) throw new Error("Add recordings under Libraries → Recordings first.");
   if (items.some((item) => !rightsBasis(item))) throw new Error("Enter the rights / license basis under Libraries → Recordings (Advanced).");
   const version = await inputVersion();
@@ -1155,6 +1244,8 @@ async function loadLibrary(file) {
   const version = await inputVersion();
   libraryReport(`Reading ${file.name}…`);
   const { name, recordings } = await readLibrary(file);
+  // A file loads into the library of its name.
+  await openLibrary(name.trim() || file.name);
   const known = await sources();
   let added = 0;
   let present = 0;
@@ -1167,6 +1258,7 @@ async function loadLibrary(file) {
     let index = items.length;
     while (usedIds.has(safeItemId(entry.filename, index))) index++;
     const item = {
+      ...(library_ === FIRST_LIBRARY ? {} : { library: library_ }),
       item_id: safeItemId(entry.filename, index), original_filename: entry.filename,
       source_key: `library:${entry.source_sha256}`, source_sha256: entry.source_sha256,
       added: Date.now() + index, state: "ADDED", split: entry.split,
@@ -1182,12 +1274,18 @@ async function loadLibrary(file) {
     changed();
     renderManifest();
   }
-  if (!$("libraryName").value.trim()) $("libraryName").value = name;
   renderFiles();
   await persist();
   libraryReport(`Loaded “${name}”: ${added} added, ${present} already in the list${other ? `, ${other} made by another version of the tokenizer and left out` : ""}.`);
 }
 
+const libraryFailed = (error) => libraryReport(error.message, true);
+$("recordingLibrary").addEventListener("change", () => openLibrary($("recordingLibrary").value).catch((error) => {
+  showLibraries();
+  libraryFailed(error);
+}));
+$("newLibrary").addEventListener("click", () => newLibrary().catch(libraryFailed));
+$("deleteLibrary").addEventListener("click", () => deleteLibrary().catch(libraryFailed));
 $("saveLibrary").addEventListener("click", () => saveLibrary().catch((error) => libraryReport(error.message, true)));
 $("loadLibrary").addEventListener("click", () => $("loadLibraryFile").click());
 $("loadLibraryFile").addEventListener("change", (event) => {
@@ -1198,13 +1296,13 @@ $("loadLibraryFile").addEventListener("change", (event) => {
 
 // The name of the recording whose audio or file has this digest, if it is here.
 export function nameOfAudio(sha) {
-  const item = items.find((entry) => [entry.source_sha256, entry.pcm?.audio_sha256, entry.sent?.audio_sha256].includes(sha));
+  const item = [...items, ...shelved].find((entry) => [entry.source_sha256, entry.pcm?.audio_sha256, entry.sent?.audio_sha256].includes(sha));
   return item && named(item);
 }
 
 // A server no longer holds this audio: nothing here counts on it.
 export async function forgetServerAudio(base, sha) {
-  for (const item of items) {
+  for (const item of [...items, ...shelved]) {
     const sent = item.sent?.base === base && item.sent.audio_sha256 === sha;
     if (sent) delete item.sent;
     const before = item.uploads?.length || 0;

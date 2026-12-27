@@ -163,6 +163,11 @@
 <div data-library="recordings">
 <div class="panel">
 <div class="panel-kicker">IN THIS BROWSER</div>
+<label class="field-label" for="recordingLibrary">Library</label><select id="recordingLibrary" class="form-select dark-input"></select>
+<div class="button-row"><button id="newLibrary" class="btn-outline-custom" type="button">New library</button><button id="loadLibrary" class="btn-outline-custom" type="button">Load from file</button><button id="saveLibrary" class="btn-outline-custom" type="button">Save to file</button><button id="deleteLibrary" class="btn-danger-quiet" type="button" hidden>Delete library</button></div>
+<p class="panel-description">Train uses the library shown here. A library file keeps the recordings' tokens and descriptions, not their audio.</p>
+<input type="file" id="loadLibraryFile" accept=".hmlib" aria-label="Library file to load" hidden>
+<div id="recordingLibraryStatus" class="inline-status" role="status"></div>
 <div class="job-metrics" id="libraryRecordings"></div>
 <fieldset id="processPlace" class="plain">
 <legend class="field-label">Processing</legend>
@@ -177,11 +182,6 @@
 <div id="datasetStatus" class="inline-status" role="status">No recordings yet.</div>
 <div id="datasetFileList" class="file-list" aria-live="polite"></div>
 <label class="check-line"><input id="datasetRightsConfirmed" type="checkbox"> I have the rights or permission to train on these recordings.</label>
-<label class="field-label" for="libraryName">Library name</label><input type="text" id="libraryName" class="form-control dark-input" data-save>
-<div class="button-row"><button id="saveLibrary" class="btn-outline-custom" type="button">Save library</button><button id="loadLibrary" class="btn-outline-custom" type="button">Load a library</button></div>
-<p class="panel-description">A library file keeps the recordings' tokens and descriptions, not their audio.</p>
-<input type="file" id="loadLibraryFile" accept=".hmlib" aria-label="Library file to load" hidden>
-<div id="recordingLibraryStatus" class="inline-status" role="status"></div>
 <details class="advanced">
 <summary>Advanced</summary>
 <div class="form-grid">

@@ -6,7 +6,7 @@ use crate::{
     claims::{self, Claim, Lease},
     codec_runtime,
     compute::{Backend, Device},
-    frames,
+    dataset_ingest, frames,
 };
 use anyhow::Result;
 use hmmly_ml_audio::codec::EncodecEncoder;
@@ -234,6 +234,7 @@ impl Queue {
                     error: format!("{error:#}"),
                 },
             };
+            let made = state == State::Done;
             let mut inner = self.inner();
             inner.running.remove(&key);
             // Asked for again meanwhile: it stays queued.
@@ -244,6 +245,27 @@ impl Queue {
             if let Some(held) = inner.states.get_mut(&key).filter(|_| !queued) {
                 *held = state;
             }
+            drop(inner);
+            // A failed one keeps its audio, so that it can be tried again.
+            if made {
+                let _guard = self.dataset_lock.blocking_write();
+                self.release(&digest);
+            }
+        }
+    }
+
+    /// The server holds audio only until what is learned from it is made: it
+    /// goes once nothing more is queued for it. The caller holds the dataset
+    /// lock for writing.
+    pub(crate) fn release(&self, digest: &str) {
+        let inner = self.inner();
+        let of_it = |key: &str| key.split('/').next() == Some(digest);
+        let mut queued = inner.order.iter();
+        if queued.any(|(other, _)| other == digest) || inner.running.iter().any(|key| of_it(key)) {
+            return;
+        }
+        if let Err(error) = dataset_ingest::remove_audio(&self.root, digest) {
+            eprintln!("Cannot remove processed audio: {error:#}");
         }
     }
 
@@ -301,5 +323,36 @@ impl Queue {
             self.set(digest, State::Running { segments })
         };
         codec_runtime::tokenize_audio(&self.root, digest, &*encoder, &self.dataset_lock, progress)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audio_goes_once_what_is_learned_from_it_is_made() {
+        let root = std::env::temp_dir().join(format!("released-audio-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut wav = hmmly_audio::pcm::header(44_100, 1, 44_100)
+            .unwrap()
+            .to_vec();
+        wav.resize(wav.len() + 176_400, 0);
+        let digest = "a".repeat(64);
+        let object = root.join("objects/aa").join(&digest);
+        std::fs::create_dir_all(root.join("objects/aa")).unwrap();
+        std::fs::write(&object, wav).unwrap();
+        let queue = Queue::new(root.clone(), Arc::default());
+        queue.add(&digest, Product::Frames { fft_size: 1024 });
+        for _ in 0..500 {
+            if !object.exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let state = queue.state(&digest, Product::Frames { fft_size: 1024 });
+        assert_eq!(state, State::Done);
+        assert!(!object.exists());
+        let _ = std::fs::remove_dir_all(root);
     }
 }

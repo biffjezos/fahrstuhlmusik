@@ -6,7 +6,7 @@ use crate::{
     dataset_ingest::{self, UploadRefused},
     frames,
     http::{api_error, ApiJson},
-    tokenization::Product,
+    tokenization::{Product, State as Processing},
     AppState,
 };
 use axum::{
@@ -376,7 +376,18 @@ async fn tokenize_audio(
         backend: request.backend,
         card: request.card,
     };
-    Json(s.tokenizing.add(&digest, product)).into_response()
+    Json(queued(&s, &digest, product).await).into_response()
+}
+
+/// Queue a recording. Where its result exists already, audio sent for it is
+/// not kept.
+async fn queued(s: &AppState, digest: &str, product: Product) -> Processing {
+    let state = s.tokenizing.add(digest, product);
+    if state == Processing::Done {
+        let _guard = s.dataset_lock.clone().write_owned().await;
+        s.tokenizing.release(digest);
+    }
+    state
 }
 
 /// Tokens are the same on every device, so asking about them names none.
@@ -432,7 +443,7 @@ async fn make_audio_frames(
             "The server does not hold this recording. Process it again.",
         );
     }
-    Json(s.tokenizing.add(&digest, product)).into_response()
+    Json(queued(&s, &digest, product).await).into_response()
 }
 
 async fn audio_frames(

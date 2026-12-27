@@ -381,6 +381,14 @@ pub async fn stored_audio(root: &Path, sha256: &str) -> Result<Option<AudioFacts
     }))
 }
 
+/// Drop the stored audio of `digest` and what is left of its uploads. What was
+/// made of it stays.
+pub fn remove_audio(root: &Path, digest: &str) -> Result<()> {
+    let digest = digest_key(digest)?;
+    remove_uploads(root, &digest)?;
+    remove_file_if_present(&root.join(object_key(&digest)))
+}
+
 /// Where the server holds the audio `sha256`, if it does.
 pub fn audio_path(root: &Path, sha256: &str) -> Result<PathBuf> {
     let path = root.join(object_key(&digest_key(sha256)?));
