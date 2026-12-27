@@ -90,13 +90,24 @@ through the `hmmly-audio` decoder (mono or stereo). It verifies the decoded samp
 rate, channel count, and duration against the manifest (duration tolerance:
 100 ms), consumes the full stream, and rejects unsupported codecs/containers,
 truncated or malformed packets, incomplete frames, and non-finite decoded
-samples. Decoding is incremental and bounded to a maximum one-hour duration
-(with the existing 100 ms manifest tolerance) and 2 GiB of temporary float-WAV
-staging; a full recording is never retained in memory. Verified source bytes remain unchanged and content-addressed; the
+samples. Decoding is incremental, into a temporary file beside the upload: a
+recording of any length is taken, a full one is never held in memory, and only
+running out of storage stops it. Verified source bytes remain unchanged and
+content-addressed; the
 response records the validated source metadata. This validation pass does not
 rewrite or normalize the uploaded source.
 
-## Audio upload protocol v2
+## Tokenizing
+
+Audio is tokenized while it is processed, not when training starts.
+`POST /audio/{sha256}/tokens` with `{"backend": …, "card": …}` queues a stored
+recording; `GET` reports `queued` (with what it waits for), `running` (with the
+segments done), `done`, `failed` (with the reason) or `none`; `DELETE` stops it.
+The server works on one recording at a time. A dataset item gets the tokens of
+its audio from `GET /datasets/{id}/items/{item}/availability`, which answers
+`available` when the item has tokens. Training refuses an item without them.
+
+## Audio upload protocol v3
 
 A recording is uploaded by the SHA-256 of its bytes, before any manifest
 declares it.
@@ -108,8 +119,8 @@ declares it.
    Where the server holds it already, the response is `{"stored": {…}}` with
    what the server read from it: `audio_sha256`, `bytes`, `sample_rate`,
    `channels` and `duration_ms`. Otherwise it is a session with
-   `upload_version: 2`, an opaque `upload_id`, `chunk_size: 4194304` (4 MiB),
-   `offset: 0` and `max_bytes: 2147483680` (2 GiB and the upload header).
+   `upload_version: 3`, an opaque `upload_id`, `chunk_size: 4194304` (4 MiB),
+   `offset: 0`.
 
 2. Send each chunk as raw bytes:
 
@@ -144,7 +155,7 @@ declared values against the audio and writes the item's receipt.
 
 All endpoints require the configured bearer token. Upload session paths are
 validated identifiers, each session is serialized against concurrent chunk
-writes, and the same 2 GiB per-item ceiling applies. Session expiration and
+writes. A recording has no size limit. Session expiration and
 automated cleanup of abandoned sessions are not yet implemented; operators
 should account for retained staging disk usage.
 

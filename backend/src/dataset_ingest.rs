@@ -1,6 +1,6 @@
 //! Audio uploads addressed by their SHA-256, and the datasets that declare them.
 use crate::{
-    audio_decode::{decode_to_float_wav, DecodedAudioInfo},
+    audio_decode::{decode_to_pcm, DecodedAudioInfo},
     claims::{Claim, Lease},
     codec_runtime, digest,
 };
@@ -20,10 +20,8 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
 };
 
-/// The largest upload `hmmly-audio` writes: its payload limit and header.
-pub const MAX_AUDIO_BYTES: u64 = hmmly_audio::pcm::MAX_PAYLOAD_BYTES + 32;
 pub const UPLOAD_CHUNK_BYTES: usize = 4 * 1024 * 1024;
-pub const UPLOAD_PROTOCOL_VERSION: u32 = 2;
+pub const UPLOAD_PROTOCOL_VERSION: u32 = 3;
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,7 +31,6 @@ pub struct UploadSession {
     pub audio_sha256: String,
     pub chunk_size: usize,
     pub offset: u64,
-    pub max_bytes: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -41,7 +38,6 @@ pub struct UploadProgress {
     pub upload_id: String,
     pub offset: u64,
     pub chunk_size: usize,
-    pub max_bytes: u64,
 }
 
 /// What the server read from a stored recording.
@@ -58,10 +54,7 @@ pub struct AudioFacts {
 #[derive(Debug)]
 pub enum UploadRefused {
     /// The server expects another byte next.
-    Offset {
-        expected: u64,
-    },
-    TooLarge,
+    Offset { expected: u64 },
     /// Another request is using the session.
     Busy,
 }
@@ -72,7 +65,6 @@ impl std::fmt::Display for UploadRefused {
             Self::Offset { expected } => {
                 write!(f, "Upload offset conflict: server expects byte {expected}.")
             }
-            Self::TooLarge => write!(f, "Upload exceeds the 2 GiB per-item limit."),
             Self::Busy => write!(f, "Upload session is busy or locked."),
         }
     }
@@ -87,7 +79,7 @@ fn lock_upload(dir: &Path) -> Result<Lease> {
 }
 
 /// The digest in the form it is stored under.
-fn digest_key(sha256: &str) -> Result<String> {
+pub fn digest_key(sha256: &str) -> Result<String> {
     if !valid_sha256(sha256) {
         return Err(anyhow!("Invalid SHA-256 digest."));
     }
@@ -111,10 +103,7 @@ fn upload_dir(root: &Path, sha256: &str, upload_id: &str) -> Result<PathBuf> {
 async fn read_upload_session(dir: &Path) -> Result<UploadSession> {
     let bytes = fs::read(dir.join("session.json")).await?;
     let session: UploadSession = serde_json::from_slice(&bytes)?;
-    if session.upload_version != UPLOAD_PROTOCOL_VERSION
-        || session.chunk_size != UPLOAD_CHUNK_BYTES
-        || session.offset > session.max_bytes
-        || session.max_bytes > MAX_AUDIO_BYTES
+    if session.upload_version != UPLOAD_PROTOCOL_VERSION || session.chunk_size != UPLOAD_CHUNK_BYTES
     {
         return Err(anyhow!(
             "Stored upload session metadata is invalid or unsupported."
@@ -147,7 +136,6 @@ pub async fn create_upload_session(root: &Path, sha256: &str) -> Result<UploadSe
         audio_sha256: digest,
         chunk_size: UPLOAD_CHUNK_BYTES,
         offset: 0,
-        max_bytes: MAX_AUDIO_BYTES,
     };
     if let Err(error) = write_upload_session(&dir, &session).await {
         let _ = fs::remove_dir_all(&dir).await;
@@ -174,7 +162,6 @@ pub async fn upload_progress(root: &Path, sha256: &str, upload_id: &str) -> Resu
         upload_id: upload_id.to_owned(),
         offset: session.offset,
         chunk_size: session.chunk_size,
-        max_bytes: session.max_bytes,
     })
 }
 
@@ -208,9 +195,6 @@ pub async fn append_upload_chunk(
         .offset
         .checked_add(bytes.len() as u64)
         .ok_or_else(|| anyhow!("Upload size overflow."))?;
-    if next > session.max_bytes {
-        return Err(UploadRefused::TooLarge.into());
-    }
     let part = dir.join("payload.part");
     let existing = fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
     if existing < session.offset {
@@ -236,7 +220,6 @@ pub async fn append_upload_chunk(
         upload_id: upload_id.to_owned(),
         offset: session.offset,
         chunk_size: session.chunk_size,
-        max_bytes: session.max_bytes,
     })
 }
 
@@ -398,6 +381,15 @@ pub async fn stored_audio(root: &Path, sha256: &str) -> Result<Option<AudioFacts
     }))
 }
 
+/// Where the server holds the audio `sha256`, if it does.
+pub fn audio_path(root: &Path, sha256: &str) -> Result<PathBuf> {
+    let path = root.join(object_key(&digest_key(sha256)?));
+    if !path.is_file() {
+        return Err(anyhow!("The server does not hold this recording."));
+    }
+    Ok(path)
+}
+
 /// Reuse a previously ingested content-addressed object for another dataset item.
 /// The source digest and declared audio metadata are rechecked before a dataset receipt is written.
 pub async fn reuse_existing_object(
@@ -466,6 +458,7 @@ pub fn remove_undeclared_audio(root: &Path, sha256: &str) -> Result<bool> {
     if declared {
         return Ok(false);
     }
+    remove_audio_tokens(root, &sha256.to_ascii_lowercase())?;
     remove_uploads(root, &digest)?;
     match std::fs::remove_file(root.join(object_key(&digest))) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
@@ -509,6 +502,15 @@ fn remove_uploads(root: &Path, digest: &str) -> Result<()> {
     }
 }
 
+/// Tokens kept by the audio they were made from go with that audio; a dataset
+/// keeps its own.
+fn remove_audio_tokens(root: &Path, digest: &str) -> Result<()> {
+    match std::fs::remove_file(crate::codec_runtime::audio_tokens_path(root, digest)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
 /// Remove the source audio of the items of `manifest`, which may be older than
 /// the stored one of its dataset. Audio that another dataset declares is kept,
 /// and so is that of items added to this one since. Nothing may be storing or
@@ -537,6 +539,7 @@ pub fn remove_unshared_sources(root: &Path, manifest: &DatasetManifest) -> Resul
         if kept.contains(&digest) {
             continue;
         }
+        remove_audio_tokens(root, &digest)?;
         remove_uploads(root, &digest)?;
         match std::fs::remove_file(root.join("objects").join(&digest[..2]).join(&digest)) {
             Ok(()) => removed += 1,
@@ -594,16 +597,33 @@ pub fn purge_unowned_data(root: &Path) -> Result<()> {
     ] {
         remove_dir_if_present(&root.join(directory))?;
     }
+    purge_old_audio_tokens(root)
+}
+
+/// Tokens kept by their audio are removed with it only for the current version
+/// of the preprocessing: those of others are of no use and go.
+fn purge_old_audio_tokens(root: &Path) -> Result<()> {
+    let entries = match std::fs::read_dir(root.join("audio-tokens")) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_name() != hmmly_ml_audio::codec::INPUT_VERSION {
+            std::fs::remove_dir_all(entry.path())?;
+        }
+    }
     Ok(())
 }
 
 /// Decode the whole recording once: what it is, and how long.
 fn describe_audio(path: &Path) -> Result<(DecodedAudioInfo, u64)> {
     let decoded_path = path.with_extension(format!(
-        "{}.validated-audio.wav",
+        "{}.validated-audio.pcm",
         TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
-    let decoded = decode_to_float_wav(path, &decoded_path);
+    let decoded = decode_to_pcm(path, &decoded_path);
     let _ = std::fs::remove_file(&decoded_path);
     let info = decoded?;
     if info.sample_rate == 0 || info.frames == 0 {
@@ -771,11 +791,6 @@ pub async fn store_audio(
             }
         };
         total = total.saturating_add(chunk.len() as u64);
-        if total > MAX_AUDIO_BYTES {
-            drop(file);
-            let _ = fs::remove_file(&temp).await;
-            return Err(anyhow!("Audio upload exceeds the 2 GiB per-item limit."));
-        }
         hasher.update(&chunk);
         if let Err(error) = file.write_all(&chunk).await {
             drop(file);
@@ -847,6 +862,24 @@ mod tests {
             metadata: BTreeMap::new(),
         }
     }
+    #[test]
+    fn tokens_of_other_preprocessing_versions_are_purged_at_start() {
+        let root = std::env::temp_dir().join(format!("old-tokens-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let current = crate::codec_runtime::audio_tokens_path(&root, &"a".repeat(64));
+        let old = root
+            .join("audio-tokens/earlier")
+            .join("a".repeat(64) + ".fsc");
+        for path in [&current, &old] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"tokens").unwrap();
+        }
+        purge_unowned_data(&root).unwrap();
+        assert!(current.is_file());
+        assert!(!old.parent().unwrap().exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn rejects_path_like_ids() {
         assert!(!valid_id("../outside"));

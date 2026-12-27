@@ -27,9 +27,6 @@ self.uploadRecordings = async (job, tell, halt) => {
         tell({ id, facts: session.stored, message: `Already on the server · ${position}` });
         continue;
       }
-      if (blob.size > session.max_bytes) {
-        throw Object.assign(new Error(`It exceeds the server's ${megabytes(session.max_bytes)} MB limit for one recording.`), { status: 413 });
-      }
       const upload = `${audio}/${encodeURIComponent(session.upload_id)}`;
       job.resume = { sha256, upload_id: session.upload_id };
       tell({ id, resume: job.resume });

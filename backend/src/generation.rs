@@ -29,7 +29,7 @@ use fahrstuhlmusik_song::{render, stereo, wav_bytes, Report, DEFAULT_TOP_K};
 use hmmly_audio::Planar;
 use hmmly_ml_audio::{
     codec::EncodecDecoder,
-    generate::{CpuEngine, Engine, GenerateOptions, MAX_SECONDS, MAX_TEMPERATURE, MIN_TEMPERATURE},
+    generate::{CpuEngine, Engine, GenerateOptions},
     model::Frame,
 };
 use hmmly_ml_audio_cuda::CudaEngine;
@@ -53,6 +53,7 @@ const IDLE: Duration = Duration::from_secs(600);
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/models/transformer/generate", post(start))
+        .route("/models/transformer/generation-jobs", get(current))
         .route(
             "/models/transformer/generation-jobs/{job_id}",
             get(status).post(cancel),
@@ -78,6 +79,8 @@ struct Output {
     matmul: Option<&'static str>,
     backend: Backend,
     card: u32,
+    /// Made until stopped.
+    continuous: bool,
     run: Run,
 }
 
@@ -109,6 +112,7 @@ impl Output {
             "matmul": self.matmul,
             "backend": self.backend,
             "card": self.card,
+            "continuous": self.continuous,
         })
     }
 
@@ -240,10 +244,8 @@ struct GenerateRequest {
 
 impl GenerateRequest {
     fn options(&self) -> Result<GenerateOptions> {
-        if self.seconds > MAX_SECONDS
-            || !(MIN_TEMPERATURE..=MAX_TEMPERATURE).contains(&self.temperature)
-        {
-            return Err(anyhow!("Allowed: up to {MAX_SECONDS} seconds, or 0 for continuous, temperature {MIN_TEMPERATURE}-{MAX_TEMPERATURE}."));
+        if !(self.temperature.is_finite() && self.temperature > 0.0) {
+            return Err(anyhow!("The temperature is a number above 0."));
         }
         let top_k = self.top_k.unwrap_or(DEFAULT_TOP_K);
         if top_k > 1024 {
@@ -315,9 +317,9 @@ async fn start(State(s): State<AppState>, ApiJson(request): ApiJson<GenerateRequ
             )
         }
     };
-    let lease = match Lease::acquire([Claim::generating(backend, card), Claim::Song]) {
+    let lease = match take_over(&s, backend, card).await {
         Ok(lease) => lease,
-        Err(taken) => return claims::busy_response(taken),
+        Err(refused) => return refused,
     };
     let jobs = jobs_dir(&s);
     let job_id = new_id("song");
@@ -345,6 +347,7 @@ async fn start(State(s): State<AppState>, ApiJson(request): ApiJson<GenerateRequ
             matmul: None,
             backend,
             card,
+            continuous: options.seconds == 0,
             run,
         };
         output.run.begin()?;
@@ -374,6 +377,62 @@ async fn start(State(s): State<AppState>, ApiJson(request): ApiJson<GenerateRequ
         Json(json!({"job_id": job_id, "seed": options.seed})),
     )
         .into_response()
+}
+
+/// The claims of a new song. A song still being made is stopped for it: there
+/// is one at a time, and whoever asks for a new one has done with the old.
+async fn take_over(s: &AppState, backend: Backend, card: u32) -> Result<Lease, Response> {
+    loop {
+        // The song first, so that a clash with one is told apart.
+        match Lease::acquire([Claim::Song, Claim::generating(backend, card)]) {
+            Ok(lease) => return Ok(lease),
+            Err(Claim::Song) => {
+                if let Some(job_id) = newest_song(s) {
+                    // It ends between two pieces; until then it holds its claims.
+                    if let Err(error) = s.jobs.cancel(Kind::Song, &job_id) {
+                        return Err(api_error(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "JOB_STORE_FAILED",
+                            format!("{error:#}"),
+                        ));
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            Err(taken) => return Err(claims::busy_response(taken)),
+        }
+    }
+}
+
+/// The newest song's job, whose folder is the only one kept.
+fn newest_song(state: &AppState) -> Option<String> {
+    let entry = fs::read_dir(jobs_dir(state)).ok()?.flatten().next()?;
+    entry.file_name().into_string().ok()
+}
+
+/// The song being made, so that a page that lost it finds it again: its report
+/// with `job_id`, or a null `job_id`.
+async fn current(State(s): State<AppState>) -> Response {
+    let found = newest_song(&s).map(|job_id| {
+        let report = s.jobs.status(Kind::Song, &job_id);
+        (job_id, report)
+    });
+    match found {
+        Some((job_id, Ok(Some(mut report))))
+            if report.get("state").and_then(Value::as_str) == Some("running") =>
+        {
+            if let Some(fields) = report.as_object_mut() {
+                fields.insert("job_id".to_owned(), json!(job_id));
+            }
+            Json(report).into_response()
+        }
+        Some((_, Err(error))) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "JOB_STORE_FAILED",
+            format!("{error:#}"),
+        ),
+        _ => Json(json!({ "job_id": null })).into_response(),
+    }
 }
 
 fn job_dir(state: &AppState, job_id: &str) -> Option<PathBuf> {
@@ -433,6 +492,37 @@ mod tests {
 
     /// A model made by this app loads in hmmly-ml and yields audio files.
     #[test]
+    fn a_new_song_stops_the_one_being_made() {
+        let _serial = claims::GPU_TESTS.lock().unwrap();
+        let root = std::env::temp_dir().join(format!("song-over-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let state = crate::test_state(&root);
+        let held = Lease::acquire([Claim::Song, Claim::generating(Backend::Cpu, 0)]).unwrap();
+        let run = state
+            .jobs
+            .start(Kind::Song, "old", json!({"continuous": true}))
+            .unwrap();
+        run.begin().unwrap();
+        fs::create_dir_all(jobs_dir(&state).join("old")).unwrap();
+        run.report(1, json!({"state": "running"})).unwrap();
+        let running = state.jobs.status(Kind::Song, "old").unwrap().unwrap();
+        assert_eq!(running["state"], "running");
+        assert_eq!(newest_song(&state).as_deref(), Some("old"));
+        // The old song's thread: it ends once cancelled, and frees its claims.
+        let old = std::thread::spawn(move || {
+            while !run.cancelled() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            drop(held);
+        });
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let lease = runtime.block_on(take_over(&state, Backend::Cpu, 0));
+        assert!(lease.is_ok());
+        old.join().unwrap();
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn an_initialized_model_generates_segments() {
         let root = std::env::temp_dir().join(format!("generation-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -468,6 +558,7 @@ mod tests {
             waited: Duration::ZERO,
             backend: Backend::Cpu,
             card: 0,
+            continuous: false,
             matmul: None,
             run: jobs.start(Kind::Song, "s", json!({})).unwrap(),
         };

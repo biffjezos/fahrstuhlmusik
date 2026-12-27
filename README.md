@@ -45,7 +45,7 @@ The Transformer trains on EnCodec tokens. **Recordings → Where to process** sa
 
 ## Processing recordings
 
-On the Recordings tab choose where to process, add recordings and press **Process**: one recording at a time goes to its result: in the browser it is decoded and tokenized; **your original files** go to the server as they are (only MP4/M4A, which the server cannot read, are decoded here); **decoded audio** is decoded here and sent. Decoded audio is not stored. Nothing starts by itself. **Stop** ends the work and keeps what is done. A recording that cannot be processed says why and is tried again only when asked. A removed recording is not worked on or sent. **Train** does not process. A recording of more than an hour is still refused.
+On the Recordings tab choose where to process, add recordings and press **Process**: one recording at a time goes to its result: in the browser it is decoded and tokenized; **your original files** go to the server as they are and are tokenized there (only MP4/M4A, which the server cannot read, are decoded here); **decoded audio** is decoded here, sent and tokenized there. The server queues what it was sent, tokenizes it on the device chosen for training and goes on when the page is closed. Decoded audio is not stored. Nothing starts by itself. **Stop** ends the work and keeps what is done. A recording that cannot be processed says why and is tried again only when asked. A removed recording is not worked on or sent. **Train** does not process.
 
 ## Model size
 
@@ -53,7 +53,7 @@ On the Recordings tab choose where to process, add recordings and press **Proces
 
 ## Transformer generation
 
-**Generate** produces from the chosen model. With the Transformer it makes a fixed length of at most one hour, or continuously until stopped. A continuous song is made about a minute ahead of what plays, **Save audio** holds its last hour, and it stops by itself if the page has fetched nothing for ten minutes. The GPU samples the frames with `hmmly-ml`; its EnCodec decoder turns them into 48 kHz stereo audio on the same GPU, one WAV segment at a time. The server keeps only the newest song: use **Save audio**. API: `POST /models/transformer/generate`, `GET`/`POST` (cancel) `/models/transformer/generation-jobs/<job>`, `GET …/segments/<n>`. The image holds the `facebook/encodec_48khz` weights (`ENCODEC_WEIGHTS`), which carry their publisher's licence.
+**Generate** produces from the chosen model. With the Transformer it makes a fixed length, or continuously until stopped. A continuous song is made about a minute ahead of what plays, **Save audio** holds its last hour, and it stops by itself if the page has fetched nothing for ten minutes. The GPU samples the frames with `hmmly-ml`; its EnCodec decoder turns them into 48 kHz stereo audio on the same GPU, one WAV segment at a time. The server keeps only the newest song: use **Save audio**. API: `POST /models/transformer/generate`, `GET`/`POST` (cancel) `/models/transformer/generation-jobs/<job>`, `GET …/segments/<n>`. The image holds the `facebook/encodec_48khz` weights (`ENCODEC_WEIGHTS`), which carry their publisher's licence.
 
 ## Server API and jobs
 

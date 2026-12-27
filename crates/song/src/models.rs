@@ -1,0 +1,81 @@
+//! What a model file says about itself, read the same way by the server and by
+//! a browser that keeps models without one.
+use anyhow::{anyhow, Context, Result};
+use hmmly_ml_audio::{
+    artifact::{self, ModelInfo},
+    spectral::SAMPLE_RATE as SPECTRAL_SAMPLE_RATE,
+};
+use serde::Serialize;
+use serde_json::{json, Value};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelType {
+    Spectral,
+    Transformer,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Info {
+    pub model_id: String,
+    #[serde(rename = "type")]
+    pub model_type: ModelType,
+    pub parameter_count: u64,
+    pub trained: bool,
+    pub training: Value,
+}
+
+/// The one rule for model and job IDs, which become file names and artifact ids.
+#[must_use]
+pub fn safe_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 95
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Check a model file of any type completely and describe it.
+///
+/// # Errors
+///
+/// The file is not a model, or the name in it cannot be one.
+pub fn describe(bytes: &[u8]) -> Result<Info> {
+    let info = match artifact::inspect(bytes).context("Not a model file of a known type.")? {
+        ModelInfo::Transformer {
+            model_id,
+            config,
+            parameter_count,
+            trained,
+        } => Info {
+            model_id,
+            model_type: ModelType::Transformer,
+            parameter_count,
+            trained,
+            training: json!({
+                "sample_rate": config.sample_rate, "layers": config.layers,
+                "hidden_size": config.hidden_size,
+            }),
+        },
+        ModelInfo::Spectral {
+            model_id,
+            frames_learned,
+            parameter_count,
+            trained,
+            ..
+        } => Info {
+            model_id,
+            model_type: ModelType::Spectral,
+            parameter_count,
+            trained,
+            training: json!({"sample_rate": SPECTRAL_SAMPLE_RATE, "frames": frames_learned}),
+        },
+    };
+    // The name inside the file becomes its id.
+    if !safe_id(&info.model_id) {
+        return Err(anyhow!(
+            "A name may hold ASCII letters, digits, '-' and '_', at most 95 characters."
+        ));
+    }
+    Ok(info)
+}

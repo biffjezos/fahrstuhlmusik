@@ -1,6 +1,7 @@
 // One panel generates with either trainer. A Transformer song is a job whose
 // segments play as they appear; the Spectral model returns one finished file.
 import { blobRequest, modelBlob, request, save } from "./http.js?v=dev";
+import * as kept from "./local-models.js?v=dev";
 import { $, fill, invalid, keepOnChange, on, status } from "./ui.js?v=dev";
 import { duration, gpuTiles, number, tiles } from "./metrics.js?v=dev";
 import { browserSong, webgpuUnavailable } from "./browser-song.js?v=dev";
@@ -17,13 +18,14 @@ const api = (path, options) => request(path, { ...options, server: "generate" })
 
 // What each trainer allows: its length and temperature.
 const LIMITS = {
-  transformer: { generateSeconds: [1, 3600, 30], generateTemperature: [0.05, 2, 1] },
+  transformer: { generateSeconds: [1, "", 30], generateTemperature: ["", "", 1] },
   spectral: { generateSeconds: [2, 600, 12], generateTemperature: [0.1, 2, 0.8] },
 };
 // Every segment is a 16-bit stereo WAV with this header length.
 const HEADER_BYTES = 44;
 // A continuous song is fetched this many seconds ahead of what plays, and
-// "Save audio" holds its last hour (a segment is 0.99 s).
+// "Save audio" holds its last hour (a segment is 0.99 s); a fixed length is
+// held whole.
 const LEAD_SECONDS = 30;
 const KEPT_SEGMENTS = 3637;
 
@@ -40,6 +42,10 @@ let running = false;
 let spectralAudio = null;
 let spectralBusy = false;
 let models = [];
+// Those this browser keeps.
+let ownModels = [];
+// A song asked of the server and not answered yet.
+let starting = false;
 // Stops what is being made in this browser; `songName` is its file name.
 let stopHere = null;
 let songName = "";
@@ -47,7 +53,9 @@ let songName = "";
 function buttons() {
   const transformer = trainer() === "transformer";
   const unchosen = here() ? !$("generateBackend").value : cardsMissing("generate");
-  $("generate").disabled = (transformer ? running : spectralBusy) || unchosen;
+  // Asking the server for a new song stops the one it is making.
+  const busy = transformer ? (here() ? running : starting) : spectralBusy;
+  $("generate").disabled = busy || unchosen;
   $("generateStop").disabled = !(transformer ? running : spectralBusy && stopHere);
   $("generateSave").disabled = transformer ? !segments.length : !spectralAudio;
 }
@@ -79,7 +87,7 @@ function showLocation() {
 
 function showFit() {
   const modelId = $("generateModel").value;
-  const onServer = trainer() === "transformer" && !here() && modelId;
+  const onServer = trainer() === "transformer" && !here() && modelId && models.some((model) => model.model_id === modelId);
   warnFit("generateFit", "generate", onServer ? { model_id: modelId } : null);
 }
 
@@ -97,9 +105,10 @@ function showTrainer() {
 }
 
 function showModels() {
-  const own = models.filter((model) => model.type === trainer() && (trainer() === "transformer" || model.trained));
+  const listed = [...models, ...ownModels.filter((own) => !models.some((model) => model.model_id === own.model_id))];
+  const own = listed.filter((model) => model.type === trainer() && (trainer() === "transformer" || model.trained));
   const options = own.map((model) =>
-    new Option(`${model.model_id} · ${model.trained ? "trained" : "untrained"}`, model.model_id));
+    new Option(`${model.model_id} · ${model.trained ? "trained" : "untrained"}${model.file ? " · in this browser" : ""}`, model.model_id));
   // With several models the user picks one; a single one needs no picking.
   if (options.length > 1) options.unshift(new Option("Select a model", ""));
   fill($("generateModel"), options.length ? options : [new Option("Train a model first", "")]);
@@ -123,6 +132,7 @@ $("generateBackend").addEventListener("change", () => {
 });
 on("trainerchange", showTrainer);
 async function loadModels() {
+  ownModels = await kept.localModels();
   try {
     models = await api("/models");
   } catch {
@@ -130,9 +140,10 @@ async function loadModels() {
     models = [];
   }
   showModels();
+  await findSong();
 }
 
-for (const event of ["connected", "generationconnected", "serverschanged", "modelschanged"]) on(event, loadModels);
+for (const event of ["connected", "generationconnected", "serverschanged", "modelschanged", "localmodelschanged"]) on(event, loadModels);
 on("viewshown", (view) => {
   if (view === "generate") loadModels();
 });
@@ -202,7 +213,7 @@ async function follow(id) {
       if (id !== job) return;
       fetched += 1;
       segments.push(blob);
-      if (segments.length > KEPT_SEGMENTS) segments.shift();
+      if (continuous && segments.length > KEPT_SEGMENTS) segments.shift();
       buttons();
       await play(blob);
     }
@@ -226,31 +237,83 @@ async function follow(id) {
   }
 }
 
+// A song the server is making that this page lost, as after a reload: it is
+// shown again, so that it can be heard and stopped.
+async function findSong() {
+  if (running || here()) return;
+  let report;
+  try {
+    report = await api("/models/transformer/generation-jobs");
+  } catch {
+    // Not connected: Settings says why.
+    return;
+  }
+  if (!report.job_id || running) return;
+  continuous = report.continuous;
+  await newSong();
+  job = report.job_id;
+  songName = job;
+  // A continuous song keeps only what was not yet heard.
+  fetched = continuous ? Math.max(0, report.segments - LEAD_SECONDS) : 0;
+  buttons();
+  // A browser plays nothing until the page is clicked; a click on Stop is not
+  // a wish to hear it.
+  const hear = (event) => {
+    if (event.target === $("generateStop")) return;
+    document.removeEventListener("click", hear);
+    if (audio.state === "suspended") audio.resume();
+  };
+  document.addEventListener("click", hear);
+  await follow(job);
+}
+
 async function generateSong(model, seconds, temperature) {
   continuous = $("generateContinuous").checked;
+  starting = true;
   status("transformerGenerateStatus", "Starting…");
   try {
     await newSong();
     const seed = $("generateSeed").value.trim();
+    await kept.onServer(model, "generate");
     const { backend, cards: [card] } = chosen("generate");
     const started = await api("/models/transformer/generate", { method: "POST", json: {
       model_id: model, backend, card, seconds: continuous ? 0 : seconds, temperature, ...(seed ? { seed: Number(seed) } : {}),
     } });
     job = started.job_id;
     songName = job;
+    starting = false;
+    buttons();
     await follow(job);
   } catch (error) {
+    starting = false;
     status("transformerGenerateStatus", `Generation failed: ${error.message}`, true);
     finished();
   }
 }
 
-// The model to make a song from here: the chosen file, or the server's.
+// The model to make a song from here, the one the list shows: the server's if
+// it has that name, else the one kept here.
 async function localModel(model) {
-  const file = $("generateModelFile").files[0];
-  const bytes = await (file ?? await modelBlob(model, { server: "generate" })).arrayBuffer();
-  return { bytes, name: file ? file.name.replace(/\.safetensors$/i, "") : model };
+  const own = models.some((listed) => listed.model_id === model) ? null : await kept.localModel(model);
+  const bytes = await (own?.file ?? await modelBlob(model, { server: "generate" })).arrayBuffer();
+  return { bytes, name: model };
 }
+
+// A file chosen here is loaded like any other and selected.
+$("generateModelFile").addEventListener("change", async (event) => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (!file) return;
+  try {
+    const { name, problem } = await kept.keepModel(file, (known) => confirm(`Replace the model "${known}" kept in this browser?`));
+    if (!name) return;
+    await loadModels();
+    $("generateModel").value = name;
+    if (problem) status(`${trainer()}GenerateStatus`, `${name} is loaded until this page is closed; the browser could not store it: ${problem}`, true);
+  } catch (error) {
+    status(`${trainer()}GenerateStatus`, error.message, true);
+  }
+});
 
 async function generateHere(model, seconds, temperature) {
   continuous = false;
@@ -300,7 +363,8 @@ async function showFile(blob, seconds, began) {
   await $("player").play().catch(() => status("spectralGenerateStatus", "Audio is ready. Press play."));
 }
 
-function fromServer(model, seconds, temperature) {
+async function fromServer(model, seconds, temperature) {
+  await kept.onServer(model, "generate");
   const { backend, cards: [card] } = chosen("generate");
   return blobRequest("/generate", { server: "generate", method: "POST", json: { model_id: model, backend, card, seconds, temperature } });
 }
@@ -342,8 +406,7 @@ async function generateFile(model, seconds, temperature) {
 $("generate").addEventListener("click", () => {
   const name = trainer();
   const model = $("generateModel").value;
-  const ownFile = here() && $("generateModelFile").files.length;
-  if (!model && !ownFile) return status(`${name}GenerateStatus`, $("generateModel").length > 1 ? "Select a model." : "Train a model first.", true);
+  if (!model) return status(`${name}GenerateStatus`, $("generateModel").length > 1 ? "Select a model." : "Train a model first.", true);
   const fields = [$("generateSeconds"), $("generateTemperature")].filter((field) => !field.disabled);
   if (!fields.every((field) => field.checkValidity())) return status(`${name}GenerateStatus`, "Correct the marked values first.", true);
   const start = name === "spectral" ? generateFile : here() ? generateHere : generateSong;

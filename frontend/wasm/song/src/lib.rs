@@ -55,6 +55,13 @@ pub fn codec_url() -> String {
     CODEC_URL.to_owned()
 }
 
+/// What a model file says about itself, as JSON: the same as a server lists.
+#[wasm_bindgen]
+pub fn model_info(model: Vec<u8>) -> Result<String, JsError> {
+    let info = fahrstuhlmusik_song::models::describe(&model).map_err(error)?;
+    serde_json::to_string(&info).map_err(error)
+}
+
 /// How audio reaches the encoder; the server takes only tokens of its own.
 #[wasm_bindgen]
 pub fn input_version() -> String {
@@ -88,24 +95,38 @@ async fn tokens(
     Ok(file)
 }
 
-/// The encoder on the chosen backend, its weights read once for all the
-/// recordings.
+/// The encoder on the chosen backend, its weights read and uploaded once for
+/// all the recordings.
 #[wasm_bindgen]
 pub struct Tokenizer {
-    encoder: EncodecEncoder,
-    backend: Backend,
+    encoder: Ready,
+}
+
+enum Ready {
+    Cpu(Box<EncodecEncoder>),
+    Webgpu(Box<WgpuEncodecEncoder<'static>>),
 }
 
 #[wasm_bindgen]
 impl Tokenizer {
     pub async fn open(backend: String, codec: Vec<u8>) -> Result<Tokenizer, JsError> {
         // The page drops its stored copy when it sees this prefix.
-        let encoder = EncodecEncoder::load(codec.as_slice())
+        let host = EncodecEncoder::load(codec.as_slice())
             .map_err(|cause| error(format!("EnCodec weights: {cause}")))?;
-        Ok(Self {
-            encoder,
-            backend: open(&backend).await?,
-        })
+        let encoder = match self::open(&backend).await? {
+            Backend::Cpu => Ready::Cpu(Box::new(host)),
+            Backend::Webgpu(device) => {
+                // The device's encoder borrows the weights for as long as it
+                // lives: they are kept until the page ends this worker, which
+                // opens one tokenizer.
+                let host: &'static EncodecEncoder = Box::leak(Box::new(host));
+                let encoder = WgpuEncodecEncoder::new(&device, host)
+                    .await
+                    .map_err(error)?;
+                Ready::Webgpu(Box::new(encoder))
+            }
+        };
+        Ok(Self { encoder })
     }
 
     /// The token file of a recording's upload file. `progress(segments)` is
@@ -116,14 +137,9 @@ impl Tokenizer {
         pcm: Vec<u8>,
         progress: js_sys::Function,
     ) -> Result<Vec<u8>, JsError> {
-        match &self.backend {
-            Backend::Cpu => tokens(&self.encoder, &pcm, &progress).await,
-            Backend::Webgpu(device) => {
-                let encoder = WgpuEncodecEncoder::new(device, &self.encoder)
-                    .await
-                    .map_err(error)?;
-                tokens(&encoder, &pcm, &progress).await
-            }
+        match &self.encoder {
+            Ready::Cpu(encoder) => tokens(&**encoder, &pcm, &progress).await,
+            Ready::Webgpu(encoder) => tokens(&**encoder, &pcm, &progress).await,
         }
     }
 }

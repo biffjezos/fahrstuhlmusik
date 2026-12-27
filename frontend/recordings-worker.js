@@ -1,12 +1,28 @@
 // The heavy work on a recording, off the page's thread. One worker does one
 // piece of work, so that its memory goes with it.
 import { sha256Hex } from "./digest.js?v=dev";
-import init, { pcm_file as pcmFile, unreadable_reason as unreadableReason } from "./pkg/audio_preprocessor.js";
+import init, { pcm_header as pcmHeader, pcm_piece as pcmPiece, unreadable_reason as unreadableReason } from "./pkg/audio_preprocessor.js";
+
+// Frames converted at a time.
+const PIECE = 1 << 20;
+
+// The upload file of decoded audio, made piece by piece.
+function pcmFile({ planar, rate, channels }) {
+  const frames = planar.length / channels;
+  const parts = [pcmHeader(rate, channels, frames)];
+  for (let at = 0; at < frames; at += PIECE) {
+    const length = Math.min(PIECE, frames - at);
+    const piece = new Float32Array(length * channels);
+    for (let c = 0; c < channels; c++) piece.set(planar.subarray(c * frames + at, c * frames + at + length), c * length);
+    parts.push(pcmPiece(piece, channels));
+  }
+  return new Blob(parts, { type: "application/vnd.fahrstuhlmusik.pcm" });
+}
 
 async function answer(data) {
   if (data.digest) return sha256Hex(data.digest);
   if (data.planar) {
-    const file = new Blob([pcmFile(data.rate, data.planar, data.channels)], { type: "application/vnd.fahrstuhlmusik.pcm" });
+    const file = pcmFile(data);
     return { payload: file, sha256: await sha256Hex(file) };
   }
   return unreadableReason(new Uint8Array(await data.file.arrayBuffer())) ?? null;

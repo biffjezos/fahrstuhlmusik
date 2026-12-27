@@ -54,6 +54,7 @@
 <div class="panel">
 <label class="field-label" for="datasetTokenizer">Where to process (Transformer)</label>
 <select id="datasetTokenizer" class="form-select dark-input" data-save><option value="">Select where</option><option value="original">On the server: uploads your original files</option><option value="server">On the server: uploads the decoded audio</option><option value="cpu">In this browser on the CPU: uploads tokens only</option><option value="webgpu">In this browser with WebGPU: uploads tokens only</option></select>
+<div id="datasetAdapter" class="inline-status" hidden></div>
 <label class="field-label" for="datasetAudioFiles">Recordings</label>
 <input id="datasetAudioFiles" type="file" accept=".mp3,.m4a,.wav,.flac,.ogg,.mp4,.m4v,.mp4v,audio/*,video/mp4,video/x-m4v" multiple class="form-control file-input">
 <div class="button-row"><button id="processRecordings" class="btn-primary-custom" type="button">Process</button><button id="stopProcessing" class="btn-danger-quiet" type="button" hidden>Stop</button></div>
@@ -138,7 +139,7 @@
 <div id="generateBackendField" hidden><label class="field-label" for="generateBackend">Backend</label><select id="generateBackend" class="form-select dark-input"></select></div>
 <div><label class="field-label" for="generateModel">Model</label><select id="generateModel" class="form-select dark-input"><option value="">Select a model</option></select></div>
 <div><label class="field-label" for="generateSeconds">Length in seconds</label><input type="number" id="generateSeconds" class="form-control dark-input" required></div>
-<div><label class="field-label" for="generateTemperature">Temperature</label><input type="number" id="generateTemperature" class="form-control dark-input" step="0.05" required></div>
+<div><label class="field-label" for="generateTemperature">Temperature</label><input type="number" id="generateTemperature" class="form-control dark-input" step="any" required></div>
 <div data-trainer="transformer"><label class="field-label" for="generateSeed">Seed (optional)</label><input type="number" id="generateSeed" class="form-control dark-input" min="0" data-save></div>
 </div>
 <div id="localModel" hidden><label class="field-label" for="generateModelFile">Or a model file on this computer</label><input type="file" id="generateModelFile" class="form-control file-input" accept=".safetensors"></div>
@@ -167,12 +168,17 @@
 <div class="button-row library-switch"><button type="button" class="btn-outline-custom" data-show-library="models">Models</button><button type="button" class="btn-outline-custom" data-show-library="recordings">Recordings</button></div>
 <div data-library="models">
 <div class="panel">
+<div class="panel-kicker">IN THIS BROWSER</div>
+<div class="button-row"><button id="loadModel" class="btn-primary-custom" type="button">Load a model file</button></div>
+<input type="file" id="libraryModelFile" accept=".safetensors" aria-label="Model file to load" hidden>
+<div id="localModelStatus" class="inline-status" role="status"></div>
+<div id="localModelList" class="model-list" aria-live="polite"></div>
+</div>
+<div class="panel mt-3">
 <div class="panel-kicker">ON THE SERVER</div>
 <div id="libraryServerChoice" hidden><label class="field-label" for="libraryServer">Server</label><select id="libraryServer" class="form-select dark-input"><option value="train">Training server</option><option value="generate">Generation server</option></select></div>
 <div id="libraryStatus" class="inline-status" role="status"></div>
 <div id="modelLibraryList" class="model-list" aria-live="polite"></div>
-<label class="field-label" for="libraryModelFile">Import a model file</label>
-<input type="file" id="libraryModelFile" class="form-control file-input" accept=".safetensors">
 </div>
 <div class="panel mt-3">
 <div class="panel-kicker">PUBLISHED MODELS</div>

@@ -1,6 +1,7 @@
 //! Dataset routes.
 use crate::{
     claims, codec_runtime,
+    compute::{self, Backend},
     dataset_ingest::{self, UploadRefused},
     http::{api_error, ApiJson},
     AppState,
@@ -13,8 +14,9 @@ use axum::{
     routing::{delete, get, post, put},
     Json, Router,
 };
-use hmmly_dataset::DatasetManifest;
+use hmmly_dataset::{DatasetItem, DatasetManifest};
 use hmmly_ml_audio::codec::INPUT_VERSION;
+use serde::Deserialize;
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -30,6 +32,12 @@ pub(crate) fn routes() -> Router<AppState> {
             put(put_dataset_tokens),
         )
         .route("/audio/{sha256}", delete(delete_audio))
+        .route(
+            "/audio/{sha256}/tokens",
+            get(audio_tokens)
+                .post(tokenize_audio)
+                .delete(stop_audio_tokens),
+        )
         .route("/audio/{sha256}/uploads", post(create_audio_upload))
         .route(
             "/audio/{sha256}/uploads/{upload_id}",
@@ -174,12 +182,15 @@ async fn dataset_item_availability(
             )
         }
     };
-    match dataset_ingest::reuse_existing_object(&s.dataset_dir, &dataset_id, &item).await {
-        Ok(Some(receipt)) => {
-            Json(serde_json::json!({"available":true,"reused":true,"receipt":receipt}))
-                .into_response()
-        }
-        Ok(None) => Json(serde_json::json!({"available":false,"reused":false})).into_response(),
+    let found = async {
+        dataset_ingest::reuse_existing_object(&s.dataset_dir, &dataset_id, &item).await?;
+        let root = s.dataset_dir.clone();
+        tokio::task::spawn_blocking(move || codec_runtime::adopt_tokens(&root, &dataset_id, &item))
+            .await?
+    };
+    // Available is what training can use: the item's tokens.
+    match found.await {
+        Ok(available) => Json(serde_json::json!({ "available": available })).into_response(),
         Err(error) => api_error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "EXISTING_AUDIO_OBJECT_INVALID",
@@ -213,7 +224,15 @@ async fn put_dataset_tokens(
         );
     }
     let source = source.to_owned();
-    let bytes = match to_bytes(body, codec_runtime::MAX_TOKEN_FILE_BYTES).await {
+    // Not held while the client sends: see the chunks of an upload.
+    let item = {
+        let _guard = s.dataset_lock.clone().read_owned().await;
+        match token_item(&s.dataset_dir, &dataset_id, &item_id, &source).await {
+            Ok(item) => item,
+            Err(refused) => return refused,
+        }
+    };
+    let bytes = match to_bytes(body, codec_runtime::token_file_bound(item.duration_ms)).await {
         Ok(value) => value,
         Err(error) => {
             return api_error(
@@ -223,25 +242,49 @@ async fn put_dataset_tokens(
             )
         }
     };
-    let guard = s.dataset_lock.clone().read_owned().await;
-    let item = match dataset_ingest::load_manifest_item(&s.dataset_dir, &dataset_id, &item_id).await
-    {
-        Ok(item) => item,
-        Err(error) => {
-            return api_error(
+    store_token_file(&s, dataset_id, &item_id, &source, bytes.to_vec()).await
+}
+
+/// The item tokens of `source` are for, as the dataset declares it now.
+async fn token_item(
+    root: &std::path::Path,
+    dataset_id: &str,
+    item_id: &str,
+    source: &str,
+) -> Result<DatasetItem, Response> {
+    let item = dataset_ingest::load_manifest_item(root, dataset_id, item_id)
+        .await
+        .map_err(|error| {
+            api_error(
                 StatusCode::NOT_FOUND,
                 "DATASET_ITEM_NOT_REGISTERED",
                 format!("{error:#}"),
             )
-        }
-    };
-    if !item.audio_sha256.eq_ignore_ascii_case(&source) {
-        return api_error(
+        })?;
+    if !item.audio_sha256.eq_ignore_ascii_case(source) {
+        return Err(api_error(
             StatusCode::CONFLICT,
             "TOKEN_SOURCE_MISMATCH",
             "These tokens were made from other audio than the manifest declares.",
-        );
+        ));
     }
+    Ok(item)
+}
+
+/// Keep a received token file. The item is looked up again: the dataset may
+/// have changed while the file arrived.
+async fn store_token_file(
+    s: &AppState,
+    dataset_id: String,
+    item_id: &str,
+    source: &str,
+    bytes: Vec<u8>,
+) -> Response {
+    let guard = s.dataset_lock.clone().read_owned().await;
+    let item = match token_item(&s.dataset_dir, &dataset_id, item_id, source).await {
+        Ok(item) => item,
+        Err(refused) => return refused,
+    };
     let root = s.dataset_dir.clone();
     let stored = tokio::task::spawn_blocking(move || {
         let _guard = guard;
@@ -263,9 +306,64 @@ async fn put_dataset_tokens(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TokenizeRequest {
+    backend: Backend,
+    card: u32,
+}
+
+fn invalid_digest() -> Response {
+    api_error(
+        StatusCode::BAD_REQUEST,
+        "INVALID_AUDIO_DIGEST",
+        "Name the audio by its SHA-256.",
+    )
+}
+
+/// Tokenize a recording the server holds, as part of processing it.
+async fn tokenize_audio(
+    State(s): State<AppState>,
+    Path(sha256): Path<String>,
+    ApiJson(request): ApiJson<TokenizeRequest>,
+) -> Response {
+    let Ok(digest) = dataset_ingest::digest_key(&sha256) else {
+        return invalid_digest();
+    };
+    if let Err(message) = compute::chosen(compute::offers(), request.backend, &[request.card]) {
+        return compute::invalid(message);
+    }
+    if !codec_runtime::has_audio_tokens(&s.dataset_dir, &digest)
+        && dataset_ingest::audio_path(&s.dataset_dir, &digest).is_err()
+    {
+        return api_error(
+            StatusCode::NOT_FOUND,
+            "AUDIO_NOT_ON_SERVER",
+            "The server does not hold this recording. Process it again.",
+        );
+    }
+    Json(s.tokenizing.add(&digest, request.backend, request.card)).into_response()
+}
+
+async fn audio_tokens(State(s): State<AppState>, Path(sha256): Path<String>) -> Response {
+    let Ok(digest) = dataset_ingest::digest_key(&sha256) else {
+        return invalid_digest();
+    };
+    Json(s.tokenizing.state(&digest)).into_response()
+}
+
+async fn stop_audio_tokens(State(s): State<AppState>, Path(sha256): Path<String>) -> Response {
+    let Ok(digest) = dataset_ingest::digest_key(&sha256) else {
+        return invalid_digest();
+    };
+    s.tokenizing.cancel(&digest);
+    StatusCode::NO_CONTENT.into_response()
+}
+
 /// Audio that no dataset declares, and what is left of its uploads. A declared
 /// recording goes with its dataset.
 async fn delete_audio(State(s): State<AppState>, Path(sha256): Path<String>) -> Response {
+    s.tokenizing.cancel(&sha256.to_ascii_lowercase());
     let guard = s.dataset_lock.clone().write_owned().await;
     let root = s.dataset_dir.clone();
     let removed = tokio::task::spawn_blocking(move || {
@@ -366,7 +464,6 @@ async fn append_audio_upload_chunk(
         Err(error) => {
             let status = match error.downcast_ref::<UploadRefused>() {
                 Some(UploadRefused::Offset { .. } | UploadRefused::Busy) => StatusCode::CONFLICT,
-                Some(UploadRefused::TooLarge) => StatusCode::PAYLOAD_TOO_LARGE,
                 None => StatusCode::BAD_REQUEST,
             };
             api_error(status, "UPLOAD_CHUNK_FAILED", format!("{error:#}"))
@@ -392,18 +489,12 @@ async fn finalize_audio_upload(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{sync::Arc, time::Duration};
+    use std::time::Duration;
 
     #[tokio::test]
     async fn a_stalled_chunk_upload_holds_no_dataset_lock() {
         let root = std::env::temp_dir().join(format!("stalled-chunk-{}", std::process::id()));
-        let state = AppState {
-            jobs: crate::jobs::test_jobs(&root),
-            spectral_engines: Arc::default(),
-            dataset_dir: root.clone(),
-            training_sessions: Arc::default(),
-            dataset_lock: Arc::default(),
-        };
+        let state = crate::test_state(&root);
         // A client that announces a chunk and never sends it.
         let body = Body::from_stream(futures_util::stream::pending::<Result<Vec<u8>, String>>());
         let mut headers = HeaderMap::new();
@@ -435,16 +526,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn tokens_arriving_after_the_dataset_changed_are_not_kept() {
+        let root = std::env::temp_dir().join(format!("late-tokens-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let state = crate::test_state(&root);
+        std::fs::create_dir_all(root.join("manifests")).unwrap();
+        let declare = |digest: &str| {
+            let manifest = serde_json::json!({
+                "manifest_version": 1, "dataset_id": "d", "description": "test",
+                "items": [{"item_id": "i", "audio_sha256": digest, "duration_ms": 1000,
+                    "sample_rate": 48000, "channels": 2, "split": "train",
+                    "provenance": "test", "rights_basis": "test"}],
+            });
+            std::fs::write(root.join("manifests/d.json"), manifest.to_string()).unwrap();
+        };
+        let (sent, other) = ("a".repeat(64), "b".repeat(64));
+        let store = |source: String| {
+            let state = state.clone();
+            async move {
+                store_token_file(&state, "d".into(), "i", &source, b"tokens".to_vec())
+                    .await
+                    .status()
+            }
+        };
+        // Declared with other audio meanwhile, then deleted.
+        declare(&other);
+        assert_eq!(store(sent.clone()).await, StatusCode::CONFLICT);
+        std::fs::remove_file(root.join("manifests/d.json")).unwrap();
+        assert_eq!(store(sent).await, StatusCode::NOT_FOUND);
+        assert!(!root.join("codec-tokens").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
     async fn tokens_are_taken_for_their_own_item_only() {
         let root = std::env::temp_dir().join(format!("token-upload-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let state = AppState {
-            jobs: crate::jobs::test_jobs(&root),
-            spectral_engines: Arc::default(),
-            dataset_dir: root.clone(),
-            training_sessions: Arc::default(),
-            dataset_lock: Arc::default(),
-        };
+        let state = crate::test_state(&root);
         let digest = "a".repeat(64);
         let manifest: DatasetManifest = serde_json::from_value(serde_json::json!({
             "manifest_version": 1, "dataset_id": "d", "description": "test",
@@ -489,7 +607,7 @@ mod tests {
         );
         let cut = file(48_000)[..100].to_vec();
         let long = file(96_000);
-        let large = vec![0; codec_runtime::MAX_TOKEN_FILE_BYTES + 1];
+        let large = vec![0; codec_runtime::token_file_bound(1000) + 1];
         for refused in [cut, long] {
             assert_eq!(
                 put(&digest, INPUT_VERSION, refused).await,

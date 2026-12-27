@@ -11,6 +11,7 @@ mod generation;
 mod gpu_check;
 mod model_publish;
 mod model_store;
+mod tokenization;
 mod training;
 mod transformer;
 
@@ -46,6 +47,20 @@ struct AppState {
     pub(crate) training_sessions: Arc<RwLock<HashMap<String, TrainingSession>>>,
     /// Read-held by work that writes dataset files; write-held by deletion.
     pub(crate) dataset_lock: Arc<RwLock<()>>,
+    pub(crate) tokenizing: Arc<tokenization::Queue>,
+}
+
+/// The state of a server that keeps everything under `root`.
+#[cfg(test)]
+pub(crate) fn test_state(root: &std::path::Path) -> AppState {
+    AppState {
+        jobs: jobs::test_jobs(root),
+        spectral_engines: Arc::default(),
+        dataset_dir: root.to_path_buf(),
+        training_sessions: Arc::default(),
+        dataset_lock: Arc::default(),
+        tokenizing: tokenization::Queue::new(root.to_path_buf(), Arc::default()),
+    }
 }
 
 async fn health(State(_s): State<AppState>) -> Json<serde_json::Value> {
@@ -127,12 +142,15 @@ async fn main() -> Result<()> {
 
     let jobs = jobs::Jobs::open(&PathBuf::from(&data_dir))?;
 
+    let dataset_dir = PathBuf::from(&data_dir).join("datasets");
+    let dataset_lock = Arc::new(RwLock::new(()));
     let state = AppState {
         jobs,
         spectral_engines: Arc::default(),
-        dataset_dir: PathBuf::from(&data_dir).join("datasets"),
+        tokenizing: tokenization::Queue::new(dataset_dir.clone(), dataset_lock.clone()),
+        dataset_dir,
         training_sessions: Arc::new(RwLock::new(HashMap::new())),
-        dataset_lock: Arc::new(RwLock::new(())),
+        dataset_lock,
     };
 
     let allowed_origins = std::env::var("ALLOWED_ORIGINS")

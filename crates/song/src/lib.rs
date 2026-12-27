@@ -1,5 +1,7 @@
 //! From a model's frames to joined pieces of audio. The server and the browser
 //! both generate through this, each on its own engine.
+pub mod models;
+
 use anyhow::{Error, Result};
 use hmmly_audio::{encodec::Joiner, wav, Planar};
 use hmmly_ml_audio::{

@@ -17,6 +17,21 @@ export function webgpuUnavailable() {
   });
 }
 
+// What a model file says about itself, read here without a server.
+export async function describeModel(file) {
+  const bytes = await file.arrayBuffer();
+  return new Promise((resolve, reject) => {
+    const worker = spawn();
+    const end = (settle, value) => {
+      worker.terminate();
+      settle(value);
+    };
+    worker.addEventListener("error", (event) => end(reject, new Error(failed(event))));
+    worker.addEventListener("message", ({ data }) => (data.error ? end(reject, new Error(data.error)) : end(resolve, data.info)));
+    worker.postMessage({ describe: bytes }, [bytes]);
+  });
+}
+
 // Makes token files on `backend`, one recording at a time, in a worker that
 // loads the encoder once. `tokens(pcm, onSecond)` gives a recording's token
 // file and the input version it was made for; `close()` ends the worker.

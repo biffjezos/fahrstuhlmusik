@@ -1,5 +1,6 @@
 // Transformer training: what the server's machine can train, one button from
 // recordings to a running job, and the job's progress.
+import { onServer } from "./local-models.js?v=dev";
 import { blobRequest, modelBlob, request, save } from "./http.js?v=dev";
 import { $, emit, invalid, on, status } from "./ui.js?v=dev";
 import { ensureDataset } from "./datasets.js?v=dev";
@@ -179,6 +180,7 @@ async function begin(modelId, datasetId, resume) {
 }
 
 async function ensureModel(modelId) {
+  await onServer(modelId, "train");
   const models = await request("/models");
   const existing = models.find((model) => model.model_id === modelId);
   if (existing && existing.type !== "transformer") throw new Error(`"${modelId}" is a ${existing.type} model. Choose another name.`);

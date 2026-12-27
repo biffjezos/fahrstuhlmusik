@@ -4,6 +4,7 @@ import init, * as library from "./pkg/audio_preprocessor.js";
 import { browserTokenizer, webgpuUnavailable } from "./browser-song.js?v=dev";
 import { connection, request } from "./http.js?v=dev";
 import { $, button, element, emit, on, status } from "./ui.js?v=dev";
+import { chosen as computeChosen } from "./cards.js?v=dev";
 
 const DATABASE = "fahrstuhlmusik-dataset-workspace";
 const STORE = "workspace";
@@ -15,11 +16,34 @@ const inBrowser = (backend) => backend === "cpu" || backend === "webgpu";
 // What is known of a recording's result at `backend`: the audio that was sent to
 // the server, or the audio this browser made its tokens of. Decoded audio itself
 // is never kept.
+// The seconds the tokenizer counts for a recording: it takes the audio in steps
+// of just under one.
+const tokenSteps = (facts) => Math.ceil(facts.duration_ms / 990);
+// The time the rest takes at the pace since `from`, once a pace is known.
+function timeLeft(done, total, from) {
+  const seconds = (performance.now() - from.at) / 1000;
+  if (done <= from.done || seconds < 5) return "";
+  const left = Math.max(0, total - done) * seconds / (done - from.done);
+  return ` · about ${left < 90 ? `${Math.ceil(left)} s` : `${Math.ceil(left / 60)} min`} left`;
+}
 const factsAt = (item, backend) => (inBrowser(backend) ? item.pcm : item.sent);
+// The server's address; null while none is set.
+function serverBase() {
+  try {
+    return connection().base;
+  } catch {
+    return null;
+  }
+}
 function doneAt(item, backend) {
   if (!backend) return false;
   if (inBrowser(backend)) return !!item.tokens && !!item.pcm;
-  if (!item.sent || item.sent.base !== connection().base) return false;
+  if (!item.sent || item.sent.base !== serverBase()) return false;
+  return item.sent.tokens === true && sentFor(item, backend);
+}
+// Whether the audio this choice sends is on the server.
+function sentFor(item, backend) {
+  if (!item.sent || item.sent.base !== serverBase()) return false;
   // A container the server cannot read goes decoded at either server choice.
   return item.sent.from === "container" || item.sent.from === (backend === "original" ? "file" : "decoded");
 }
@@ -158,8 +182,10 @@ function discard(gone) {
   return deleteDiscarded();
 }
 
+// What a server holds is deleted when that server is set; until then it is
+// kept in the list. Browser processing never needs one.
 async function deleteDiscarded() {
-  const { base } = connection();
+  const base = serverBase();
   let failure = null;
   for (const entry of discarded.filter((known) => known.base === base)) {
     try {
@@ -428,6 +454,8 @@ async function read(backend) {
       current = { id: item.item_id, abort: new AbortController() };
       const name = `${index + 1} of ${pending.length}: ${item.original_filename}`;
       try {
+        // Sent before and not tokenized yet: the server has it.
+        if (!inBrowser(backend) && sentFor(item, backend)) continue;
         // A file the server reads itself is not decoded here.
         if (backend === "original" && !await isContainer(item.sourceFile)) {
           readingNow = `Checking ${name}…`;
@@ -463,12 +491,63 @@ async function read(backend) {
     }
     const wanted = originals.filter((file) => items.some((item) => item.item_id === file.id));
     if (wanted.length && !stop.signal.aborted) await sendRecordings(wanted, "file");
+    if (!inBrowser(backend) && !stop.signal.aborted) await tokenizeOnServer(pending, backend);
   } finally {
     tokenizer?.close();
     current = null;
     readingNow = "";
     await context.close();
     renderFiles();
+  }
+}
+
+// The server makes the tokens of what was sent: all are queued at once, so that
+// it goes on with them when this page is closed, and then watched.
+async function tokenizeOnServer(pending, backend) {
+  const sent = pending.filter((item) => items.includes(item) && !item.error && sentFor(item, backend));
+  if (!sent.length) return;
+  const device = computeChosen("train");
+  if (!device) throw new Error("Choose a device for training in Settings: the server tokenizes on it.");
+  const url = (item) => `/audio/${item.sent.audio_sha256}/tokens`;
+  const open = new Map();
+  const settle = async (item, state) => {
+    if (state.state === "done") {
+      item.sent.tokens = true;
+      await persistItem(item);
+    } else if (state.state === "failed") {
+      await fail(item, state.error);
+    } else if (state.state === "none") {
+      throw Object.assign(new Error("The server dropped the tokenizing. Press Process again."), { server: true });
+    } else {
+      open.set(item, state);
+      return;
+    }
+    open.delete(item);
+    renderFiles();
+  };
+  try {
+    for (const item of sent) {
+      checkStop();
+      await settle(item, await request(url(item), { method: "POST", json: { backend: device.backend, card: device.cards[0] } }));
+    }
+    const paces = new Map();
+    while (open.size) {
+      const [item, state] = [...open].find(([, known]) => known.state === "running") || [...open][0];
+      readingNow = `Tokenizing on the server · ${sent.length - open.size + 1} of ${sent.length}: ${item.original_filename}${
+        state.state === "running" ? ` · ${state.segments} of about ${tokenSteps(item.sent)} s${
+          timeLeft(state.segments, tokenSteps(item.sent), paces.get(item) || paces.set(item, { done: state.segments, at: performance.now() }).get(item))}` : state.waiting ? ` · waiting: ${state.waiting}` : ""}…`;
+      report(readingNow);
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      for (const waitingItem of [...open.keys()]) {
+        checkStop();
+        // Removed meanwhile: deleting its audio ended its tokenizing.
+        if (!items.includes(waitingItem)) open.delete(waitingItem);
+        else await settle(waitingItem, await request(url(waitingItem)));
+      }
+    }
+  } catch (error) {
+    if (!stop.signal.aborted) throw error;
+    await Promise.all([...open.keys()].map((item) => request(url(item), { method: "DELETE" })));
   }
 }
 
@@ -561,7 +640,7 @@ async function processRecordings() {
   const backend = chosen();
   if (!backend) return report("Choose where to process the recordings first.", true);
   if (!inBrowser(backend)) {
-    if (!connection().base) return report("Connect a server in Settings, or choose to process in this browser.", true);
+    if (!serverBase()) return report("Connect a server in Settings, or choose to process in this browser.", true);
     if (!$("datasetRightsConfirmed").checked) return report("Confirm that you have permission to train on these recordings: processing on the server sends them to it.", true);
   }
   goOn();
@@ -581,6 +660,9 @@ async function processRecordings() {
     const failed = items.filter((item) => item.error).map((item) => item.original_filename);
     const rest = `${failed.length ? `. Failed: ${failed.join(", ")}` : ""}${stop.signal.aborted && done + failed.length < items.length ? ". Stopped" : ""}`;
     report(`${done} of ${items.length} recording(s) processed${rest}.`, !!failed.length);
+  } catch (error) {
+    // Process never ends without saying why.
+    report(`Processing ended: ${error.message}`, true);
   } finally {
     emit("busy", { source: "upload", running: false });
     runAsked = false;
@@ -748,12 +830,15 @@ async function link(manifest) {
 }
 
 async function makeTokens(tokenizer, item, name, payload, facts, signal) {
-  // The encoder takes the audio in steps of just under a second.
-  const seconds = Math.ceil(facts.duration_ms / 990);
+  const seconds = tokenSteps(facts);
   readingNow = `Processing ${name} · tokenizing…`;
   report(readingNow);
-  Object.assign(item, await tokenizer.tokens(payload,
-    (second) => report(`Processing ${name} · tokenizing ${second}/${seconds} s…`), signal), { pcm: facts });
+  // Timed from the first step: loading the encoder is not part of the pace.
+  let from = null;
+  Object.assign(item, await tokenizer.tokens(payload, (second) => {
+    from ||= { done: second, at: performance.now() };
+    report(`Processing ${name} · tokenizing ${second}/${seconds} s${timeLeft(second, seconds, from)}…`);
+  }, signal), { pcm: facts });
   item.state = "ADDED";
 }
 
@@ -849,6 +934,7 @@ $("deleteDataset").addEventListener("click", async () => {
 
 // Another place keeps the results that fit it; the rest wait for Process.
 $("datasetTokenizer").addEventListener("change", () => {
+  showAdapter();
   changed();
   renderFiles();
   const backend = chosen();
@@ -859,8 +945,26 @@ $("datasetTokenizer").addEventListener("change", () => {
 $("stopProcessing").addEventListener("click", stopWork);
 $("processRecordings").addEventListener("click", processRecordings);
 
+// Names the adapter WebGPU computes on: one that is software is slower than
+// the CPU choice, and looks the same otherwise.
+let adapterText = "";
+function showAdapter() {
+  const hint = $("datasetAdapter");
+  hint.textContent = adapterText;
+  hint.hidden = chosen() !== "webgpu" || !adapterText;
+}
+async function findAdapter() {
+  const adapter = await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" });
+  if (!adapter) return;
+  const info = adapter.info || {};
+  const name = [info.vendor, info.architecture, info.device, info.description].filter(Boolean).join(" ") || "not named by this browser";
+  const software = info.isFallbackAdapter || adapter.isFallbackAdapter || /swiftshader|llvmpipe|software|basic render/i.test(name);
+  adapterText = `WebGPU adapter: ${name}${software ? " — a software adapter: no graphics card is used" : ""}.`;
+  showAdapter();
+}
+
 webgpuUnavailable().then((reason) => {
-  if (!reason) return;
+  if (!reason) return findAdapter();
   const option = $("datasetTokenizer").querySelector('[value="webgpu"]');
   option.disabled = true;
   option.textContent += ` (${reason})`;
