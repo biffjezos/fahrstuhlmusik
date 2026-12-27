@@ -434,7 +434,6 @@ async function read(backend) {
   const pending = waitingAt(backend);
   const context = new AudioContext();
   let tokenizer = null;
-  const originals = [];
   try {
     for (const [index, item] of pending.entries()) {
       if (stop.signal.aborted) break;
@@ -442,6 +441,7 @@ async function read(backend) {
       current = { id: item.item_id, abort: new AbortController() };
       const name = `${index + 1} of ${pending.length}: ${item.original_filename}`;
       try {
+        let sent = false;
         // Sent before and not tokenized yet: the server has it.
         if (!inBrowser(backend) && sentFor(item, backend)) continue;
         // A file the server reads itself is not decoded here.
@@ -452,20 +452,25 @@ async function read(backend) {
           // Removed or stopped meanwhile: nothing more is done with it.
           if (!items.includes(item) || stop.signal.aborted) continue;
           if (found) {
-            originals.push({ id: item.item_id, name: item.original_filename, format: `${found.copied ? "AAC" : formatOf(item)} audio`.trim(), blob: found.blob, sha256: await inBackground({ digest: found.blob }) });
-            continue;
+            const sha256 = await inBackground({ digest: found.blob });
+            if (!items.includes(item) || stop.signal.aborted) continue;
+            // Sent at once, not after the others have been looked at.
+            await sendRecordings([{ id: item.item_id, name: item.original_filename, position: name, format: `${found.copied ? "AAC" : formatOf(item)} audio`.trim(), blob: found.blob, sha256 }], "file");
           }
+          sent = !!found;
         }
-        const { payload, sha256, facts } = await decode(context, item, name);
+        const { payload, sha256, facts } = sent ? {} : await decode(context, item, name);
         // Removed or stopped while it was decoded: nothing more is done with it.
         if (!items.includes(item) || stop.signal.aborted) continue;
-        if (inBrowser(backend) && window_()) {
+        if (sent) {
+          // Nothing left to do here.
+        } else if (inBrowser(backend) && window_()) {
           await makeFrames(item, name, payload, facts, window_());
         } else if (inBrowser(backend)) {
           tokenizer ||= browserTokenizer(backend);
           await makeTokens(tokenizer, item, name, payload, facts, AbortSignal.any([stop.signal, current.abort.signal]));
         } else {
-          await sendRecordings([{ id: item.item_id, name: item.original_filename, format: "raw audio", blob: payload, sha256 }],
+          await sendRecordings([{ id: item.item_id, name: item.original_filename, position: name, format: "raw audio", blob: payload, sha256 }],
             backend === "original" ? "container" : "decoded");
         }
       } catch (error) {
@@ -484,8 +489,6 @@ async function read(backend) {
       await persistItem(item);
       renderFiles();
     }
-    const wanted = originals.filter((file) => items.some((item) => item.item_id === file.id));
-    if (wanted.length && !stop.signal.aborted) await sendRecordings(wanted, "file");
     if (!inBrowser(backend) && !stop.signal.aborted) await processOnServer(pending, backend, window_());
   } finally {
     tokenizer?.close();
