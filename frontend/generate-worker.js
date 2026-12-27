@@ -1,5 +1,5 @@
 // Generates and tokenizes on this computer, off the page's thread.
-import init, { codec_url as codecUrl, generate, generate_spectral as generateSpectral, input_version as inputVersion, model_info as modelInfo, new_model as newModel, Splitter, Tokenizer, webgpu_unavailable as webgpuUnavailable } from "./pkg-song/song_wasm.js";
+import init, { codec_url as codecUrl, generate, generate_spectral as generateSpectral, input_version as inputVersion, model_info as modelInfo, new_model as newModel, new_model_precision as newModelPrecision, Splitter, Tokenizer, webgpu_unavailable as webgpuUnavailable } from "./pkg-song/song_wasm.js";
 
 const CACHE = "encodec";
 
@@ -58,7 +58,10 @@ self.addEventListener("message", async ({ data }) => {
   try {
     await init();
     if (data.detect) {
-      self.postMessage({ webgpuUnavailable: await webgpuUnavailable() ?? null, version: inputVersion() });
+      const unavailable = await webgpuUnavailable() ?? null;
+      const precisions = { cpu: await newModelPrecision("cpu") };
+      if (unavailable === null) precisions.webgpu = await newModelPrecision("webgpu");
+      self.postMessage({ webgpuUnavailable: unavailable, version: inputVersion(), precisions });
       return;
     }
     if (data.describe) {

@@ -3,7 +3,7 @@
 import { describeModel, newModelFile } from "./browser-song.js?v=dev";
 import { connectedTo, modelBlob, request, save } from "./http.js?v=dev";
 import { emit } from "./ui.js?v=dev";
-import { chosen } from "./cards.js?v=dev";
+import { chosen } from "./places.js?v=dev";
 
 const DATABASE = "fahrstuhlmusik-models";
 const STORE = "models";
@@ -85,7 +85,7 @@ export async function ensureModel(name, type, describe) {
   if (found && found.type !== type) throw new Error(`"${name}" is a ${found.type} model. Choose another name.`);
   const file = () => (connected ? modelBlob(name, { server: "train" }) : found.file);
   if (found) return { created: false, file };
-  const { precision, ...model } = { type, ...describe() };
+  const { precision, ...model } = { type, ...await describe() };
   if (connected) {
     await request("/models/initialize", { server: "train", method: "POST", json: { model_id: name, ...model, ...chosen("train") } });
     emit("modelschanged");

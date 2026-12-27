@@ -1,7 +1,7 @@
 //! Generation and tokenizing in the browser, on its CPU or through WebGPU, with
 //! the model and `EnCodec` code of `hmmly-ml`. The person names the backend; neither stands
 //! in for the other.
-use fahrstuhlmusik_song::models::NewModel;
+use fahrstuhlmusik_song::models::{NewModel, CPU_PRECISION};
 use fahrstuhlmusik_song::spectral::{frames_of_pcm, preprocessing};
 use fahrstuhlmusik_song::{
     render, spectral_wav, stereo, wav_bytes, Report, CODEC_URL, DEFAULT_TOP_K,
@@ -46,6 +46,25 @@ async fn open(backend: &str) -> Result<Backend, JsError> {
     }
 }
 
+/// The format a new Transformer model is made in where this browser's
+/// `backend` computes, as the library says: the same rule the server follows.
+#[wasm_bindgen]
+pub async fn new_model_precision(backend: String) -> Result<String, JsError> {
+    let precision = match backend.as_str() {
+        "cpu" => CPU_PRECISION,
+        "webgpu" => {
+            let caps = hmmly_compute_wgpu::detect().await;
+            let card = caps.devices.first().map(|device| device.info.ordinal);
+            Precision::for_new_model(&caps, card.as_slice()).map_err(error)?
+        }
+        _ => return Err(error("Choose what computes: CPU or WebGPU.")),
+    };
+    match serde_json::to_value(precision).map_err(error)? {
+        serde_json::Value::String(name) => Ok(name),
+        other => Err(error(format!("Unknown precision {other}."))),
+    }
+}
+
 /// Why this browser cannot compute through WebGPU; nothing if it can.
 #[wasm_bindgen]
 pub async fn webgpu_unavailable() -> Option<String> {
@@ -76,7 +95,7 @@ pub fn new_model(name: &str, model: &str, precision: Option<String>) -> Result<V
     let model: NewModel = serde_json::from_str(model).map_err(error)?;
     let precision = match precision {
         Some(precision) => serde_json::from_value(precision.into()).map_err(error)?,
-        None if matches!(model, NewModel::Spectral { .. }) => Precision::Float32,
+        None if matches!(model, NewModel::Spectral { .. }) => CPU_PRECISION,
         None => return Err(error("Choose the precision of the new model.")),
     };
     fahrstuhlmusik_song::models::new_file(name, &model, precision).map_err(error)

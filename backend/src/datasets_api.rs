@@ -11,7 +11,7 @@ use crate::{
 use axum::{
     body::{to_bytes, Body},
     extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
     Json, Router,
@@ -19,6 +19,7 @@ use axum::{
 use hmmly_dataset::{DatasetItem, DatasetManifest};
 use hmmly_ml_audio::codec::INPUT_VERSION;
 use serde::Deserialize;
+use tokio::io::AsyncReadExt;
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -39,6 +40,14 @@ pub(crate) fn routes() -> Router<AppState> {
             get(audio_tokens)
                 .post(tokenize_audio)
                 .delete(stop_audio_tokens),
+        )
+        .route(
+            "/audio/{sha256}/tokens/{input_version}",
+            get(audio_token_file),
+        )
+        .route(
+            "/audio/{sha256}/frames/{fft_size}/data",
+            get(audio_frame_file),
         )
         .route(
             "/audio/{sha256}/frames/{fft_size}",
@@ -435,6 +444,61 @@ async fn stop_audio_frames(
         Ok((digest, product)) => {
             s.tokenizing.cancel(&digest, Some(product));
             StatusCode::NO_CONTENT.into_response()
+        }
+        Err(refused) => refused,
+    }
+}
+
+/// The processed form of a recording, for the page to hand to the server that
+/// trains on it. Only tokens and frames are served, never audio.
+async fn processed_file(path: std::path::PathBuf) -> Response {
+    let file = match tokio::fs::File::open(path).await {
+        Ok(file) => file,
+        Err(_) => {
+            return api_error(
+                StatusCode::NOT_FOUND,
+                "NOT_PROCESSED",
+                "The server does not hold this recording processed that way. Process it again.",
+            )
+        }
+    };
+    let pieces = futures_util::stream::try_unfold(file, |mut file| async move {
+        let mut piece = vec![0; 1 << 20];
+        let read = file.read(&mut piece).await?;
+        piece.truncate(read);
+        Ok::<_, std::io::Error>((read > 0).then_some((piece, file)))
+    });
+    (
+        [(header::CONTENT_TYPE, "application/octet-stream")],
+        Body::from_stream(pieces),
+    )
+        .into_response()
+}
+
+async fn audio_token_file(
+    State(s): State<AppState>,
+    Path((sha256, input_version)): Path<(String, String)>,
+) -> Response {
+    let Ok(digest) = dataset_ingest::digest_key(&sha256) else {
+        return invalid_digest();
+    };
+    if input_version != INPUT_VERSION {
+        return api_error(
+            StatusCode::CONFLICT,
+            "TOKEN_VERSION_MISMATCH",
+            format!("The server makes tokens of version {INPUT_VERSION}. Reload the page."),
+        );
+    }
+    processed_file(codec_runtime::audio_tokens_path(&s.dataset_dir, &digest)).await
+}
+
+async fn audio_frame_file(
+    State(s): State<AppState>,
+    Path((sha256, fft_size)): Path<(String, u32)>,
+) -> Response {
+    match frames_of(&sha256, fft_size) {
+        Ok((digest, _)) => {
+            processed_file(frames::audio_path(&s.dataset_dir, fft_size, &digest)).await
         }
         Err(refused) => refused,
     }

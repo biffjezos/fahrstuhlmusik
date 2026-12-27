@@ -1,0 +1,201 @@
+// For every step its own choice of where it runs and what computes there: this
+// browser, or one of the servers, with the backends that machine reports.
+import { detect } from "./browser-song.js?v=dev";
+import { request } from "./http.js?v=dev";
+import { BROWSER, chosenServer, list, nameOf, setWhere, STEPS, where } from "./servers.js?v=dev";
+import { element, emit, on, status } from "./ui.js?v=dev";
+
+// Each server's backends as it lists them, by its entry in the list.
+const listed = new Map();
+// What this browser says it can do; null while it is being asked.
+let here = null;
+
+const trainer = () => window.Trainers.selected().id;
+// The Spectral model's frames are computed on the processor everywhere.
+const frames = (step) => step === "process" && trainer() === "spectral";
+// Only a Transformer step can be shared by several cards, and only CUDA's.
+const several = (step) => step === "train" && trainer() === "transformer";
+
+const browserBackends = (step) => [
+  { id: "cpu", name: "CPU" },
+  ...(frames(step) ? [] : [{ id: "webgpu", name: "WebGPU", missing: here ? here.webgpuUnavailable : "being checked" }]),
+];
+
+function backends(step) {
+  if (where(step) === BROWSER) return browserBackends(step);
+  if (!where(step)) return [];
+  if (frames(step)) return [{ id: "cpu", name: "CPU" }];
+  return (listed.get(where(step)) || []).map((backend) => ({
+    id: backend.backend,
+    name: backend.name,
+    missing: backend.cards.some((card) => card.usable) ? null : backend.reason || "no usable card",
+  }));
+}
+
+const usable = (step) => backends(step).filter((backend) => !backend.missing);
+const place = (step) => (where(step) === BROWSER ? BROWSER : chosenServer(step)?.url || "");
+const backendKey = (step) => `backend.${step}.${trainer()}.${place(step)}`;
+
+// What computes `step`, or "". The only one a machine has needs no choice.
+export function backendOf(step) {
+  const options = usable(step);
+  const stored = localStorage.getItem(backendKey(step));
+  if (options.some((backend) => backend.id === stored)) return stored;
+  return options.length === 1 ? options[0].id : "";
+}
+
+// The cards of the chosen backend of the chosen server.
+function cards(step) {
+  if (where(step) === BROWSER || frames(step)) return [];
+  const backend = (listed.get(where(step)) || []).find((entry) => entry.backend === backendOf(step));
+  return (backend?.cards || []).map((card) => ({ ...card, label: `${backend.name} ${card.card}: ${card.name}` }));
+}
+
+const cardsKey = (step) => `cards.${backendKey(step)}`;
+
+function chosenCards(step) {
+  const all = cards(step).filter((card) => card.usable);
+  const stored = JSON.parse(localStorage.getItem(cardsKey(step)) || "[]");
+  const found = all.filter((card) => stored.includes(card.label));
+  const fits = found.length === 1 || (several(step) && backendOf(step) === "cuda");
+  if (found.length && found.length === stored.length && fits) return found;
+  // A choice that no longer matches is dropped.
+  if (stored.length) localStorage.removeItem(cardsKey(step));
+  return all.length === 1 ? all : [];
+}
+
+// What a request to the step's server names, or null.
+export function chosen(step) {
+  const found = chosenCards(step);
+  return found.length ? { backend: backendOf(step), cards: found.map((card) => card.card) } : null;
+}
+
+// True if the step's machine is known and the choice is still to be made.
+export function choiceMissing(step) {
+  if (where(step) === BROWSER) return !backendOf(step);
+  return listed.has(where(step)) && !chosen(step);
+}
+
+// The format a new Transformer model is made in where `step` computes, as that
+// machine's library says; "" while that is not chosen.
+export async function newModelPrecision(step) {
+  if (where(step) === BROWSER) {
+    here ||= await detect();
+    return here.precisions[backendOf(step)] || "";
+  }
+  const formats = [...new Set(chosenCards(step).map((card) => card.precision))];
+  return formats.length === 1 ? formats[0] : "";
+}
+
+// The newest question of each step; an older answer is dropped.
+const asked = { train: 0, generate: 0 };
+
+const gigabytes = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
+const parameters = (count) => (count < 1e6 ? `${Math.round(count / 1e3)} thousand` : `${(count / 1e6).toFixed(1)} million`);
+const describe = (size) => (size
+  ? `${parameters(size.parameter_count)} parameters · about ${gigabytes(size.training_bytes)} of memory to train, ${gigabytes(size.generation_bytes)} to generate (estimates).`
+  : "");
+
+// Show under `id` why the cards chosen for `step` cannot hold a model, and under
+// `sizeId` how large it is. `model` is its `model_id` and, for one still to be
+// created, its `shape`; null if there is nothing to ask about.
+export async function warnFit(id, step, model, sizeId) {
+  const question = ++asked[step];
+  const choice = chosen(step);
+  let warning = "";
+  let size = "";
+  if (model && choice) {
+    try {
+      const answer = await request("/models/transformer/fit", {
+        method: "POST", server: step, json: { ...model, ...choice, work: step },
+      });
+      warning = answer.warning || "";
+      size = describe(answer.size);
+    } catch (error) {
+      warning = `Cannot check the model's size: ${error.message}`;
+    }
+  }
+  if (question !== asked[step]) return;
+  status(id, warning, true);
+  if (sizeId) status(sizeId, size);
+}
+
+function select(step, part, label, options, value, pick) {
+  const id = `${step}${part}`;
+  const field = element("select", { id, className: "form-select dark-input" }, [
+    new Option("Select", ""),
+    ...options.map((option) => Object.assign(new Option(option.missing ? `${option.name} (not available)` : option.name, option.id), { disabled: !!option.missing, title: option.missing || "" })),
+  ]);
+  field.value = value;
+  field.addEventListener("change", () => {
+    pick(field.value);
+    show();
+    emit("placeschanged", step);
+  });
+  return element("div", {}, [element("label", { className: "field-label", htmlFor: id, textContent: label }), field]);
+}
+
+function cardLine(step, card, picked) {
+  const input = element("input", {
+    type: several(step) && backendOf(step) === "cuda" ? "checkbox" : "radio",
+    name: `cards-${step}`, value: card.label, checked: picked.includes(card.label), disabled: !card.usable,
+  });
+  input.addEventListener("change", () => {
+    const names = [...input.closest("[data-cards]").querySelectorAll("input:checked")].map((box) => box.value);
+    localStorage.setItem(cardsKey(step), JSON.stringify(names));
+    show();
+    emit("placeschanged", step);
+  });
+  const size = card.memory_total_bytes ? ` · ${gigabytes(card.memory_total_bytes)}` : "";
+  return element("label", { className: "check-line" }, [input, ` ${card.label}${size}${card.usable ? "" : " (not usable)"}`]);
+}
+
+function note(step) {
+  const machine = where(step);
+  if (!machine) return "";
+  if (machine !== BROWSER && !listed.has(machine)) return "Choose a connected server to see what it computes on.";
+  // What a machine lacks, and why.
+  return backends(step).filter((backend) => backend.missing).map((backend) => `${backend.name}: ${backend.missing}`).join(" ");
+}
+
+function draw(host) {
+  const step = host.dataset.place;
+  const machines = [
+    { id: BROWSER, name: step === "train" ? "This browser (new model files only)" : "This browser" },
+    ...list().map((server) => ({ id: server.id, name: nameOf(server) })),
+  ];
+  const picked = chosenCards(step).map((card) => card.label);
+  host.replaceChildren(
+    element("div", { className: "form-grid" }, [
+      select(step, "Where", `Where (${STEPS[step]})`, machines, where(step), (value) => setWhere(step, value)),
+      select(step, "Backend", "Backend", backends(step), backendOf(step), (value) => localStorage.setItem(backendKey(step), value)),
+    ]),
+    element("div", {}, cards(step).length > 1 ? cards(step).map((card) => cardLine(step, card, picked)) : []),
+    element("p", { className: "panel-description", textContent: note(step) }),
+  );
+  host.lastElementChild.previousElementSibling.dataset.cards = step;
+}
+
+function show() {
+  for (const host of document.querySelectorAll("[data-place]")) draw(host);
+  for (const hint of document.querySelectorAll("[data-cardhint]")) {
+    const step = hint.dataset.cardhint;
+    hint.textContent = !where(step) ? "Choose where this runs." : choiceMissing(step) ? "Choose what computes." : "";
+  }
+  emit("cardschanged");
+}
+
+export function setCards(id, found) {
+  if (found) listed.set(id, found);
+  else listed.delete(id);
+  show();
+}
+
+on("trainerchange", show);
+on("serverschanged", show);
+show();
+detect().then((found) => {
+  here = found;
+  show();
+  emit("herechanged");
+});

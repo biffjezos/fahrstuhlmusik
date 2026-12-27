@@ -4,6 +4,7 @@
 use crate::http::api_error;
 use anyhow::{Context, Result};
 use axum::{http::StatusCode, response::Response};
+use fahrstuhlmusik_song::models::CPU_PRECISION;
 pub(crate) use hmmly_compute::ComputeBackend as Backend;
 use hmmly_compute::{BackendCaps, Role};
 use hmmly_compute_cuda::CudaRuntime;
@@ -34,6 +35,8 @@ pub(crate) struct Card {
     pub memory_total_bytes: Option<u64>,
     /// The library offers formats to compute in on it.
     pub usable: bool,
+    /// The format a new model is made in for it, as the library says.
+    pub precision: Option<Precision>,
 }
 
 /// One backend of this machine: its cards, or why it cannot be used.
@@ -66,6 +69,7 @@ fn offer(backend: Backend, caps: &BackendCaps) -> Offer {
                 name: device.info.name.clone(),
                 memory_total_bytes: device.info.total_memory_bytes,
                 usable: !device.dtypes.is_empty(),
+                precision: Precision::for_new_model(caps, &[device.info.ordinal]).ok(),
             })
             .collect(),
         caps: Some(caps.clone()),
@@ -81,6 +85,7 @@ fn cpu(enabled: bool) -> Offer {
             name: format!("{threads} threads"),
             memory_total_bytes: None,
             usable: true,
+            precision: Some(CPU_PRECISION),
         }]
     } else {
         Vec::new()
@@ -107,7 +112,7 @@ pub(crate) fn new_model_precision(
         .and_then(|offer| offer.caps.as_ref());
     Ok(match caps {
         Some(caps) => Precision::for_new_model(caps, cards)?,
-        None => Precision::Float32,
+        None => CPU_PRECISION,
     })
 }
 
@@ -310,6 +315,7 @@ mod tests {
                     name: format!("card {card}"),
                     memory_total_bytes: Some(8 << 30),
                     usable,
+                    precision: None,
                 })
                 .collect(),
             caps: None,

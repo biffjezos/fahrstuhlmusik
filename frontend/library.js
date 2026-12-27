@@ -1,16 +1,24 @@
 // The models on the server and the published models.
-import { modelBlob, request, save, separate, SERVERS } from "./http.js?v=dev";
+import { connectedTo, modelBlob, request, save } from "./http.js?v=dev";
+import { chosenServer, list, nameOf } from "./servers.js?v=dev";
 import { sha256Hex } from "./digest.js?v=dev";
 import { dropModel, keepModel, localModels, onServer } from "./local-models.js?v=dev";
 import { $, button, element, emit, on, status } from "./ui.js?v=dev";
 
-// The server whose models are listed, and the other one.
-const shown = () => (separate() ? $("libraryServer").value : "train");
-const other = () => (shown() === "train" ? "generate" : "train");
-const connected = () => {
-  const keys = SERVERS[shown()];
-  return !!sessionStorage.getItem(keys.url) && !!sessionStorage.getItem(keys.token);
-};
+// The server whose models are listed: the one picked here, else the one that
+// trains.
+let picked = "";
+const shown = () => [picked, chosenServer("train")?.id, chosenServer("generate")?.id, list()[0]?.id]
+  .find((id) => list().some((server) => server.id === id)) || "";
+const others = () => list().filter((server) => server.id !== shown() && connectedTo(server.id));
+const connected = () => !!shown() && !!connectedTo(shown());
+
+function showServers() {
+  const select = $("libraryServer");
+  select.replaceChildren(...list().map((server) => new Option(nameOf(server), server.id)));
+  select.value = shown();
+  $("libraryServerChoice").hidden = list().length < 2;
+}
 const api = (path, options) => request(path, { server: shown(), ...options });
 const fail = (error) => status("libraryStatus", error.message, true);
 
@@ -33,11 +41,10 @@ async function exportModel(model) {
 }
 
 // Through the browser, so that the servers need not reach each other.
-async function sendModel(model) {
-  const to = other();
-  status("libraryStatus", `Sending ${model.model_id} to the ${SERVERS[to].name}…`);
-  await upload(await modelFile(model), to);
-  changed(`${model.model_id} is on the ${SERVERS[to].name}.`);
+async function sendModel(model, to) {
+  status("libraryStatus", `Sending ${model.model_id} to ${nameOf(to)}…`);
+  await upload(await modelFile(model), to.id);
+  changed(`${model.model_id} is on ${nameOf(to)}.`);
 }
 
 // Train is filled with this model, its name and size, and opened.
@@ -101,21 +108,21 @@ function row(model) {
       action("Export", exportModel, "btn-outline-custom"),
       action("Copy", fillTrain),
       action("Duplicate", duplicateModel),
-      ...(separate() ? [action(`Send to ${SERVERS[other()].name}`, sendModel)] : []),
+      ...others().map((server) => action(`Send to ${nameOf(server)}`, () => sendModel(model, server))),
       action("Delete", deleteModel, "btn-danger-quiet"),
     ]),
   ]);
 }
 
 async function refresh() {
-  $("libraryServerChoice").hidden = !separate();
+  showServers();
   if (!connected()) return status("libraryStatus", "Connect a server in Settings first.");
   try {
     const server = shown();
     const all = await api("/models");
     if (server !== shown()) return;
     // The dashboard counts the training server's models.
-    if (server === "train") emit("modelsloaded", all);
+    if (server === chosenServer("train")?.id) emit("modelsloaded", all);
     $("modelLibraryList").replaceChildren(...all.map(row));
     status("libraryStatus", note || (all.length
       ? `${all.length} model(s) · ${all.reduce((sum, model) => sum + Number(model.parameter_count), 0).toLocaleString()} parameters in all.`
@@ -278,7 +285,10 @@ for (const event of ["connected", "serverschanged"]) on(event, showLocal);
 on("connected", refresh);
 on("generationconnected", refresh);
 on("serverschanged", refresh);
-$("libraryServer").addEventListener("change", refresh);
+$("libraryServer").addEventListener("change", () => {
+  picked = $("libraryServer").value;
+  refresh();
+});
 on("modelschanged", refresh);
 on("librarychanged", loadPublished);
 // Generate and the dashboard list the selected trainer's models.

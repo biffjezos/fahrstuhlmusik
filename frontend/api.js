@@ -28,3 +28,21 @@ self.serverRequest = async (base, token, path, { json, headers, ...options } = {
   const type = response.headers.get("content-type") || "";
   return type.includes("application/json") ? response.json() : response;
 };
+
+// A connection that drops, or a proxy that cannot reach the server for a
+// moment, does not end the work: `run` is tried again until the server answers
+// or the person stops it. `run` must be safe to repeat.
+self.untilReached = async (run, { stopped, tell }) => {
+  const unreached = new Set([502, 504, 520, 521, 522, 523, 524, 530]);
+  for (;;) {
+    try {
+      return await run();
+    } catch (error) {
+      const lost = error.name === "TypeError" && error.status === undefined;
+      if (stopped() || !(lost || unreached.has(error.status))) throw error;
+      tell(`The server does not answer (${error.message}). Trying again until it does; Stop ends it.`);
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      if (stopped()) throw error;
+    }
+  }
+};
