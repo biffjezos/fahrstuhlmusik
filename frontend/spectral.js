@@ -13,13 +13,14 @@ const MAX_FRAMES_PER_FILE = 4000;
 let wasm = null;
 let training = false;
 
-async function spectralFrames(file, context, { sampleRate, fftSize }) {
-  const { planar, rate, channels } = await decodeRecording(context, file);
+async function spectralFrames(file, context, { sampleRate, fftSize }, notes) {
+  const { planar, rate, channels, note } = await decodeRecording(context, file);
+  if (note) notes.push(`${file.name}: ${note}.`);
   return spectralInput(planar, channels, rate, sampleRate, fftSize, fftSize / 4, MAX_FRAMES_PER_FILE);
 }
 
 // All recordings' frames in one array.
-async function prepare(files, settings) {
+async function prepare(files, settings, notes) {
   wasm ||= init();
   await wasm;
   const context = new AudioContext();
@@ -27,7 +28,7 @@ async function prepare(files, settings) {
     const parts = [];
     for (const [index, file] of files.entries()) {
       status("trainStatus", `Reading ${file.name} (${index + 1}/${files.length})…`);
-      parts.push(await spectralFrames(file, context, settings));
+      parts.push(await spectralFrames(file, context, settings, notes));
     }
     const frames = new Float32Array(parts.reduce((sum, part) => sum + part.length, 0));
     let offset = 0;
@@ -69,7 +70,8 @@ $("train").addEventListener("click", async () => {
   $("progress").style.width = "0%";
   let sent = 0;
   try {
-    const frames = await prepare(files, settings);
+    const notes = [];
+    const frames = await prepare(files, settings, notes);
     const total = frames.length / bins;
     if (total < 2) throw new Error("The recordings are too short: at least two spectral frames are needed.");
     const { backend, cards: [card] } = chosen("train");
@@ -97,7 +99,7 @@ $("train").addEventListener("click", async () => {
       version = result.version;
       $("progress").style.width = `${Math.round(sent / total * 100)}%`;
     }
-    status("trainStatus", `Training complete · ${sent} frames · ${rate()} frames/s · model version ${version}.${leftOut}`);
+    status("trainStatus", `Training complete · ${sent} frames · ${rate()} frames/s · model version ${version}.${leftOut}${notes.map((note) => ` ${note}`).join("")}`);
     emit("modelschanged");
   } catch (error) {
     status("trainStatus", `Training failed after ${sent} frames: ${error.message}`, true);

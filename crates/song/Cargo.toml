@@ -8,5 +8,5 @@ publish = false
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-hmmly-audio = { git = "https://github.com/biffjezos/hmmly-media", rev = "91360e297470375260df06b19c2e1c231ccfd1fb" }
-hmmly-ml-audio = { git = "https://github.com/biffjezos/hmmly-ml", rev = "79f722bc960947b5e6fed9f3401260a24aa1c94e" }
+hmmly-audio = { git = "https://github.com/biffjezos/hmmly-media", rev = "8d5e948db20f70de491ccf82fe9e18909e7c3b0d" }
+hmmly-ml-audio = { git = "https://github.com/biffjezos/hmmly-ml", rev = "65cc3393f4ad9ed08508711b4b3e6a1da89b044c" }

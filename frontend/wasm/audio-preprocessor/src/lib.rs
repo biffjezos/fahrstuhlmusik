@@ -39,11 +39,15 @@ fn open(file: Vec<u8>) -> Result<Decoder, JsError> {
     Decoder::from_reader(std::io::Cursor::new(file), None).map_err(error)
 }
 
-/// Whether the server's decoder reads this file; the reason if it does not.
-/// Only the start of the file is looked at.
+/// Whether the server's decoder reads this file whole; the reason if it cannot
+/// open it. Not if it is AAC that may be HE-AAC, which that decoder reads
+/// without its high band. Only the start of the file is looked at.
 #[wasm_bindgen]
 pub fn check_readable(file: Vec<u8>) -> Result<(), JsError> {
-    open(file).map(drop)
+    if open(file)?.may_be_he_aac() {
+        return Err(JsError::new("It may be HE-AAC."));
+    }
+    Ok(())
 }
 
 /// A file's audio, the channels one after the other.
@@ -52,6 +56,8 @@ pub struct Audio {
     pub sample_rate: u32,
     pub channels: usize,
     pub planar: Vec<f32>,
+    /// AAC that may be HE-AAC, then read without its high band.
+    pub may_be_he_aac: bool,
 }
 
 /// The audio of a WAV, FLAC, MP3, Ogg Vorbis or AAC file, at its own rate.
@@ -69,6 +75,7 @@ pub fn decode_audio(file: Vec<u8>) -> Result<Audio, JsError> {
     }
     Ok(Audio {
         sample_rate: decoder.sample_rate(),
+        may_be_he_aac: decoder.may_be_he_aac(),
         channels,
         planar: split.concat(),
     })

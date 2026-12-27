@@ -41,11 +41,11 @@ Every NVIDIA card class, from Pascal on, runs matrix, attention and loss kernels
 
 ## Tokenizing
 
-The Transformer trains on EnCodec tokens. **Recordings → Where to process** says where they are made: on the training server, which takes your original files or the audio decoded in the browser, or in this browser on the CPU or through WebGPU, which sends only the token files (`PUT /datasets/<dataset>/items/<item>/tokens`). In the browser it downloads the EnCodec weights (76 MB) once, and the CPU is slow. The server reads WAV, FLAC, MP3 and Ogg Vorbis; with original files chosen, a recording in another format (M4A, MP4) is sent decoded and named on the page. The Spectral model reads the audio in the browser either way.
+The Transformer trains on EnCodec tokens. **Recordings → Where to process** says where they are made: on the training server, which takes your original files or the audio decoded in the browser, or in this browser on the CPU or through WebGPU, which sends only the token files (`PUT /datasets/<dataset>/items/<item>/tokens`). In the browser it downloads the EnCodec weights (76 MB) once, and the CPU is slow. Server and browser read WAV, FLAC, MP3, Ogg Vorbis and AAC (`.aac`, M4A, MP4) with the same decoder. What it refuses, or may read without its high band (HE-AAC, Opus), is decoded by the browser's own decoder and sent decoded. The Spectral model reads the audio in the browser either way.
 
 ## Processing recordings
 
-On the Recordings tab choose where to process, add recordings and press **Process**: one recording at a time goes to its result: in the browser it is decoded and tokenized; **your original files** go to the server as they are and are tokenized there (only MP4/M4A, which the server cannot read, are decoded here); **decoded audio** is decoded here, sent and tokenized there. The server queues what it was sent, tokenizes it on the device chosen for training and goes on when the page is closed. Decoded audio is not stored. Nothing starts by itself. **Stop** ends the work and keeps what is done. A recording that cannot be processed says why and is tried again only when asked. A removed recording is not worked on or sent. **Train** does not process.
+On the Recordings tab choose where to process, add recordings and press **Process**: one recording at a time goes to its result: in the browser it is decoded and tokenized; **your original files** go to the server as they are and are tokenized there (one the server cannot read, or AAC that may be HE-AAC, is decoded here); **decoded audio** is decoded here, sent and tokenized there. The server queues what it was sent, tokenizes it on the device chosen for training and goes on when the page is closed. Decoded audio is not stored. Nothing starts by itself. **Stop** ends the work and keeps what is done. A recording that cannot be processed says why and is tried again only when asked. A removed recording is not worked on or sent. **Train** does not process.
 
 ## Recording libraries
 
@@ -93,7 +93,7 @@ You do not need to create a manifest file manually. The app generates it from th
 - The server starts with a usable CUDA or Vulkan card, or with `ENABLE_CPU=1`.
 - Tokenizing (EnCodec), training and generation run on the backend you choose, with `hmmly-ml`.
 - Run **Settings → Check GPUs** and a short training run before a long experiment.
-- Which MP3, M4A, MP4 and M4V files can be read depends on the browser's media decoder and the codecs inside them.
+- HE-AAC and Opus can only be read if the browser's own decoder reads them; the page says if a high band may be missing.
 - Published models live in `models/`. The app lists none until you enter a library address (an `index.json`) in **Settings → Published models**.
 
 ## Third-party notices

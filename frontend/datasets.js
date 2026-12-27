@@ -296,6 +296,7 @@ function renderFiles() {
       element("div", {}, [
         element("strong", { textContent: item.original_filename }),
         element("div", { className: "small-muted", textContent: `${artist} · ${title}${audio} · ${fromLibrary(item) ? "tokens from a library, no audio" : formatBytes(item.sourceFile.size)}` }),
+        ...(item.note ? [element("div", { className: "small-muted", textContent: `Note: ${item.note}` })] : []),
         ...(item.error ? [
           element("div", { className: "small-muted", textContent: `Failed: ${item.error}` }),
           button("Retry", () => retry(item)),
@@ -531,6 +532,7 @@ async function decode(context, item, name) {
   item.state = "READING";
   renderFiles();
   const audio = await decodeRecording(context, item.sourceFile);
+  item.note = audio.note;
   const frames = audio.planar.length / audio.channels;
   const facts = {
     duration_ms: Math.max(1, Math.round(frames / audio.rate * 1000)),

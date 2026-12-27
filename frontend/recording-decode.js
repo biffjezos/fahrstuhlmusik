@@ -1,7 +1,7 @@
 // The one way a recording is decoded in this browser, for every format and every
 // model: by the decoder the server also has, in a worker. The browser's own
 // decoder is used only for what that one refuses (HE-AAC, Opus, more than two
-// channels).
+// channels) or may read without the high band (AAC that may be HE-AAC).
 
 // One piece of work in a worker of its own, so that the page stays responsive.
 export function inBackground(message, moved = []) {
@@ -32,17 +32,21 @@ async function browserDecode(context, file) {
   return { planar, rate: buffer.sampleRate, channels: buffer.numberOfChannels };
 }
 
-// The audio of a file: the channels one after the other, their rate and number.
+// The audio of a file: the channels one after the other, their rate and number,
+// and `note` if something is to be said about it.
 export async function decodeRecording(context, file) {
-  let reason;
+  let audio = null;
+  let reason = "it may be HE-AAC";
   try {
-    return await inBackground({ decode: file });
+    audio = await inBackground({ decode: file });
+    if (!audio.mayBeHeAac) return audio;
   } catch (error) {
     reason = error.message;
   }
   try {
     return await browserDecode(context, file);
   } catch (error) {
+    if (audio) return { ...audio, note: "it may be HE-AAC, which this browser cannot read: if so, its high band is missing" };
     throw new Error(`This file cannot be decoded: ${reason}; the browser: ${error.message || "no reason given"}.`);
   }
 }

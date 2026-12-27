@@ -29,7 +29,7 @@ async function answer(data) {
   // Both throw with the reason if the file cannot be read.
   if (data.readable) return checkReadable(file);
   const audio = decodeAudio(file);
-  return { planar: audio.planar, rate: audio.sample_rate, channels: audio.channels };
+  return { planar: audio.planar, rate: audio.sample_rate, channels: audio.channels, mayBeHeAac: audio.may_be_he_aac };
 }
 
 self.addEventListener("message", async ({ data }) => {

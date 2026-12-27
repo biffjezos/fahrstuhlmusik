@@ -55,7 +55,7 @@
 <select id="datasetTokenizer" class="form-select dark-input" data-save><option value="">Select where</option><option value="original">On the server: uploads your original files</option><option value="server">On the server: uploads the decoded audio</option><option value="cpu">In this browser on the CPU: uploads tokens only</option><option value="webgpu">In this browser with WebGPU: uploads tokens only</option></select>
 <div id="datasetAdapter" class="inline-status" hidden></div>
 <label class="field-label" for="datasetAudioFiles">Recordings</label>
-<input id="datasetAudioFiles" type="file" accept=".mp3,.m4a,.wav,.flac,.ogg,.mp4,.m4v,.mp4v,audio/*,video/mp4,video/x-m4v" multiple class="form-control file-input">
+<input id="datasetAudioFiles" type="file" accept=".mp3,.aac,.m4a,.wav,.flac,.ogg,.mp4,.m4v,.mp4v,audio/*,video/mp4,video/x-m4v" multiple class="form-control file-input">
 <div class="button-row"><button id="processRecordings" class="btn-primary-custom" type="button">Process</button><button id="stopProcessing" class="btn-danger-quiet" type="button" hidden>Stop</button></div>
 <div id="datasetStatus" class="inline-status" role="status">No recordings yet.</div>
 <div id="datasetFileList" class="file-list" aria-live="polite"></div>
