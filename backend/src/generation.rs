@@ -480,7 +480,6 @@ mod tests {
     use hmmly_ml_audio::codec::SEGMENT_FRAMES;
     use hmmly_ml_audio::config::GeneratorConfig;
     use hmmly_ml_audio::generate::CpuEngine;
-    use std::sync::Arc;
 
     fn segment(seed: u64) -> Planar {
         let channel = |offset: u64| {
@@ -497,14 +496,7 @@ mod tests {
         let _serial = claims::GPU_TESTS.lock().unwrap();
         let root = std::env::temp_dir().join(format!("song-over-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        let state = AppState {
-            jobs: crate::jobs::test_jobs(&root),
-            spectral_engines: Arc::default(),
-            dataset_dir: root.clone(),
-            training_sessions: Arc::default(),
-            dataset_lock: Arc::default(),
-            tokenizing: crate::tokenization::Queue::new(root.clone(), Arc::default()),
-        };
+        let state = crate::test_state(&root);
         let held = Lease::acquire([Claim::Song, Claim::generating(Backend::Cpu, 0)]).unwrap();
         let run = state
             .jobs

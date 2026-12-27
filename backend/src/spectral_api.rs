@@ -326,14 +326,7 @@ mod tests {
     fn a_second_batch_for_a_model_is_refused_at_once() {
         let _serial = claims::GPU_TESTS.lock().unwrap();
         let root = std::env::temp_dir().join(format!("spectral-busy-{}", std::process::id()));
-        let state = AppState {
-            jobs: crate::jobs::test_jobs(&root),
-            spectral_engines: Arc::default(),
-            dataset_dir: root.clone(),
-            training_sessions: Arc::default(),
-            dataset_lock: Arc::default(),
-            tokenizing: crate::tokenization::Queue::new(root.clone(), Arc::default()),
-        };
+        let state = crate::test_state(&root);
         let session = TrainingSession {
             preprocessing: Preprocessing {
                 sample_rate: 22050,

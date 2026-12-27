@@ -489,19 +489,12 @@ async fn finalize_audio_upload(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{sync::Arc, time::Duration};
+    use std::time::Duration;
 
     #[tokio::test]
     async fn a_stalled_chunk_upload_holds_no_dataset_lock() {
         let root = std::env::temp_dir().join(format!("stalled-chunk-{}", std::process::id()));
-        let state = AppState {
-            jobs: crate::jobs::test_jobs(&root),
-            spectral_engines: Arc::default(),
-            dataset_dir: root.clone(),
-            training_sessions: Arc::default(),
-            dataset_lock: Arc::default(),
-            tokenizing: crate::tokenization::Queue::new(root.clone(), Arc::default()),
-        };
+        let state = crate::test_state(&root);
         // A client that announces a chunk and never sends it.
         let body = Body::from_stream(futures_util::stream::pending::<Result<Vec<u8>, String>>());
         let mut headers = HeaderMap::new();
@@ -536,14 +529,7 @@ mod tests {
     async fn tokens_arriving_after_the_dataset_changed_are_not_kept() {
         let root = std::env::temp_dir().join(format!("late-tokens-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let state = AppState {
-            jobs: crate::jobs::test_jobs(&root),
-            spectral_engines: Arc::default(),
-            dataset_dir: root.clone(),
-            training_sessions: Arc::default(),
-            dataset_lock: Arc::default(),
-            tokenizing: crate::tokenization::Queue::new(root.clone(), Arc::default()),
-        };
+        let state = crate::test_state(&root);
         std::fs::create_dir_all(root.join("manifests")).unwrap();
         let declare = |digest: &str| {
             let manifest = serde_json::json!({
@@ -576,14 +562,7 @@ mod tests {
     async fn tokens_are_taken_for_their_own_item_only() {
         let root = std::env::temp_dir().join(format!("token-upload-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let state = AppState {
-            jobs: crate::jobs::test_jobs(&root),
-            spectral_engines: Arc::default(),
-            dataset_dir: root.clone(),
-            training_sessions: Arc::default(),
-            dataset_lock: Arc::default(),
-            tokenizing: crate::tokenization::Queue::new(root.clone(), Arc::default()),
-        };
+        let state = crate::test_state(&root);
         let digest = "a".repeat(64);
         let manifest: DatasetManifest = serde_json::from_value(serde_json::json!({
             "manifest_version": 1, "dataset_id": "d", "description": "test",
