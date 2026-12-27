@@ -22,6 +22,7 @@ mod datasets_api;
 mod http;
 mod jobs;
 mod models_api;
+mod songs;
 mod spectral_api;
 
 use crate::http::{origins_of, protected};
@@ -87,7 +88,8 @@ fn api(
         .merge(generation::routes())
         .merge(models_api::routes())
         .merge(spectral_api::routes())
-        .merge(datasets_api::routes());
+        .merge(datasets_api::routes())
+        .merge(songs::routes());
     let guarded = Router::new()
         .merge(protected(routes, auth.clone()))
         .merge(protected(artifacts, auth).with_state(()))

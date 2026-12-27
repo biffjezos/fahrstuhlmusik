@@ -11,7 +11,7 @@
 <body>
 
 <main class="container py-5 guide">
-<nav class="primary-menu" aria-label="Main navigation"><a href="./index.html#dashboard">Dashboard</a><a href="./index.html#models">Libraries</a><a href="./index.html#settings">Settings</a><span class="menu-divider" role="separator"></span><a href="./index.html#recordings">Recordings</a><a href="./index.html#train">Train</a><a href="./index.html#generate">Generate</a><span class="menu-divider" role="separator"></span><a class="active" href="./quickguide.html">Quickguide</a></nav>
+<nav class="primary-menu" aria-label="Main navigation"><a href="./index.html#dashboard">Dashboard</a><a href="./index.html#models">Libraries</a><a href="./index.html#settings">Settings</a><span class="menu-divider" role="separator"></span><a href="./index.html#train">Train</a><a href="./index.html#generate">Generate</a><span class="menu-divider" role="separator"></span><a class="active" href="./quickguide.html">Quickguide</a></nav>
   <div class="eyebrow mt-4">FAHRSTUHLMUSIK / HELP</div>
   <h1 class="display-5 mt-2">Training quickguide</h1>
   <p class="lead">From a folder of recordings to a trained model. This guide covers training only, not music generation.</p>
@@ -33,9 +33,10 @@
   <div class="panel mt-3">
     <h2>3. Train</h2>
     <ol>
-      <li>On <strong>Recordings</strong>, add your files (MP3, AAC, M4A, WAV, FLAC, OGG, MP4 or M4V) and confirm you have permission to train on them. The browser processes and keeps them; no server is needed, and a video is not uploaded, only its audio.</li>
-      <li>On <strong>Train</strong>, name the model, pick a size the server says fits, and set epochs and learning rate.</li>
-      <li>Press <strong>Train</strong>. The app uploads the recordings, creates the model if needed and starts the job.</li>
+      <li>Under <strong>Libraries → Recordings</strong>, add your files (MP3, AAC, M4A, WAV, FLAC, OGG, MP4 or M4V) and confirm you have permission to train on them. The browser processes and keeps them; no server is needed, and a video is not uploaded, only its audio.</li>
+      <li>Under <strong>Libraries → Models</strong>, name the model, set its size and press <strong>New model</strong>.</li>
+      <li>On <strong>Train</strong>, enter that name and set epochs and learning rate.</li>
+      <li>Press <strong>Train</strong>. The app uploads the recordings, sends the model to the server if needed and starts the job.</li>
       <li>Epochs, learning rate, the checkpoint interval and <strong>Stop if no connection</strong> can be changed while the job runs.</li>
       <li>Closing the page does not stop training. With <strong>Stop if no connection for N minutes</strong> above 0, the server stops the job once it heard nothing from the page for that long; <strong>Resume training</strong> goes on.</li>
       <li>When the job is <strong>completed</strong>, press <strong>Download trained model</strong>.</li>

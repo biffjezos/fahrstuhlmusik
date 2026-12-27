@@ -1,9 +1,10 @@
 // The model files this browser keeps: loaded without a server, used here, and
 // sent to a server when it is to work with one.
 import { describeModel, newModelFile } from "./browser-song.js?v=dev";
-import { connectedTo, modelBlob, request, save } from "./http.js?v=dev";
-import { emit } from "./ui.js?v=dev";
+import { connectedTo, modelBlob, request } from "./http.js?v=dev";
+import { $, emit, invalid } from "./ui.js?v=dev";
 import { chosen } from "./places.js?v=dev";
+import { getSettings } from "./settings.js?v=dev";
 
 const DATABASE = "fahrstuhlmusik-models";
 const STORE = "models";
@@ -62,22 +63,40 @@ export async function dropModel(name) {
 
 // Before `server` works with the model `name`: one only this browser has is
 // sent to it.
-export async function onServer(name, server) {
+export async function onServer(name, server, tell) {
   const known = await request("/models", { server });
   if (known.some((model) => model.model_id === name)) return;
   const kept = await localModel(name);
   if (!kept) return;
+  tell?.(`Sending model ${name} to the server (${(kept.file.size / 1e6).toFixed(0)} MB)…`);
   await request("/models", { server, method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: kept.file });
   emit("modelschanged");
 }
 
+// What a new model of `type` would be, from the fields of Libraries → Models.
+export function newModelSpec(type) {
+  if (type === "spectral") {
+    const { sampleRate, fftSize } = getSettings();
+    return { type, preprocessing: { sample_rate: sampleRate, fft_size: fftSize, hop_size: fftSize / 4 } };
+  }
+  const { shape } = window.Trainers.list.find((trainer) => trainer.id === type);
+  const fields = [...Object.values(shape), "transformerSeed"].map($);
+  for (const field of fields) invalid(field, field.checkValidity() ? "" : field.validationMessage);
+  if (!fields.every((field) => field.checkValidity())) throw new Error("Correct the model's size under Libraries → Models.");
+  return {
+    type,
+    seed: Number($("transformerSeed").value),
+    shape: Object.fromEntries(Object.entries(shape).map(([key, id]) => [key, Number($(id).value)])),
+  };
+}
+
 // The model `name` of `type`: the one that exists, or a new one as `describe()`
 // says, made on the training server if one is connected and else here.
-export async function ensureModel(name, type, describe) {
+export async function ensureModel(name, type, describe, tell) {
   const connected = connectedTo("train");
   let found;
   if (connected) {
-    await onServer(name, "train");
+    await onServer(name, "train", tell);
     found = (await request("/models", { server: "train" })).find((model) => model.model_id === name);
   } else {
     found = await localModel(name);
@@ -87,6 +106,7 @@ export async function ensureModel(name, type, describe) {
   if (found) return { created: false, file };
   const { precision, ...model } = { type, ...await describe() };
   if (connected) {
+    tell?.(`Making the new model ${name} on the server…`);
     await request("/models/initialize", { server: "train", method: "POST", json: { model_id: name, ...model, ...chosen("train") } });
     emit("modelschanged");
     return { created: true, file };
@@ -94,12 +114,4 @@ export async function ensureModel(name, type, describe) {
   const made = new Blob([await newModelFile(name, model, precision)]);
   const { problem } = await keepModel(made, () => false);
   return { created: true, file: () => made, problem };
-}
-
-// The same, saved as a file; returns what to tell the user.
-export async function saveModel(name, type, describe) {
-  const { created, file, problem } = await ensureModel(name, type, describe);
-  save(await file(), `${name}.safetensors`);
-  const done = created ? `Model ${name} created and saved to a file.` : `Model ${name} already exists; saved it to a file.`;
-  return problem ? `${done} The browser could not keep it: ${problem}` : done;
 }

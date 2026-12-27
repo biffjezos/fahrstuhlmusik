@@ -1,11 +1,12 @@
 //! Dataset routes.
 use crate::{
-    claims, codec_runtime,
+    claims::{self, Claim, Lease},
+    codec_runtime,
     compute::{self, Backend},
     dataset_ingest::{self, UploadRefused},
     frames,
     http::{api_error, ApiJson},
-    tokenization::Product,
+    tokenization::{Product, State as Processing},
     AppState,
 };
 use axum::{
@@ -24,7 +25,11 @@ use tokio::io::AsyncReadExt;
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/datasets/validate", post(validate_dataset_manifest))
-        .route("/datasets/{dataset_id}", delete(delete_dataset))
+        .route("/datasets", get(list_datasets))
+        .route(
+            "/datasets/{dataset_id}",
+            get(dataset_manifest).delete(delete_dataset),
+        )
         .route("/datasets/{dataset_id}/status", get(dataset_status))
         .route(
             "/datasets/{dataset_id}/items/{item_id}/availability",
@@ -35,6 +40,8 @@ pub(crate) fn routes() -> Router<AppState> {
             put(put_dataset_tokens),
         )
         .route("/audio/{sha256}", delete(delete_audio))
+        .route("/recordings", get(list_recordings))
+        .route("/recordings/{sha256}", delete(delete_recording))
         .route(
             "/audio/{sha256}/tokens",
             get(audio_tokens)
@@ -133,6 +140,55 @@ async fn validate_dataset_manifest(
     })).into_response()
 }
 
+/// The training manifests the server holds, each in short.
+async fn list_datasets(State(s): State<AppState>) -> Response {
+    let guard = s.dataset_lock.clone().read_owned().await;
+    let root = s.dataset_dir.clone();
+    let listed = tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        dataset_ingest::manifests(&root)
+    })
+    .await;
+    match listed {
+        Ok(Ok(manifests)) => Json(
+            manifests
+                .iter()
+                .map(|manifest| {
+                    serde_json::json!({
+                        "dataset_id": manifest.dataset_id,
+                        "description": manifest.description,
+                        "item_count": manifest.items.len(),
+                        "duration_ms": manifest.items.iter().map(|item| item.duration_ms).sum::<u64>(),
+                    })
+                })
+                .collect::<Vec<_>>(),
+        )
+        .into_response(),
+        Ok(Err(error)) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "DATASET_LIST_FAILED",
+            format!("{error:#}"),
+        ),
+        Err(error) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "DATASET_LIST_TASK_FAILED",
+            format!("{error:#}"),
+        ),
+    }
+}
+
+async fn dataset_manifest(State(s): State<AppState>, Path(dataset_id): Path<String>) -> Response {
+    let _guard = s.dataset_lock.clone().read_owned().await;
+    match dataset_ingest::load_manifest(&s.dataset_dir, &dataset_id).await {
+        Ok(manifest) => Json(manifest).into_response(),
+        Err(error) => api_error(
+            StatusCode::NOT_FOUND,
+            "DATASET_MANIFEST_NOT_FOUND",
+            format!("{error:#}"),
+        ),
+    }
+}
+
 async fn dataset_status(State(s): State<AppState>, Path(dataset_id): Path<String>) -> Response {
     match dataset_ingest::dataset_status(&s.dataset_dir, &dataset_id).await {
         Ok(status) => Json(status).into_response(),
@@ -203,13 +259,19 @@ async fn dataset_item_availability(
             )
         }
     };
-    let found = async {
-        dataset_ingest::reuse_existing_object(&s.dataset_dir, &dataset_id, &item).await?;
-        let root = s.dataset_dir.clone();
+    // Available is what training can use: the item's tokens. The audio is read
+    // only where there are none yet: checking and decoding it takes long.
+    let adopt = || {
+        let (root, dataset_id, item) = (s.dataset_dir.clone(), dataset_id.clone(), item.clone());
         tokio::task::spawn_blocking(move || codec_runtime::adopt_tokens(&root, &dataset_id, &item))
-            .await?
     };
-    // Available is what training can use: the item's tokens.
+    let found = async {
+        if adopt().await?? {
+            return anyhow::Ok(true);
+        }
+        dataset_ingest::reuse_existing_object(&s.dataset_dir, &dataset_id, &item).await?;
+        adopt().await?
+    };
     match found.await {
         Ok(available) => Json(serde_json::json!({ "available": available })).into_response(),
         Err(error) => api_error(
@@ -367,7 +429,18 @@ async fn tokenize_audio(
         backend: request.backend,
         card: request.card,
     };
-    Json(s.tokenizing.add(&digest, product)).into_response()
+    Json(queued(&s, &digest, product).await).into_response()
+}
+
+/// Queue a recording. Where its result exists already, audio sent for it is
+/// not kept.
+async fn queued(s: &AppState, digest: &str, product: Product) -> Processing {
+    let state = s.tokenizing.add(digest, product);
+    if state == Processing::Done {
+        let _guard = s.dataset_lock.clone().write_owned().await;
+        s.tokenizing.release(digest);
+    }
+    state
 }
 
 /// Tokens are the same on every device, so asking about them names none.
@@ -423,7 +496,7 @@ async fn make_audio_frames(
             "The server does not hold this recording. Process it again.",
         );
     }
-    Json(s.tokenizing.add(&digest, product)).into_response()
+    Json(queued(&s, &digest, product).await).into_response()
 }
 
 async fn audio_frames(
@@ -637,6 +710,65 @@ async fn delete_audio(State(s): State<AppState>, Path(sha256): Path<String>) -> 
     }
 }
 
+async fn list_recordings(State(s): State<AppState>) -> Response {
+    let guard = s.dataset_lock.clone().read_owned().await;
+    let root = s.dataset_dir.clone();
+    let listed = tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        dataset_ingest::stored_recordings(&root)
+    })
+    .await;
+    match listed {
+        Ok(Ok(recordings)) => Json(recordings).into_response(),
+        Ok(Err(error)) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "RECORDING_LIST_FAILED",
+            format!("{error:#}"),
+        ),
+        Err(error) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "RECORDING_LIST_TASK_FAILED",
+            format!("{error:#}"),
+        ),
+    }
+}
+
+/// A recording and all that was made of it, asked for by the person.
+async fn delete_recording(State(s): State<AppState>, Path(sha256): Path<String>) -> Response {
+    let Ok(digest) = dataset_ingest::digest_key(&sha256) else {
+        return invalid_digest();
+    };
+    s.tokenizing.cancel(&digest, None);
+    let guard = s.dataset_lock.clone().write_owned().await;
+    let root = s.dataset_dir.clone();
+    let removed = tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        let datasets = dataset_ingest::declaring_datasets(&root, &digest)?;
+        // A job that trains on one of them holds it.
+        let _lease = match Lease::acquire(datasets.into_iter().map(Claim::Dataset)) {
+            Ok(lease) => lease,
+            Err(taken) => return Ok(Some(taken)),
+        };
+        dataset_ingest::remove_recording(&root, &digest)?;
+        anyhow::Ok(None)
+    })
+    .await;
+    match removed {
+        Ok(Ok(None)) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Ok(Some(taken))) => claims::busy_response(taken),
+        Ok(Err(error)) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "RECORDING_DELETE_FAILED",
+            format!("{error:#}"),
+        ),
+        Err(error) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "RECORDING_DELETE_TASK_FAILED",
+            format!("{error:#}"),
+        ),
+    }
+}
+
 /// Either what the server already holds of this audio, or a session to send it.
 async fn create_audio_upload(State(s): State<AppState>, Path(sha256): Path<String>) -> Response {
     let _guard = s.dataset_lock.clone().read_owned().await;
@@ -810,6 +942,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_deleted_recording_leaves_its_datasets() {
+        let root = std::env::temp_dir().join(format!("delete-recording-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let state = crate::test_state(&root);
+        let (gone, kept) = ("a".repeat(64), "b".repeat(64));
+        let item = |id: &str, digest: &str| {
+            serde_json::json!({"item_id": id, "audio_sha256": digest, "duration_ms": 1000,
+                "sample_rate": 48000, "channels": 2, "split": "train",
+                "provenance": "test", "rights_basis": "test"})
+        };
+        let manifest: DatasetManifest = serde_json::from_value(serde_json::json!({
+            "manifest_version": 1, "dataset_id": "d", "description": "test",
+            "items": [item("one", &gone), item("two", &kept)],
+        }))
+        .unwrap();
+        dataset_ingest::save_manifest(&root, &manifest)
+            .await
+            .unwrap();
+        for digest in [&gone, &kept] {
+            let folder = root.join("objects").join(&digest[..2]);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(digest), b"audio").unwrap();
+        }
+        let listed = dataset_ingest::stored_recordings(&root).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].name.as_deref(), Some("one"));
+        assert_eq!(listed[0].audio_bytes, Some(5));
+
+        let delete = async |digest: &String| {
+            delete_recording(State(state.clone()), Path(digest.clone()))
+                .await
+                .status()
+        };
+        assert_eq!(delete(&gone).await, StatusCode::NO_CONTENT);
+        let left = dataset_ingest::load_manifest(&root, "d").await.unwrap();
+        assert_eq!(left.items.len(), 1);
+        assert!(!root.join("objects/aa").join(&gone).exists());
+        // The last one takes the dataset with it.
+        assert_eq!(delete(&kept).await, StatusCode::NO_CONTENT);
+        assert!(dataset_ingest::stored_recordings(&root).unwrap().is_empty());
+        assert!(!root.join("manifests/d.json").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
     async fn tokens_are_taken_for_their_own_item_only() {
         let root = std::env::temp_dir().join(format!("token-upload-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -877,6 +1054,14 @@ mod tests {
         );
         let status = dataset_ingest::dataset_status(&root, "d").await.unwrap();
         assert_eq!((status.missing_count, status.ingested_count), (0, 1));
+        // With its tokens stored an item's audio is not read again: this one
+        // does not even match its digest.
+        let object = root.join("objects/aa");
+        std::fs::create_dir_all(&object).unwrap();
+        std::fs::write(object.join(&digest), b"not audio").unwrap();
+        let path = Path(("d".to_owned(), "i".to_owned()));
+        let answer = dataset_item_availability(State(state.clone()), path).await;
+        assert_eq!(answer.status(), StatusCode::OK);
         let _ = std::fs::remove_dir_all(root);
     }
 }

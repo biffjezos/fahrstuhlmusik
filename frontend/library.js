@@ -2,8 +2,10 @@
 import { connectedTo, modelBlob, request, save } from "./http.js?v=dev";
 import { chosenServer, list, nameOf } from "./servers.js?v=dev";
 import { sha256Hex } from "./digest.js?v=dev";
-import { dropModel, keepModel, localModels, onServer } from "./local-models.js?v=dev";
-import { $, button, element, emit, on, status } from "./ui.js?v=dev";
+import { dropModel, keepModel, localModels, newModelSpec } from "./local-models.js?v=dev";
+import { newModelFile } from "./browser-song.js?v=dev";
+import { browserPrecision, fastest } from "./places.js?v=dev";
+import { $, button, element, emit, invalid, on, status } from "./ui.js?v=dev";
 
 // The server whose models are listed: the one picked here, else the one that
 // trains.
@@ -81,6 +83,9 @@ function upload(body, server = shown()) {
   return api("/models", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body, server });
 }
 
+// A server's list says the size of its file; here the file is at hand.
+const fileSize = (bytes) => (bytes ? `${(bytes / 1e6).toFixed(1)} MB` : "");
+
 function details(model) {
   const training = model.training || {};
   return [
@@ -90,6 +95,7 @@ function details(model) {
     training.sample_rate ? `${training.sample_rate} Hz` : "",
     training.layers ? `${training.layers} layers` : "",
     training.hidden_size ? `width ${training.hidden_size}` : "",
+    fileSize(model.file?.size ?? model.file_bytes),
   ].filter(Boolean).join(" · ");
 }
 
@@ -106,7 +112,7 @@ function row(model) {
     ]),
     element("div", { className: "row-actions" }, [
       action("Export", exportModel, "btn-outline-custom"),
-      action("Copy", fillTrain),
+      action("Copy to Train", fillTrain),
       action("Duplicate", duplicateModel),
       ...others().map((server) => action(`Send to ${nameOf(server)}`, () => sendModel(model, server))),
       action("Delete", deleteModel, "btn-danger-quiet"),
@@ -131,13 +137,47 @@ async function refresh() {
   } catch (error) { fail(error); }
 }
 
+// An untrained model, made on the listed server with the fastest it has; in
+// this browser if there is none, or it does not say what it has.
+async function newModel() {
+  const field = $("newModelName");
+  field.value = field.value.trim();
+  invalid(field, field.checkValidity() ? "" : field.validationMessage);
+  if (!field.checkValidity()) return;
+  const name = field.value;
+  const say = (message, bad) => status("newModelStatus", message, bad);
+  const spec = newModelSpec(window.Trainers.selected().id);
+  const server = shown();
+  const device = connected() ? fastest(server) : null;
+  if (device) {
+    say(`Creating ${name} on the server…`);
+    await api("/models/initialize", { server, method: "POST", json: { model_id: name, ...spec, ...device } });
+    emit("modelschanged");
+    return say(`Created ${name} on the server.`);
+  }
+  say(`Creating ${name} in this browser…`);
+  const made = await newModelFile(name, spec, await browserPrecision());
+  const { name: kept, problem } = await keepModel(new Blob([made]), () => false);
+  if (!kept) return say(`This browser already has a model ${name}.`, true);
+  say(problem ? `Created ${name} until this page is closed; the browser could not store it: ${problem}` : `Created ${name} in this browser.`, !!problem);
+}
+$("newModel").addEventListener("click", async () => {
+  $("newModel").disabled = true;
+  try {
+    await newModel();
+  } catch (error) {
+    status("newModelStatus", error.message, true);
+  }
+  $("newModel").disabled = false;
+});
+
 // Loading keeps the file in this browser; a connected server gets it too.
 $("loadModel").addEventListener("click", () => $("libraryModelFile").click());
 $("libraryModelFile").addEventListener("change", async (event) => {
   const file = event.target.files[0];
   event.target.value = "";
   if (!file) return;
-  const say = (message, bad) => status("localModelStatus", message, bad);
+  const say = (message, bad) => status("newModelStatus", message, bad);
   try {
     say(`Loading ${file.name}…`);
     const { name, problem } = await keepModel(file, (kept) => confirm(`Replace the model "${kept}" kept in this browser?`));
@@ -167,11 +207,7 @@ function localRow(model) {
     ]),
     element("div", { className: "row-actions" }, [
       action("Export", () => save(model.file, `${model.model_id}.safetensors`), "btn-outline-custom"),
-      action("Copy", () => fillTrain(model)),
-      ...(connected() ? [action("Send to server", async () => {
-        await onServer(model.model_id, shown());
-        status("localModelStatus", `${model.model_id} is on the server.`);
-      })] : []),
+      action("Copy to Train", () => fillTrain(model)),
       action("Delete", async () => {
         if (confirm(`Delete the model "${model.model_id}" from this browser?`)) await dropModel(model.model_id);
       }, "btn-danger-quiet"),
@@ -182,7 +218,7 @@ function localRow(model) {
 async function showLocal() {
   const kept = await localModels();
   $("localModelList").replaceChildren(...kept.map(localRow));
-  if (!kept.length) status("localModelStatus", "No models kept here yet.");
+  status("localModelStatus", kept.length ? "" : "No models kept here yet.");
 }
 
 // The published library: an index file that lists models and their parts.

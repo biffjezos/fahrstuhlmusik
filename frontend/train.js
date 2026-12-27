@@ -1,6 +1,6 @@
 // Training, for every model type: what the server's machine can train, one
 // button from recordings to a running job, and the job's progress.
-import { ensureModel, saveModel } from "./local-models.js?v=dev";
+import { ensureModel, newModelSpec } from "./local-models.js?v=dev";
 import { blobRequest, connectedTo, request, save } from "./http.js?v=dev";
 import { $, emit, invalid, on, status } from "./ui.js?v=dev";
 import { ensureDataset } from "./datasets.js?v=dev";
@@ -58,11 +58,10 @@ function valid(ids) {
 }
 
 function showButtons(checkpoint) {
-  // Training runs on a server; this browser only makes new model files.
+  // Training runs on a server.
   const cannotTrain = !where("train") || where("train") === BROWSER || choiceMissing("train");
   $("startTraining").disabled = starting || !!unconfirmed || ACTIVE.includes(state) || cannotTrain;
   $("resumeTraining").disabled = cannotTrain;
-  $("createModel").disabled = starting || !where("train") || choiceMissing("train");
   $("cancelTraining").hidden = !starting && !unconfirmed && !ACTIVE.includes(state);
   $("resumeTraining").hidden = starting || !RESUMABLE.includes(state);
   $("downloadModel").hidden = state !== "completed";
@@ -197,7 +196,10 @@ async function follow() {
 
 // One step of starting a job, tried again while the server cannot be reached.
 // Each is safe to repeat.
-const reached = (step) => self.untilReached(step, { stopped: () => givenUp, tell: (message) => report(message, true) });
+const reached = (step, doing) => self.untilReached(step, {
+  stopped: () => givenUp,
+  tell: (message) => report(doing ? `${doing} ${message}` : message, true),
+});
 
 // The job this browser follows, as kept.
 const keep = (record) => (record ? localStorage.setItem(JOB_KEY, record) : localStorage.removeItem(JOB_KEY));
@@ -227,6 +229,7 @@ async function begin(type, modelId, datasetId, resume) {
         });
         if (known && (!resume || ACTIVE.includes(known.state))) return;
       }
+      report("Starting the job…");
       const again = sent;
       sent = true;
       await request("/models/train", { method: "POST", json: asked }).catch((error) => {
@@ -252,21 +255,14 @@ async function begin(type, modelId, datasetId, resume) {
   await follow();
 }
 
-// What a new model of this name would be, from the fields.
+// What a new model of this name would be, as Libraries → Models says.
 async function newModel() {
-  if (trainer() === "spectral") {
-    const { sampleRate, fftSize } = getSettings();
-    return { preprocessing: { sample_rate: sampleRate, fft_size: fftSize, hop_size: fftSize / 4 } };
-  }
-  if (!valid(Object.values(SHAPE_FIELDS))) throw new Error("Enter the size of the new model.");
+  const spec = newModelSpec(trainer());
+  if (spec.type === "spectral") return spec;
   // A server decides by its own cards; this browser is told the library's rule.
   const precision = connectedTo("train") ? null : await newModelPrecision("train");
   if (precision === "") throw new Error("Choose where and what computes first.");
-  return {
-    precision,
-    seed: Number($("transformerSeed").value),
-    shape: Object.fromEntries(Object.entries(SHAPE_FIELDS).map(([key, id]) => [key, Number($(id).value)])),
-  };
+  return { ...spec, precision };
 }
 
 // Said as soon as the model and the cards are chosen, not only at the start.
@@ -282,18 +278,7 @@ function showFit() {
 }
 
 for (const id of ["transformerModelId", ...Object.values(SHAPE_FIELDS)]) $(id).addEventListener("change", showFit);
-const FORMATS = { float32: "32-bit float", float16: "16-bit float", bfloat16: "bfloat16" };
-let precisionAsked = 0;
-async function showPrecision() {
-  const question = ++precisionAsked;
-  const format = where("train") ? await newModelPrecision("train") : "";
-  if (question !== precisionAsked) return;
-  status("precisionNote", format ? `A new model is made in ${FORMATS[format] || format}, what the chosen machine computes in.` : "");
-}
-on("cardschanged", () => {
-  showPrecision();
-  showButtons();
-});
+on("cardschanged", () => showButtons());
 on("cardschanged", showFit);
 on("trainerchange", showFit);
 on("modelschanged", showFit);
@@ -314,24 +299,20 @@ async function starter(action) {
 
 $("startTraining").addEventListener("click", () => {
   const type = trainer();
-  const fields = [nameField(), ...liveFields(type), ...(type === "transformer" ? ["transformerSeed"] : [])];
+  const fields = [nameField(), ...liveFields(type)];
   if (!valid(fields)) return report("Correct the marked values first.", true);
   return starter(async () => {
     const modelId = $(nameField()).value.trim();
     report("Checking the recordings…");
-    const datasetId = await reached(() => ensureDataset(report));
-    await reached(() => ensureModel(modelId, type, newModel));
+    const datasetId = await reached(() => ensureDataset(report, () => givenUp));
+    await reached(() => {
+      report(`Recordings are ready. Preparing model ${modelId}…`);
+      return ensureModel(modelId, type, newModel, report);
+    }, "Preparing the model.");
     if (givenUp) return report("Stopped.");
     report("Starting the job…");
     await begin(type, modelId, datasetId, false);
   });
-});
-
-// A file of the model before any training.
-$("createModel").addEventListener("click", () => {
-  const type = trainer();
-  if (!valid([nameField(), ...(type === "transformer" ? ["transformerSeed"] : [])])) return report("Correct the marked values first.", true);
-  return starter(async () => report(await saveModel($(nameField()).value.trim(), type, newModel)));
 });
 
 $("resumeTraining").addEventListener("click", () => {

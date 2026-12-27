@@ -381,6 +381,14 @@ pub async fn stored_audio(root: &Path, sha256: &str) -> Result<Option<AudioFacts
     }))
 }
 
+/// Drop the stored audio of `digest` and what is left of its uploads. What was
+/// made of it stays.
+pub fn remove_audio(root: &Path, digest: &str) -> Result<()> {
+    let digest = digest_key(digest)?;
+    remove_uploads(root, &digest)?;
+    remove_file_if_present(&root.join(object_key(&digest)))
+}
+
 /// Where the server holds the audio `sha256`, if it does.
 pub fn audio_path(root: &Path, sha256: &str) -> Result<PathBuf> {
     let path = root.join(object_key(&digest_key(sha256)?));
@@ -595,6 +603,146 @@ pub fn delete_dataset(root: &Path, dataset_id: &str) -> Result<DeletedDataset> {
     })
 }
 
+/// What the server holds of one recording. It keeps no file names: `name` is
+/// the item of a dataset that declares the audio.
+#[derive(Debug, Default, Serialize)]
+pub struct StoredRecording {
+    pub sha256: String,
+    pub name: Option<String>,
+    pub audio_bytes: Option<u64>,
+    pub token_bytes: Option<u64>,
+    pub frames: Vec<u32>,
+    pub datasets: Vec<String>,
+}
+
+/// The entries of a folder that may not exist yet.
+fn entries(folder: &Path) -> Result<Vec<std::fs::DirEntry>> {
+    match std::fs::read_dir(folder) {
+        Ok(found) => Ok(found.collect::<std::io::Result<_>>()?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// The digest a file is named by, with or without an extension.
+fn named_digest(entry: &std::fs::DirEntry) -> Option<String> {
+    let name = entry.file_name().into_string().ok()?;
+    let stem = name.split('.').next()?;
+    (name.len() < 70 && valid_sha256(stem)).then(|| stem.to_ascii_lowercase())
+}
+
+/// Every recording the server holds anything of, by the SHA-256 of its audio.
+pub fn stored_recordings(root: &Path) -> Result<Vec<StoredRecording>> {
+    let mut found = std::collections::BTreeMap::<String, StoredRecording>::new();
+    for folder in entries(&root.join("objects"))? {
+        for entry in entries(&folder.path())? {
+            if let Some(digest) = named_digest(&entry) {
+                found.entry(digest).or_default().audio_bytes = Some(entry.metadata()?.len());
+            }
+        }
+    }
+    let tokens = root
+        .join("audio-tokens")
+        .join(hmmly_ml_audio::codec::INPUT_VERSION);
+    for entry in entries(&tokens)? {
+        if let Some(digest) = named_digest(&entry) {
+            found.entry(digest).or_default().token_bytes = Some(entry.metadata()?.len());
+        }
+    }
+    for window in entries(&crate::frames::audio_root(root))? {
+        let Ok(fft) = window.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        for entry in entries(&window.path())? {
+            if let Some(digest) = named_digest(&entry) {
+                found.entry(digest).or_default().frames.push(fft);
+            }
+        }
+    }
+    for (_, manifest) in stored_manifests(root)? {
+        for item in &manifest.items {
+            let recording = found
+                .entry(item.audio_sha256.to_ascii_lowercase())
+                .or_default();
+            recording.name.get_or_insert_with(|| item.item_id.clone());
+            recording.datasets.push(manifest.dataset_id.clone());
+            // Tokens sent for a dataset are kept by it only.
+            if recording.token_bytes.is_none() {
+                recording.token_bytes =
+                    codec_runtime::item_token_bytes(root, &manifest.dataset_id, &item.item_id);
+            }
+        }
+    }
+    Ok(found
+        .into_iter()
+        .map(|(sha256, recording)| StoredRecording {
+            sha256,
+            ..recording
+        })
+        .collect())
+}
+
+/// The datasets that declare the audio `digest`.
+pub fn declaring_datasets(root: &Path, digest: &str) -> Result<Vec<String>> {
+    Ok(stored_manifests(root)?
+        .into_iter()
+        .filter(|(_, manifest)| {
+            let mut items = manifest.items.iter();
+            items.any(|item| item.audio_sha256.eq_ignore_ascii_case(digest))
+        })
+        .map(|(_, manifest)| manifest.dataset_id)
+        .collect())
+}
+
+/// Remove a recording and everything made of it, from every dataset too; one
+/// it was the only recording of is deleted. The caller holds the dataset lock
+/// for writing and the claims of [`declaring_datasets`].
+pub fn remove_recording(root: &Path, sha256: &str) -> Result<()> {
+    let digest = digest_key(sha256)?;
+    for dataset_id in declaring_datasets(root, &digest)? {
+        let mut manifest = read_manifest_file(root, &dataset_id)?;
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut manifest.items)
+            .into_iter()
+            .partition(|item| item.audio_sha256.eq_ignore_ascii_case(&digest));
+        if kept.is_empty() {
+            delete_dataset(root, &dataset_id)?;
+            continue;
+        }
+        for item in &gone {
+            remove_file_if_present(
+                &root
+                    .join("records")
+                    .join(&dataset_id)
+                    .join(format!("{}.json", item.item_id)),
+            )?;
+            codec_runtime::remove_item_tokens(root, &dataset_id, item)?;
+        }
+        manifest.items = kept;
+        let path = root.join("manifests").join(format!("{dataset_id}.json"));
+        let temporary = temporary_path(&root.join("manifests"));
+        std::fs::write(&temporary, serde_json::to_vec_pretty(&manifest)?)?;
+        std::fs::rename(temporary, path)?;
+    }
+    remove_audio_tokens(root, &digest)?;
+    remove_uploads(root, &digest)?;
+    remove_file_if_present(&root.join(object_key(&digest)))
+}
+
+pub(crate) fn remove_file_if_present(path: &Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Every stored manifest.
+pub fn manifests(root: &Path) -> Result<Vec<DatasetManifest>> {
+    Ok(stored_manifests(root)?
+        .into_iter()
+        .map(|(_, manifest)| manifest)
+        .collect())
+}
+
 /// Remove data that belongs to no dataset, so that deleting datasets could
 /// never reach it: interrupted temporary files and the shared audio copies,
 /// window indexes and token objects. Call only before serving requests.
@@ -610,7 +758,23 @@ pub fn purge_unowned_data(root: &Path) -> Result<()> {
     ] {
         remove_dir_if_present(&root.join(directory))?;
     }
-    purge_old_audio_tokens(root)
+    purge_old_audio_tokens(root)?;
+    purge_tokenized_audio(root)
+}
+
+/// Audio whose tokens are made is not kept, that of an earlier build neither.
+fn purge_tokenized_audio(root: &Path) -> Result<()> {
+    for folder in entries(&root.join("objects"))? {
+        for entry in entries(&folder.path())? {
+            let Some(digest) = named_digest(&entry) else {
+                continue;
+            };
+            if codec_runtime::has_audio_tokens(root, &digest) {
+                remove_audio(root, &digest)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Tokens kept by their audio are removed with it only for the current version
@@ -705,16 +869,15 @@ pub async fn dataset_status(root: &Path, dataset_id: &str) -> Result<DatasetStat
             .join("records")
             .join(dataset_id)
             .join(format!("{}.json", item.item_id));
+        // Tokens are what training reads: with them the audio, which may
+        // never have been sent, is not looked at.
+        let tokenized = codec_runtime::has_tokens(root, dataset_id, &item);
+        if tokenized {
+            ingested_count += 1;
+        }
         let status = match fs::read(&receipt_path).await {
-            // Tokens made in a browser stand for audio that was never sent.
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                if codec_runtime::has_tokens(root, dataset_id, &item) {
-                    ingested_count += 1;
-                    "tokenized"
-                } else {
-                    "missing"
-                }
-            }
+            _ if tokenized => "tokenized",
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => "missing",
             Err(_) => "receipt_unreadable",
             Ok(data) => match serde_json::from_slice::<IngestReceipt>(&data) {
                 Err(_) => "receipt_invalid",
@@ -1267,5 +1430,25 @@ mod tests {
             assert!(root.join(kept).exists());
         }
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_start_drops_the_audio_that_has_its_tokens() {
+        let root = std::env::temp_dir().join(format!("purge-tokenized-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (done, waiting) = ("a".repeat(64), "b".repeat(64));
+        for digest in [&done, &waiting] {
+            let object = root.join(object_key(digest));
+            std::fs::create_dir_all(object.parent().unwrap()).unwrap();
+            std::fs::write(object, b"audio").unwrap();
+        }
+        let tokens = codec_runtime::audio_tokens_path(&root, &done);
+        std::fs::create_dir_all(tokens.parent().unwrap()).unwrap();
+        std::fs::write(&tokens, b"tokens").unwrap();
+        purge_unowned_data(&root).unwrap();
+        assert!(!root.join(object_key(&done)).exists());
+        assert!(root.join(object_key(&waiting)).exists());
+        assert!(tokens.exists());
+        let _ = std::fs::remove_dir_all(root);
     }
 }

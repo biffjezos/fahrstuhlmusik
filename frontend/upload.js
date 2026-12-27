@@ -49,7 +49,7 @@ self.uploadRecordings = async (job, tell, halt) => {
         }
         if (!(offset >= 0 && offset <= blob.size)) throw new Error(`The server returned an invalid upload offset for ${name}.`);
         const speed = Math.max(0, offset - before) / Math.max(1, performance.now() - began) / 1000; // MB/s
-        tell({ message: `Uploading ${format} · ${position} · ${megabytes(offset)} / ${megabytes(blob.size)} MB · ${speed.toFixed(2)} MB/s` });
+        tell({ progress: { id, done: offset, total: blob.size }, message: `Uploading ${format} · ${position} · ${megabytes(offset)} / ${megabytes(blob.size)} MB · ${speed.toFixed(2)} MB/s` });
       }
       // Removed while it was sent: the server drops what it got.
       if (halt.dropped(id)) {

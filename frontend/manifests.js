@@ -1,0 +1,255 @@
+// Training manifests: those kept in this browser, those on each server, and the
+// one Train works with.
+import { connectedTo, request, save } from "./http.js?v=dev";
+import { chosenServer, list, nameOf } from "./servers.js?v=dev";
+import { dropManifest, keepManifest, manifestOf, processedRecordings, savedManifests } from "./datasets.js?v=dev";
+import { $, button, element, on, status } from "./ui.js?v=dev";
+
+const say = (message, bad) => status("manifestStatus", message, bad);
+const TRAIN = "trainData";
+
+const length = (milliseconds) => `${Math.round(milliseconds / 60000)} min`;
+const described = (count, milliseconds) => `${count} recording(s) · ${length(milliseconds)}`;
+
+// What the page needs of a manifest to work with it; the server checks the rest.
+function checked(manifest) {
+  if (!manifest?.dataset_id || !Array.isArray(manifest.items) || !manifest.items.length
+    || manifest.items.some((item) => !item.item_id || !item.audio_sha256 || !(item.duration_ms > 0))) {
+    throw new Error("This is not a training manifest.");
+  }
+  return manifest;
+}
+
+function toTrain(value) {
+  localStorage.setItem(TRAIN, value);
+  showTrainData();
+  location.hash = "#train";
+}
+
+function row(title, detail, actions) {
+  return element("div", { className: "button-row model-row" }, [
+    element("div", {}, [
+      element("strong", { textContent: title }),
+      element("div", { className: "small-muted", textContent: detail }),
+    ]),
+    element("div", { className: "row-actions" }, actions),
+  ]);
+}
+
+const download = (manifest, name) => save(new Blob([JSON.stringify(manifest, null, 2)], { type: "application/json" }),
+  `${name.replace(/[^a-zA-Z0-9_-]+/g, "-")}.json`);
+
+let edited = "";
+
+function edit(name, manifest) {
+  edited = name;
+  $("manifestText").value = JSON.stringify(manifest, null, 2);
+  $("manifestEdit").hidden = false;
+  $("manifestText").focus();
+}
+
+function closeEdit() {
+  edited = "";
+  $("manifestEdit").hidden = true;
+}
+
+function showLocal() {
+  const all = savedManifests();
+  $("localManifests").replaceChildren(...all.map(({ name, manifest }) => row(
+    name,
+    described(manifest.items.length, manifest.items.reduce((sum, item) => sum + item.duration_ms, 0)),
+    [
+      button("Copy to Train", () => toTrain(`saved:${name}`)),
+      button("Edit", () => edit(name, manifest)),
+      button("Save to file", () => download(manifest, name), "btn-outline-custom"),
+      button("Delete", () => {
+        if (!confirm(`Delete the manifest “${name}” from this browser?`)) return;
+        if (edited === name) closeEdit();
+        dropManifest(name);
+      }, "btn-danger-quiet"),
+    ],
+  )));
+  if (!all.length) $("localManifests").replaceChildren(element("div", { className: "small-muted", textContent: "No manifest kept here yet." }));
+}
+
+const connected = () => list().filter((server) => connectedTo(server.id));
+
+// Only the newest listing is shown.
+let asked = 0;
+
+async function showServers() {
+  const question = ++asked;
+  const panels = connected().map((server) => {
+    const id = `manifestsOn-${server.id}`;
+    const line = element("div", { id, className: "inline-status", role: "status", textContent: "Asking the server…" });
+    const found = element("div", { className: "model-list" });
+    const node = element("div", { className: "panel mt-3" }, [
+      element("div", { className: "panel-kicker", textContent: `ON ${nameOf(server).toUpperCase()}` }),
+      line,
+      found,
+    ]);
+    return { server, id, node, found };
+  });
+  $("serverManifests").replaceChildren(...panels.map((panel) => panel.node));
+  await Promise.all(panels.map(async ({ server, id, found }) => {
+    const tell = (message, bad) => status(id, message, bad);
+    const dataset = (entry) => `/datasets/${encodeURIComponent(entry.dataset_id)}`;
+    const fetched = (entry) => request(dataset(entry), { server: server.id });
+    const attempt = (work) => async () => {
+      try {
+        await work();
+      } catch (error) {
+        tell(error.message, true);
+      }
+    };
+    try {
+      const all = await request("/datasets", { server: server.id });
+      if (question !== asked) return;
+      found.replaceChildren(...all.map((entry) => row(
+        entry.dataset_id,
+        `${described(entry.item_count, entry.duration_ms)} · ${entry.description}`,
+        [
+          // Train uses the manifests of its own server.
+          ...(chosenServer("train")?.id === server.id ? [button("Copy to Train", () => toTrain(`server:${entry.dataset_id}`))] : []),
+          button("Copy to browser", attempt(async () => {
+            tell(`Downloading ${entry.dataset_id}…`);
+            keepManifest(entry.dataset_id, await fetched(entry));
+            tell(`${entry.dataset_id} is in this browser.`);
+          })),
+          button("Save to file", attempt(async () => download(await fetched(entry), entry.dataset_id)), "btn-outline-custom"),
+          button("Delete", attempt(async () => {
+            if (!confirm(`Delete "${entry.dataset_id}" from ${nameOf(server)}, with every recording only it holds there? Trained models and this browser are kept.`)) return;
+            tell(`Deleting ${entry.dataset_id}…`);
+            await request(dataset(entry), { server: server.id, method: "DELETE" });
+            await showServers();
+          }), "btn-danger-quiet"),
+        ],
+      )));
+      tell(all.length ? `${all.length} manifest(s).` : "No manifests on this server.");
+    } catch (error) {
+      tell(error.status === 404 || error.status === 405 ? "This server is an earlier build and cannot list its manifests." : error.message, true);
+    }
+  }));
+}
+
+// The recordings a new manifest can be made of.
+let libraries = [];
+
+function showPick() {
+  const chosen = libraries.find((entry) => entry.library === $("manifestSource").value);
+  $("manifestPick").replaceChildren(...(chosen?.recordings || []).map(({ name }, index) => element("label", { className: "check-line" }, [
+    element("input", { type: "checkbox", checked: true, value: String(index) }),
+    ` ${name}`,
+  ])));
+  if (!chosen?.recordings.length) {
+    $("manifestPick").replaceChildren(element("div", { className: "small-muted", textContent: "No processed recordings in this library." }));
+  }
+}
+
+async function showSources() {
+  libraries = await processedRecordings();
+  const before = $("manifestSource").value;
+  $("manifestSource").replaceChildren(...libraries.map(({ library, recordings }) => new Option(`${library} (${recordings.length})`, library)));
+  if (libraries.some((entry) => entry.library === before)) $("manifestSource").value = before;
+  showPick();
+}
+
+// What Train can learn from: the recording library shown, or a manifest.
+let trainAsked = 0;
+
+async function showTrainData() {
+  const question = ++trainAsked;
+  const server = chosenServer("train");
+  let remote = [];
+  let problem = "";
+  if (server && connectedTo(server.id)) {
+    remote = await request("/datasets", { server: server.id }).catch((error) => {
+      problem = `Cannot list the server's manifests: ${error.message}`;
+      return [];
+    });
+  }
+  if (question !== trainAsked) return;
+  const picked = localStorage.getItem(TRAIN) || "";
+  const options = [
+    new Option("The recording library shown under Recordings", ""),
+    ...savedManifests().map(({ name }) => new Option(`Manifest: ${name}`, `saved:${name}`)),
+    ...remote.map((entry) => new Option(`On the server: ${entry.dataset_id} (${entry.item_count})`, `server:${entry.dataset_id}`)),
+  ];
+  // A choice that cannot be seen now stays chosen: it is not replaced silently.
+  if (picked && !options.some((option) => option.value === picked)) options.push(new Option(`${picked.replace(/^\w+:/, "")} (not found)`, picked));
+  $("trainData").replaceChildren(...options);
+  $("trainData").value = picked;
+  $("trainRecordings").hidden = !!picked;
+  status("trainDataStatus", problem, !!problem);
+}
+
+$("trainData").addEventListener("change", () => {
+  localStorage.setItem(TRAIN, $("trainData").value);
+  showTrainData();
+});
+
+$("manifestSource").addEventListener("change", showPick);
+
+$("newManifest").addEventListener("click", async () => {
+  try {
+    const name = $("manifestName").value.trim();
+    if (!name) throw new Error("Enter a name for the manifest.");
+    if (savedManifests().some((entry) => entry.name === name)) throw new Error(`There is a manifest “${name}” already.`);
+    const chosen = libraries.find((entry) => entry.library === $("manifestSource").value);
+    const picked = [...$("manifestPick").querySelectorAll("input:checked")].map((box) => chosen.recordings[Number(box.value)].item);
+    if (!picked.length) throw new Error("Choose at least one processed recording.");
+    keepManifest(name, await manifestOf(chosen.library, picked));
+    $("manifestName").value = "";
+    say(`Created “${name}” with ${picked.length} recording(s).`);
+  } catch (error) {
+    say(error.message, true);
+  }
+});
+
+$("loadManifest").addEventListener("click", () => $("loadManifestFile").click());
+$("loadManifestFile").addEventListener("change", async (event) => {
+  const [file] = event.target.files;
+  event.target.value = "";
+  if (!file) return;
+  try {
+    const manifest = checked(JSON.parse(await file.text()));
+    const name = file.name.replace(/\.json$/i, "");
+    if (savedManifests().some((entry) => entry.name === name) && !confirm(`Replace the manifest “${name}” in this browser?`)) return;
+    keepManifest(name, manifest);
+    say(`Loaded “${name}”.`);
+  } catch (error) {
+    say(`Could not load ${file.name}: ${error.message}`, true);
+  }
+});
+
+$("saveManifest").addEventListener("click", () => {
+  try {
+    keepManifest(edited, checked(JSON.parse($("manifestText").value)));
+    say(`Saved “${edited}”.`);
+    closeEdit();
+  } catch (error) {
+    say(error.message, true);
+  }
+});
+$("closeManifest").addEventListener("click", closeEdit);
+
+const visible = (id) => !$(id).closest("[data-view]").hidden;
+function show() {
+  if (visible("serverManifests")) {
+    showLocal();
+    showSources();
+    showServers();
+  }
+  if (visible("trainData")) showTrainData();
+}
+on("viewshown", show);
+on("connected", show);
+on("serverschanged", show);
+on("manifestschanged", () => {
+  showLocal();
+});
+on("datasetschanged", () => {
+  if (visible("serverManifests")) showSources();
+});
+document.querySelector('[data-show-library="manifests"]').addEventListener("click", show);
+show();

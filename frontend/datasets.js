@@ -12,8 +12,15 @@ import { backendOf, chosen as computeChosen } from "./places.js?v=dev";
 
 const DATABASE = "fahrstuhlmusik-dataset-workspace";
 const STORE = "workspace";
-// Each recording has a record of its own, so that one change writes one.
-const itemKey = (id) => `item:${id}`;
+// The library that is there from the start, and the one that takes recordings
+// kept by an earlier build.
+const FIRST_LIBRARY = "Default";
+const libraryOf = (item) => item.library || FIRST_LIBRARY;
+// Each recording has a record of its own, so that one change writes one. A
+// library's records are its own: two may hold a recording of the same id.
+const itemKey = (item) => `item:${item.library ? `${item.library}\u0000` : ""}${item.item_id}`;
+// Each library has its own dataset settings.
+const stateKey = (name) => (name === FIRST_LIBRARY ? "current" : `current:${name}`);
 
 // The places that make tokens in this browser.
 const inBrowser = (backend) => backend === "cpu" || backend === "webgpu";
@@ -23,13 +30,6 @@ const inBrowser = (backend) => backend === "cpu" || backend === "webgpu";
 // The seconds the tokenizer counts for a recording: it takes the audio in steps
 // of just under one.
 const tokenSteps = (facts) => Math.ceil(facts.duration_ms / 990);
-// The time the rest takes at the pace since `from`, once a pace is known.
-function timeLeft(done, total, from) {
-  const seconds = (performance.now() - from.at) / 1000;
-  if (done <= from.done || seconds < 5) return "";
-  const left = Math.max(0, total - done) * seconds / (done - from.done);
-  return ` · about ${left < 90 ? `${Math.ceil(left)} s` : `${Math.ceil(left / 60)} min`} left`;
-}
 // A recording loaded from a library has no audio, only the tokens kept of it,
 // so there is nothing left to process wherever the others are processed.
 const fromLibrary = (item) => !item.sourceFile;
@@ -63,8 +63,14 @@ function chosen() {
 }
 // The recording being processed, so that removing it ends its work.
 let current = null;
+// What is being done with a recording and how far it is, for its row.
+const progress = new Map();
 
+// The recordings of the chosen library; those of the others wait in `shelved`.
 let items = [];
+let shelved = [];
+let libraries = [FIRST_LIBRARY];
+let library_ = FIRST_LIBRARY;
 // What the training server holds completely: tokens or the frames of one window.
 let uploadComplete = false;
 let uploading = false;
@@ -88,11 +94,13 @@ let reading = Promise.resolve();
 
 // Whoever waits for the recordings, such as Train, hears what is said about them.
 let waiting = null;
+// Whether whoever waits has asked to stop.
+let givenUp = () => false;
 // What the reading says now; it is told to whoever starts to wait.
 let readingNow = "";
 const report = (message, bad = false) => {
   status("datasetStatus", message, bad);
-  if (!bad) waiting?.(message);
+  waiting?.(message, bad);
 };
 const worker = "serviceWorker" in navigator
   ? navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch(() => null)
@@ -125,21 +133,23 @@ const notKept = (error) => report(`Could not keep the recordings in this browser
   error.name === "QuotaExceededError" ? "its storage for this page is full. They are gone after a reload." : error.message || error.name
 }`, true);
 
-// The settings of the dataset, without the recordings.
+// The libraries and the settings of the chosen one's dataset, without the
+// recordings.
 async function write() {
   await restored;
-  await transact("readwrite", (store) => [store.put({
-    uploadComplete,
-    resume,
-    discarded,
-    stopped: stop.signal.aborted,
-    manifest: $("datasetManifestEditor").value,
-    datasetId: $("transformerDatasetId").value,
-    description: $("datasetDescription").value,
-    rights: $("datasetRightsBasis").value,
-    rightsConfirmed: $("datasetRightsConfirmed").checked,
-    autoSplits: $("datasetAutoSplits").checked,
-  }, "current")]);
+  await transact("readwrite", (store) => [
+    store.put({ libraries, discarded, stopped: stop.signal.aborted }, "shelf"),
+    store.put({
+      uploadComplete,
+      resume,
+      manifest: $("datasetManifestEditor").value,
+      datasetId: $("transformerDatasetId").value,
+      description: $("datasetDescription").value,
+      rights: $("datasetRightsBasis").value,
+      rightsConfirmed: $("datasetRightsConfirmed").checked,
+      autoSplits: $("datasetAutoSplits").checked,
+    }, stateKey(library_)),
+  ]);
 }
 
 function persist() {
@@ -149,21 +159,38 @@ function persist() {
 // A recording removed meanwhile is not written back.
 async function persistItem(item) {
   await restored;
-  if (!items.includes(item)) return;
-  await transact("readwrite", (store) => [store.put(item, itemKey(item.item_id))]).catch(notKept);
+  if (!items.includes(item) && !shelved.includes(item)) return;
+  await transact("readwrite", (store) => [store.put(item, itemKey(item))]).catch(notKept);
 }
 
+// The dataset fields as they are before anything is typed into them.
+const FIELD_DEFAULTS = Object.fromEntries(["datasetDescription", "datasetRightsBasis"].map((id) => [id, $(id).value]));
+
+function showDataset(state) {
+  uploadComplete = !!state.uploadComplete;
+  resume = state.resume || null;
+  $("datasetManifestEditor").value = state.manifest || "";
+  $("transformerDatasetId").value = state.datasetId || "";
+  $("datasetDescription").value = state.description || FIELD_DEFAULTS.datasetDescription;
+  $("datasetRightsBasis").value = state.rights || FIELD_DEFAULTS.datasetRightsBasis;
+  $("datasetRightsConfirmed").checked = !!state.rightsConfirmed;
+  $("datasetAutoSplits").checked = state.autoSplits !== false;
+}
+
+const stored = async (key) => (await transact("readonly", (store) => [store.get(key)]))[0];
+
 async function restore() {
-  const [state = {}, recordings] = await transact("readonly", (store) => [
-    store.get("current"),
+  const [shelf, recordings] = await transact("readonly", (store) => [
+    store.get("shelf"),
     store.getAll(IDBKeyRange.bound("item:", "item:\uffff")),
   ]);
-  items = recordings.sort((a, b) => a.added - b.added).map((item) => ({ ...item, state: "ADDED" }));
+  const all = recordings.sort((a, b) => a.added - b.added).map((item) => ({ ...item, state: "ADDED" }));
   // Decoded audio an earlier build kept is dropped: it is written over once.
-  for (const item of items.filter((entry) => entry.payload)) {
+  for (const item of all.filter((entry) => entry.payload)) {
     delete item.payload;
-    await transact("readwrite", (store) => [store.put(item, itemKey(item.item_id))]);
+    await transact("readwrite", (store) => [store.put(item, itemKey(item))]);
   }
+  const state = await stored("current") || {};
   // A record of the earlier layout still holds audio and upload state that
   // nothing reads: it is written over once.
   if (state.items || state.uploadQueue) {
@@ -171,19 +198,72 @@ async function restore() {
     delete state.uploadQueue;
     await transact("readwrite", (store) => [store.put(state, "current")]);
   }
-  if (state.stopped) stop.abort();
-  for (const item of items) if (item.error) item.state = "UNREADABLE";
-  uploadComplete = !!state.uploadComplete;
-  resume = state.resume || null;
-  discarded = state.discarded || [];
-  $("datasetManifestEditor").value = state.manifest || "";
-  $("transformerDatasetId").value = state.datasetId || "";
-  if (state.description) $("datasetDescription").value = state.description;
-  if (state.rights) $("datasetRightsBasis").value = state.rights;
-  $("datasetRightsConfirmed").checked = !!state.rightsConfirmed;
-  $("datasetAutoSplits").checked = state.autoSplits !== false;
+  // An earlier build had one library, and kept these with its dataset.
+  const global = shelf || state;
+  libraries = [...new Set([FIRST_LIBRARY, ...(shelf?.libraries || []), ...all.map(libraryOf)])];
+  const chosenLibrary = localStorage.getItem("recordingLibrary");
+  library_ = libraries.includes(chosenLibrary) ? chosenLibrary : FIRST_LIBRARY;
+  items = all.filter((item) => libraryOf(item) === library_);
+  shelved = all.filter((item) => libraryOf(item) !== library_);
+  if (global.stopped) stop.abort();
+  for (const item of all) if (item.error) item.state = "UNREADABLE";
+  discarded = global.discarded || [];
+  showDataset(library_ === FIRST_LIBRARY ? state : await stored(stateKey(library_)) || {});
+  showLibraries();
   renderFiles();
   if (items.length) report(`${items.length} recording(s) kept from an earlier visit.`);
+}
+
+function showLibraries() {
+  $("recordingLibrary").replaceChildren(...libraries.map((name) => new Option(name, name)));
+  $("recordingLibrary").value = library_;
+  $("deleteLibrary").hidden = library_ === FIRST_LIBRARY;
+}
+
+// Work on the recordings belongs to the library it started in.
+const atWork = () => runAsked || uploading;
+
+// Show the library `name`, made if there is none of that name.
+async function openLibrary(name) {
+  await restored;
+  await reading;
+  if (name === library_) return;
+  if (atWork()) throw new Error("Wait until the recordings are done with, or press Stop.");
+  await persist();
+  const all = [...items, ...shelved];
+  if (!libraries.includes(name)) libraries.push(name);
+  const state = await stored(stateKey(name)) || {};
+  library_ = name;
+  localStorage.setItem("recordingLibrary", name);
+  items = all.filter((item) => libraryOf(item) === name).sort((a, b) => a.added - b.added);
+  shelved = all.filter((item) => libraryOf(item) !== name);
+  showDataset(state);
+  showLibraries();
+  renderFiles();
+  await persist();
+  report(`${items.length} recording(s) in “${name}”.`);
+}
+
+async function newLibrary() {
+  const name = prompt("Name of the new library:")?.trim();
+  if (!name) return;
+  if (libraries.includes(name)) throw new Error(`There is a library “${name}” already.`);
+  await openLibrary(name);
+}
+
+async function deleteLibrary() {
+  await restored;
+  if (library_ === FIRST_LIBRARY) return;
+  if (atWork()) throw new Error("Wait until the recordings are done with, or press Stop.");
+  const name = library_;
+  if (!confirm(`Delete the library “${name}” and its ${items.length} recording(s) from this browser?`)) return;
+  for (const item of [...items]) await removeItem(item.item_id);
+  await openLibrary(FIRST_LIBRARY);
+  libraries = libraries.filter((known) => known !== name);
+  await transact("readwrite", (store) => [store.delete(stateKey(name))]);
+  showLibraries();
+  await persist();
+  report(`Deleted the library “${name}”.`);
 }
 
 const restored = restore().catch((error) => report(`Could not restore the recordings: ${error.message}`, true));
@@ -191,7 +271,7 @@ const restored = restore().catch((error) => report(`Could not restore the record
 // Ask the server to delete what these recordings sent. What a dataset declares
 // stays until the dataset is deleted.
 function discard(gone) {
-  const still = new Set(items.filter((item) => !gone.includes(item)).flatMap((item) => (item.uploads || []).map(({ sha }) => sha)));
+  const still = new Set([...items, ...shelved].filter((item) => !gone.includes(item)).flatMap((item) => (item.uploads || []).map(({ sha }) => sha)));
   discarded.push(...gone.flatMap((item) => item.uploads || []).filter(({ sha }) => !still.has(sha)));
   return deleteDiscarded();
 }
@@ -228,6 +308,7 @@ function showControls() {
   const busy = runAsked || uploading;
   $("processRecordings").disabled = busy;
   $("processPlace").disabled = busy;
+  for (const id of ["recordingLibrary", "newLibrary", "deleteLibrary"]) $(id).disabled = busy;
   $("stopProcessing").hidden = !busy;
   $("stopProcessing").disabled = stop.signal.aborted;
 }
@@ -296,40 +377,96 @@ function removeItem(id) {
   }
   renderFiles();
   report(`${items.length} recording(s).`);
-  transact("readwrite", (store) => [store.delete(itemKey(id))]).catch(notKept);
+  transact("readwrite", (store) => gone.map((item) => store.delete(itemKey(item)))).catch(notKept);
   return persist();
+}
+
+// The row of each recording, so that progress is shown without rebuilding the
+// list under the pointer.
+const rows = new Map();
+
+function showProgress(row, id) {
+  const now = progress.get(id);
+  row.step.textContent = now?.text || "";
+  row.bar.hidden = now?.done === undefined;
+  if (now?.done !== undefined) {
+    row.bar.max = now.total || 1;
+    row.bar.value = Math.min(now.done, row.bar.max);
+  }
+}
+
+// Say what is being done with a recording; `done` of `total` where it is known.
+function track(item, text, done, total) {
+  if (text) progress.set(item.item_id, { text, done, total });
+  else progress.delete(item.item_id);
+  const row = rows.get(item.item_id);
+  if (row) showProgress(row, item.item_id);
+}
+
+// The names a person knows a recording by.
+const named = (item) => [item.metadata?.artist_name, item.metadata?.track_name].filter(Boolean).join(" - ")
+  || item.original_filename;
+
+// What is held of a recording here, each with its size.
+function holdings(item) {
+  return [
+    item.sourceFile ? `${formatOf(item) || "source"} file ${formatBytes(item.sourceFile.size)}` : "",
+    item.tokens ? `tokens ${formatBytes(item.tokens.size)}` : "",
+    ...Object.entries(item.frames || {}).map(([fft, frames]) => `frames ${fft}: ${formatBytes(frames.size)}`),
+  ].filter(Boolean).join(" · ");
+}
+
+// Artist and title go into the manifest and the library file.
+async function rename(item) {
+  const artist = prompt("Artist:", item.metadata?.artist_name || "");
+  if (artist === null) return;
+  const title = prompt("Track name:", item.metadata?.track_name || item.original_filename);
+  if (title === null) return;
+  const slug = artist.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  item.metadata = { ...item.metadata, artist_name: artist.trim(), track_name: title.trim(), artist_id: slug || "unknown-artist" };
+  await persistItem(item);
+  changed();
+  if ($("datasetManifestEditor").value) renderManifest();
+  renderFiles();
+  await persist();
 }
 
 function renderFiles() {
   const backend = chosen();
+  rows.clear();
   $("datasetFileList").replaceChildren(...items.map((item) => {
-    const artist = item.metadata?.artist_name || "Artist not identified";
-    const title = item.metadata?.track_name || item.original_filename;
     const facts = item.pcm || item.sent;
     const audio = facts
-      ? ` · ${(facts.duration_ms / 1000).toFixed(1)} s · ${facts.sample_rate} Hz · ${facts.channels} ch`
+      ? `${(facts.duration_ms / 1000).toFixed(1)} s · ${facts.sample_rate} Hz · ${facts.channels} ch`
       : "";
     const remove = button("Remove", () => removeItem(item.item_id));
-    remove.disabled = uploading;
+    const edit = button("Edit", () => rename(item));
+    remove.disabled = edit.disabled = uploading;
+    const line = (text) => element("div", { className: "small-muted", textContent: text });
+    const row = { step: line(""), bar: element("progress", { className: "row-progress" }) };
+    rows.set(item.item_id, row);
+    showProgress(row, item.item_id);
     return element("div", { className: "dataset-file-row" }, [
       element("div", {}, [
-        element("strong", { textContent: item.original_filename }),
-        element("div", { className: "small-muted", textContent: `${artist} · ${title}${audio} · ${fromLibrary(item) ? "tokens from a library, no audio" : formatBytes(item.sourceFile.size)}` }),
-        ...(item.note ? [element("div", { className: "small-muted", textContent: `Note: ${item.note}` })] : []),
-        ...(item.error ? [
-          element("div", { className: "small-muted", textContent: `Failed: ${item.error}` }),
-          button("Retry", () => retry(item)),
-        ] : []),
+        element("strong", { textContent: named(item) }),
+        line([item.original_filename, audio].filter(Boolean).join(" · ")),
+        line(holdings(item)),
+        ...(item.note ? [line(`Note: ${item.note}`)] : []),
+        ...(item.error ? [line(`Failed: ${item.error}`), button("Retry", () => retry(item))] : []),
+        row.step,
+        row.bar,
       ]),
       element("span", { className: "tag-muted", textContent: stateOf(item, backend) }),
-      remove,
+      element("div", { className: "row-actions" }, [edit, remove]),
     ]);
   }));
-  for (const id of ["datasetManifestEditor", "datasetDescription", "datasetRightsBasis", "datasetRightsConfirmed", "datasetAutoSplits"]) {
+  emit("recordingschanged");
+  for (const id of ["datasetDescription", "datasetRightsBasis", "datasetRightsConfirmed", "datasetAutoSplits"]) {
     $(id).disabled = uploading;
   }
   const processed = items.filter((item) => doneAt(item, backend));
   emit("datasetschanged", {
+    library: library_,
     total: items.length,
     processed: processed.length,
     seconds: processed.reduce((sum, item) => sum + item.pcm.duration_ms / 1000, 0),
@@ -448,6 +585,7 @@ async function read(backend) {
         if (backend === "original") {
           readingNow = `Processing ${name} · extracting audio from ${formatOf(item) || "the file"}…`;
           report(readingNow);
+          track(item, "Extracting audio…");
           const found = await sendable(item.sourceFile);
           // Removed or stopped meanwhile: nothing more is done with it.
           if (!items.includes(item) || stop.signal.aborted) continue;
@@ -483,6 +621,7 @@ async function read(backend) {
         if (error.server) throw error;
         await fail(item, error.message || "no reason given");
       } finally {
+        track(item);
         if (item.state === "READING" || item.state === "UPLOADING") item.state = "ADDED";
       }
       // Kept at once: a later run goes on with the ones still to do.
@@ -516,12 +655,17 @@ async function processOnServer(pending, backend, fft) {
   const settle = async (item, state) => {
     if (state.state === "done") {
       report(`Downloading the ${fft ? "frames" : "tokens"} of ${item.original_filename}…`);
+      track(item, `Downloading the ${fft ? "frames" : "tokens"}…`);
       const path = fft ? `${url(item)}/data` : `${url(item)}/${version}`;
       // The body is read inside the retry: a download can drop halfway.
       const made = await retried(async () => (await request(path, { server: "process" })).blob());
       if (fft) item.frames = { ...item.frames, [fft]: made };
       else Object.assign(item, { tokens: made, token_version: version });
       item.pcm = declared(item.sent);
+      // The server has dropped the audio: more of it would be sent anew.
+      const { base, audio_sha256: sha } = item.sent;
+      delete item.sent;
+      item.uploads = item.uploads?.filter((known) => known.base !== base || known.sha !== sha);
       await persistItem(item);
     } else if (state.state === "failed") {
       await fail(item, state.error);
@@ -531,6 +675,7 @@ async function processOnServer(pending, backend, fft) {
       open.set(item, state);
       return;
     }
+    track(item);
     open.delete(item);
     renderFiles();
   };
@@ -548,13 +693,14 @@ async function processOnServer(pending, backend, fft) {
         throw error;
       }));
     }
-    const paces = new Map();
     const secondsOf = (facts) => (fft ? Math.ceil(facts.duration_ms / 1000) : tokenSteps(facts));
     while (open.size) {
-      const [item, state] = [...open].find(([, known]) => known.state === "running") || [...open][0];
-      readingNow = `${doing} · ${sent.length - open.size + 1} of ${sent.length}: ${item.original_filename}${
-        state.state === "running" ? ` · ${state.segments} of about ${secondsOf(item.sent)} s${
-          timeLeft(state.segments, secondsOf(item.sent), paces.get(item) || paces.set(item, { done: state.segments, at: performance.now() }).get(item))}` : state.waiting ? ` · waiting: ${state.waiting}` : ""}…`;
+      const [item] = [...open].find(([, known]) => known.state === "running") || [...open][0];
+      readingNow = `${doing} · ${sent.length - open.size + 1} of ${sent.length}: ${item.original_filename}…`;
+      for (const [waitingItem, known] of open) {
+        if (known.state === "running") track(waitingItem, `${doing} ${known.segments}/${secondsOf(waitingItem.sent)} s`, known.segments, secondsOf(waitingItem.sent));
+        else track(waitingItem, known.waiting ? `Waiting: ${known.waiting}` : "Queued on the server");
+      }
       report(readingNow);
       await new Promise((resolve) => setTimeout(resolve, 1000));
       for (const waitingItem of [...open.keys()]) {
@@ -565,6 +711,7 @@ async function processOnServer(pending, backend, fft) {
       }
     }
   } catch (error) {
+    for (const item of open.keys()) track(item);
     if (!stop.signal.aborted) throw error;
     await Promise.all([...open.keys()].map((item) => request(url(item), { server: "process", method: "DELETE" })));
   }
@@ -585,6 +732,7 @@ async function decode(context, item, name) {
   report(readingNow);
   item.state = "READING";
   renderFiles();
+  track(item, "Extracting audio…");
   const audio = await decodeRecording(context, item.sourceFile);
   item.note = audio.note;
   const frames = audio.planar.length / audio.channels;
@@ -639,6 +787,7 @@ $("datasetAudioFiles").addEventListener("change", async (event) => {
     while (usedIds.has(safeItemId(file.name, index))) index++;
     changed();
     const item = {
+      ...(library_ === FIRST_LIBRARY ? {} : { library: library_ }),
       item_id: safeItemId(file.name, index), original_filename: file.name, source_key: sourceKey, sourceFile: file,
       added: Date.now() + index, state: "ADDED",
       metadata: { source_filename: file.name, artist_id: artistId || "unknown-artist", ...parsed },
@@ -700,11 +849,17 @@ async function processRecordings() {
 async function uploadEvent(event, from, base) {
   const item = items.find((entry) => entry.item_id === event.id);
   if (event.message) report(event.message);
+  if (event.progress) {
+    const { id, done, total } = event.progress;
+    const sending = items.find((entry) => entry.item_id === id);
+    if (sending) track(sending, `Uploading ${formatBytes(done)} of ${formatBytes(total)}`, done, total);
+  }
   if (event.resume) {
     resume = { base, ...event.resume };
     persist();
   }
   if (!item) return;
+  if (event.facts || event.failed) track(item);
   if (event.facts) {
     item.sent = { base, from, ...declared(event.facts) };
     item.state = "ADDED";
@@ -837,6 +992,7 @@ async function send() {
 async function makeFrames(item, name, payload, facts, fft) {
   readingNow = `Processing ${name} · making frames…`;
   report(readingNow);
+  track(item, "Making frames…");
   item.frames = { ...item.frames, [fft]: await inBackground({ frames: payload, fft }) };
   item.pcm = facts;
   item.state = "ADDED";
@@ -846,71 +1002,79 @@ async function makeTokens(tokenizer, item, name, payload, facts, signal) {
   const seconds = tokenSteps(facts);
   readingNow = `Processing ${name} · tokenizing…`;
   report(readingNow);
-  // Timed from the first step: loading the encoder is not part of the pace.
-  let from = null;
+  track(item, "Loading the tokenizer…");
   Object.assign(item, await tokenizer.tokens(payload, (second) => {
-    from ||= { done: second, at: performance.now() };
-    report(`Processing ${name} · tokenizing ${second}/${seconds} s${timeLeft(second, seconds, from)}…`);
+    report(`Processing ${name} · tokenizing ${second}/${seconds} s…`);
+    track(item, `Tokenizing ${second}/${seconds} s`, second, seconds);
   }, signal), { pcm: facts });
   item.state = "ADDED";
 }
 
 // The training server gets what it does not hold: the tokens or frames, never
-// the audio.
-async function transfer(manifest, fft) {
+// the audio. A lost connection repeats the recording it hit, not the dataset.
+async function transfer(manifest, fft, recordingOf = (entry) => items.find((candidate) => candidate.item_id === entry.item_id)) {
   for (const [index, entry] of manifest.items.entries()) {
     checkStop();
-    const item = items.find((candidate) => candidate.item_id === entry.item_id);
+    if (givenUp()) throw stopped();
+    const item = recordingOf(entry);
     const path = `/datasets/${encodeURIComponent(manifest.dataset_id)}/items/${encodeURIComponent(entry.item_id)}`;
-    report(`Adding ${index + 1} of ${manifest.items.length} to the dataset: ${item.original_filename}…`);
-    const { available } = await request(`${path}/${fft ? `frames/${fft}` : "availability"}`);
-    if (available) continue;
-    await request(`${path}/${fft ? `frames/${fft}` : "tokens"}`, {
-      method: "PUT",
-      headers: { "Source-Sha256": entry.audio_sha256, ...(fft ? {} : { "Input-Version": item.token_version }) },
-      body: fft ? item.frames[fft] : item.tokens,
-    }).catch(async (error) => {
-      // Tokens of an older build of the page are made again by Process. A
-      // library's are all there is of the recording and stay.
-      if (error.status === 409 && !fft && !fromLibrary(item)) {
-        delete item.tokens;
-        await persistItem(item);
-      }
-      throw error;
-    });
+    const doing = `Adding ${index + 1} of ${manifest.items.length} to the dataset: ${item.original_filename}`;
+    await self.untilReached(async () => {
+      report(`${doing}…`);
+      const { available } = await request(`${path}/${fft ? `frames/${fft}` : "availability"}`);
+      if (available) return;
+      await request(`${path}/${fft ? `frames/${fft}` : "tokens"}`, {
+        method: "PUT",
+        headers: { "Source-Sha256": entry.audio_sha256, ...(fft ? {} : { "Input-Version": item.token_version }) },
+        body: fft ? item.frames[fft] : item.tokens,
+      }).catch(async (error) => {
+        // Tokens of an older build of the page are made again by Process. A
+        // library's are all there is of the recording and stay.
+        if (error.status === 409 && !fft && !fromLibrary(item)) {
+          delete item.tokens;
+          await persistItem(item);
+        }
+        throw error;
+      });
+    }, { stopped: () => stop.signal.aborted || givenUp(), tell: (message) => report(`${doing}. ${message}`, true) });
   }
 }
 
 // The ID of a dataset the server holds completely, uploading what is missing.
-export async function ensureDataset(tell) {
+export async function ensureDataset(tell, stopAsked = () => false) {
   waiting = tell;
+  givenUp = stopAsked;
   try {
     return await preparedDataset();
   } finally {
     waiting = null;
+    givenUp = () => false;
   }
 }
 
 async function preparedDataset() {
   await restored;
+  const picked = localStorage.getItem("trainData") || "";
+  if (picked.startsWith("server:")) return serverDataset(picked.slice(7));
+  if (picked.startsWith("saved:")) return savedDataset(picked.slice(6));
   if (readingNow) report(readingNow);
   await reading;
   const datasetId = $("transformerDatasetId").value.trim();
   if (!items.length) {
-    if (!datasetId) throw new Error("Add recordings on the Recordings tab first.");
+    if (!datasetId) throw new Error("Add recordings under Libraries → Recordings first.");
     await request(`/datasets/${encodeURIComponent(datasetId)}/status`);
     return datasetId;
   }
   const failed = items.filter((item) => item.error);
   if (failed.length) throw new Error(`Retry or remove what could not be read: ${failed.map((item) => item.original_filename).join(", ")}`);
   const backend = chosen();
-  if (!backend) throw new Error("Choose on the Recordings tab where the recordings are processed.");
+  if (!backend) throw new Error("Choose under Libraries → Recordings where the recordings are processed.");
   if (!usable().length) throw new Error("The recordings from a library hold tokens, which this model cannot use. Add audio files.");
   const unprocessed = usable().filter((item) => !doneAt(item, backend));
-  if (unprocessed.length) throw new Error(`${unprocessed.length} recording(s) are not processed. Press Process on the Recordings tab.`);
+  if (unprocessed.length) throw new Error(`${unprocessed.length} recording(s) are not processed. Press Process under Libraries → Recordings.`);
   // Sending is asked for: a stop from before no longer holds.
   goOn();
-  if (!$("datasetRightsConfirmed").checked) throw new Error("Confirm on the Recordings tab that you have permission to train on these recordings.");
+  if (!$("datasetRightsConfirmed").checked) throw new Error("Confirm under Libraries → Recordings that you have permission to train on these recordings.");
   report("Checking what the server has…");
   if (uploadComplete !== sentAs() || !await onServer(datasetId)) {
     await upload();
@@ -918,37 +1082,114 @@ async function preparedDataset() {
   return $("transformerDatasetId").value;
 }
 
-for (const id of ["datasetManifestEditor", "datasetDescription", "datasetRightsBasis", "datasetRightsConfirmed", "datasetAutoSplits", "transformerDatasetId"]) {
+// A manifest the training server holds: its recordings are there already.
+async function serverDataset(id) {
+  report(`Checking dataset ${id} on the server…`);
+  const state = await request(`/datasets/${encodeURIComponent(id)}/status`);
+  // Frames are not part of the status; the job says what is missing of them.
+  if (!window_() && state.missing_count) throw new Error(`${state.missing_count} recording(s) of dataset ${id} have no tokens on the server.`);
+  return id;
+}
+
+// A manifest kept in this browser: the server gets it, and of its recordings,
+// from whichever library holds them, what it lacks.
+async function savedDataset(name) {
+  const saved = savedManifests().find((entry) => entry.name === name);
+  if (!saved) throw new Error(`The manifest “${name}” is no longer here. Choose the training data again.`);
+  goOn();
+  const manifest = structuredClone(saved.manifest);
+  const fft = window_();
+  const all = [...items, ...shelved];
+  const found = new Map(manifest.items.map((entry) => [entry.item_id,
+    all.find((item) => item.pcm?.audio_sha256 === entry.audio_sha256 && held(item, fft))]));
+  // The server adds to a dataset it has: one holding other recordings than
+  // this manifest would train on those too, so this one gets an ID of its own.
+  const stored_ = await request(`/datasets/${encodeURIComponent(manifest.dataset_id)}`).catch((error) => {
+    if (error.status !== 404) throw error;
+    return null;
+  });
+  const wanted = new Set(manifest.items.map((entry) => `${entry.item_id} ${entry.audio_sha256}`));
+  if (stored_?.items.some((entry) => !wanted.has(`${entry.item_id} ${entry.audio_sha256}`))) {
+    manifest.dataset_id = `dataset-${crypto.randomUUID()}`;
+    keepManifest(name, manifest);
+  }
+  report("Checking the manifest…");
+  await request("/datasets/validate", { method: "POST", json: manifest }).catch(async (error) => {
+    // The same ID with other audio of a recording.
+    if (error.status !== 409) throw error;
+    manifest.dataset_id = `dataset-${crypto.randomUUID()}`;
+    keepManifest(name, manifest);
+    await request("/datasets/validate", { method: "POST", json: manifest });
+  });
+  const missing = [];
+  for (const entry of manifest.items) {
+    if (found.get(entry.item_id)) continue;
+    const path = `/datasets/${encodeURIComponent(manifest.dataset_id)}/items/${encodeURIComponent(entry.item_id)}`;
+    const { available } = await request(`${path}/${fft ? `frames/${fft}` : "availability"}`);
+    if (!available) missing.push(entry.item_id);
+  }
+  if (missing.length) throw new Error(`Neither this browser nor the server has ${fft ? "frames" : "tokens"} for: ${missing.join(", ")}`);
+  const here_ = { ...manifest, items: manifest.items.filter((entry) => found.get(entry.item_id)) };
+  await working(() => transfer(here_, fft, (entry) => found.get(entry.item_id)));
+  return manifest.dataset_id;
+}
+
+const MANIFESTS = "trainingManifests";
+
+// The training manifests kept in this browser, each under a name.
+export function savedManifests() {
+  return JSON.parse(localStorage.getItem(MANIFESTS) || "[]");
+}
+
+function storeManifests(all) {
+  localStorage.setItem(MANIFESTS, JSON.stringify(all));
+  emit("manifestschanged");
+}
+
+export function keepManifest(name, manifest) {
+  storeManifests([...savedManifests().filter((entry) => entry.name !== name), { name, manifest }]
+    .sort((a, b) => a.name.localeCompare(b.name)));
+}
+
+export function dropManifest(name) {
+  storeManifests(savedManifests().filter((entry) => entry.name !== name));
+}
+
+// The recording libraries and what has tokens in each, to make a manifest of.
+export async function processedRecordings() {
+  await restored;
+  const all = [...items, ...shelved].filter((item) => item.pcm && item.tokens);
+  return libraries.map((name) => ({
+    library: name,
+    recordings: all.filter((item) => libraryOf(item) === name).map((item) => ({ item, name: named(item) })),
+  }));
+}
+
+// A manifest of these recordings, which all come from the library `from`.
+export async function manifestOf(from, recordings) {
+  await loaded;
+  await persist();
+  const settings = await stored(stateKey(from)) || {};
+  if (!settings.rightsConfirmed) throw new Error(`Confirm under Libraries → Recordings, in the library “${from}”, that you have permission to train on its recordings.`);
+  const datasetId = `dataset-${crypto.randomUUID()}`;
+  const entries = recordings.map((item) => ({
+    item_id: item.item_id,
+    ...declared(item.pcm),
+    split: item.split || "train",
+    provenance: provenance(item),
+    rights_basis: item.rights_basis || settings.rights || FIELD_DEFAULTS.datasetRightsBasis,
+    metadata: item.metadata,
+  }));
+  if (settings.autoSplits !== false) assignInitialSplits(entries, datasetId);
+  return { manifest_version: 1, dataset_id: datasetId, description: settings.description || FIELD_DEFAULTS.datasetDescription, items: entries };
+}
+
+for (const id of ["datasetDescription", "datasetRightsBasis", "datasetRightsConfirmed", "datasetAutoSplits", "transformerDatasetId"]) {
   $(id).addEventListener("change", () => {
-    if (id === "datasetManifestEditor" || id === "datasetAutoSplits") changed();
+    if (id === "datasetAutoSplits") changed();
     return persist();
   });
 }
-
-$("deleteDataset").addEventListener("click", async () => {
-  const id = $("transformerDatasetId").value.trim();
-  if (!id) return report("There is no dataset ID to delete.", true);
-  if (!confirm(`Delete dataset "${id}" and every recording sent from here from the server? Recordings, tokens and training examples cannot be restored. Trained models and the files in this browser are kept.`)) return;
-  try {
-    // A dataset the server never got has nothing of its own, but audio may have been sent.
-    await request(`/datasets/${encodeURIComponent(id)}`, { method: "DELETE" }).catch((error) => {
-      if (error.status !== 404) throw error;
-    });
-    resume = null;
-    changed();
-    await discard(items);
-    for (const item of items) {
-      delete item.sent;
-      delete item.uploads;
-      await persistItem(item);
-    }
-    renderFiles();
-    await persist();
-    report(`Dataset "${id}" was deleted from the server.`);
-  } catch (error) {
-    report(error.message, true);
-  }
-});
 
 // Another place or model type keeps the results that fit it; the rest wait for
 // Process.
@@ -1036,10 +1277,9 @@ async function sources() {
 async function saveLibrary() {
   await restored;
   await reading;
-  const name = $("libraryName").value.trim();
-  if (!name) throw new Error("Enter a library name.");
-  if (!items.length) throw new Error("Add recordings on the Recordings tab first.");
-  if (items.some((item) => !rightsBasis(item))) throw new Error("Enter the rights / license basis on the Recordings tab (Advanced).");
+  const name = library_;
+  if (!items.length) throw new Error("Add recordings under Libraries → Recordings first.");
+  if (items.some((item) => !rightsBasis(item))) throw new Error("Enter the rights / license basis under Libraries → Recordings (Advanced).");
   const version = await inputVersion();
   // Tokens of an older build are dropped, so that Process makes them again.
   for (const item of items.filter((entry) => !fromLibrary(entry) && entry.tokens && entry.token_version !== version)) {
@@ -1049,7 +1289,7 @@ async function saveLibrary() {
   renderFiles();
   const missing = items.filter((item) => !item.tokens);
   if (missing.length) {
-    throw new Error(`${missing.length} recording(s) have no tokens in this browser. On the Recordings tab press Process, with Where set to the server that processed them (their tokens are downloaded) or to This browser (they are made here), then save.`);
+    throw new Error(`${missing.length} recording(s) have no tokens in this browser. Under Libraries → Recordings press Process, with Where set to the server that processed them (their tokens are downloaded) or to This browser (they are made here), then save.`);
   }
   await sources();
   // Two files with the same bytes are one recording.
@@ -1084,6 +1324,8 @@ async function loadLibrary(file) {
   const version = await inputVersion();
   libraryReport(`Reading ${file.name}…`);
   const { name, recordings } = await readLibrary(file);
+  // A file loads into the library of its name.
+  await openLibrary(name.trim() || file.name);
   const known = await sources();
   let added = 0;
   let present = 0;
@@ -1096,6 +1338,7 @@ async function loadLibrary(file) {
     let index = items.length;
     while (usedIds.has(safeItemId(entry.filename, index))) index++;
     const item = {
+      ...(library_ === FIRST_LIBRARY ? {} : { library: library_ }),
       item_id: safeItemId(entry.filename, index), original_filename: entry.filename,
       source_key: `library:${entry.source_sha256}`, source_sha256: entry.source_sha256,
       added: Date.now() + index, state: "ADDED", split: entry.split,
@@ -1111,12 +1354,18 @@ async function loadLibrary(file) {
     changed();
     renderManifest();
   }
-  if (!$("libraryName").value.trim()) $("libraryName").value = name;
   renderFiles();
   await persist();
   libraryReport(`Loaded “${name}”: ${added} added, ${present} already in the list${other ? `, ${other} made by another version of the tokenizer and left out` : ""}.`);
 }
 
+const libraryFailed = (error) => libraryReport(error.message, true);
+$("recordingLibrary").addEventListener("change", () => openLibrary($("recordingLibrary").value).catch((error) => {
+  showLibraries();
+  libraryFailed(error);
+}));
+$("newLibrary").addEventListener("click", () => newLibrary().catch(libraryFailed));
+$("deleteLibrary").addEventListener("click", () => deleteLibrary().catch(libraryFailed));
 $("saveLibrary").addEventListener("click", () => saveLibrary().catch((error) => libraryReport(error.message, true)));
 $("loadLibrary").addEventListener("click", () => $("loadLibraryFile").click());
 $("loadLibraryFile").addEventListener("change", (event) => {
@@ -1125,6 +1374,22 @@ $("loadLibraryFile").addEventListener("change", (event) => {
   if (file) loadLibrary(file).catch((error) => libraryReport(`Could not load ${file.name}: ${error.message}`, true));
 });
 
-on("viewshown", (view) => {
-  if (view === "recordings") renderFiles();
-});
+// The name of the recording whose audio or file has this digest, if it is here.
+export function nameOfAudio(sha) {
+  const item = [...items, ...shelved].find((entry) => [entry.source_sha256, entry.pcm?.audio_sha256, entry.sent?.audio_sha256].includes(sha));
+  return item && named(item);
+}
+
+// A server no longer holds this audio: nothing here counts on it.
+export async function forgetServerAudio(base, sha) {
+  for (const item of [...items, ...shelved]) {
+    const sent = item.sent?.base === base && item.sent.audio_sha256 === sha;
+    if (sent) delete item.sent;
+    const before = item.uploads?.length || 0;
+    if (before) item.uploads = item.uploads.filter((known) => known.base !== base || known.sha !== sha);
+    if (sent || before !== (item.uploads?.length || 0)) await persistItem(item);
+  }
+  changed();
+  renderFiles();
+  await persist();
+}
