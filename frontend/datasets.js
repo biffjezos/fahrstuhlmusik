@@ -982,13 +982,9 @@ function upload() {
 async function send() {
   await loaded;
   checkStop();
-  let manifest;
-  try {
-    manifest = JSON.parse($("datasetManifestEditor").value);
-  } catch (error) {
-    throw new Error(`The manifest has an error: ${error.message}`);
-  }
-  if (manifest?.items?.length !== usable().length) throw new Error("The manifest must have exactly one entry for each recording.");
+  // Written anew from the recordings: a library may not have one yet.
+  const manifest = renderManifest();
+  if (manifest.items.length !== usable().length) throw new Error("The manifest must have exactly one entry for each recording.");
   for (const entry of manifest.items) {
     const source = items.find((item) => item.item_id === entry.item_id);
     if (!source) throw new Error(`Manifest item ${entry.item_id} has no recording.`);
@@ -1099,7 +1095,8 @@ async function preparedDataset() {
   const failed = items.filter((item) => item.error);
   if (failed.length) throw new Error(`Retry or remove what could not be read: ${failed.map((item) => item.original_filename).join(", ")}`);
   const backend = chosen();
-  if (!backend) throw new Error("Choose under Libraries → Recordings where the recordings are processed.");
+  // A library of tokens has no processing settings, and needs none.
+  if (!backend && usable().some((item) => !fromLibrary(item))) throw new Error("Choose under Libraries → Recordings where the recordings are processed.");
   if (!usable().length) throw new Error("The recordings from a library hold tokens, which this model cannot use. Add audio files.");
   const unprocessed = usable().filter((item) => !doneAt(item, backend));
   if (unprocessed.length) throw new Error(`${unprocessed.length} recording(s) are not processed. Press Process under Libraries → Recordings.`);
@@ -1113,12 +1110,35 @@ async function preparedDataset() {
   return $("transformerDatasetId").value;
 }
 
-// A manifest the training server holds: its recordings are there already.
+// Of a manifest's recordings, sends what the server lacks from whichever
+// library holds them. Says which ones neither has.
+async function sendHeld(manifest, fft) {
+  const all = [...items, ...shelved];
+  const found = new Map(manifest.items.map((entry) => [entry.item_id,
+    all.find((item) => item.pcm?.audio_sha256 === entry.audio_sha256 && held(item, fft))]));
+  const missing = [];
+  for (const entry of manifest.items) {
+    if (found.get(entry.item_id)) continue;
+    const path = `/datasets/${encodeURIComponent(manifest.dataset_id)}/items/${encodeURIComponent(entry.item_id)}`;
+    const { available } = await request(`${path}/${fft ? `frames/${fft}` : "availability"}`);
+    if (!available) missing.push(entry.item_id);
+  }
+  if (missing.length) throw new Error(`${missing.length} recording(s) have no ${fft ? "frames" : "tokens"}, neither on the server nor in this browser. Load or process them under Libraries → Recordings: ${missing.join(", ")}`);
+  const here_ = { ...manifest, items: manifest.items.filter((entry) => found.get(entry.item_id)) };
+  await working(() => transfer(here_, fft, (entry) => found.get(entry.item_id)));
+}
+
+// A manifest the training server holds. One whose upload was not finished
+// lacks recordings there, which this browser may still have.
 async function serverDataset(id) {
   report(`Checking dataset ${id} on the server…`);
   const state = await request(`/datasets/${encodeURIComponent(id)}/status`);
-  // Frames are not part of the status; the job says what is missing of them.
-  if (!window_() && state.missing_count) throw new Error(`${state.missing_count} recording(s) of dataset ${id} have no tokens on the server.`);
+  const fft = window_();
+  // Frames are not part of the status, so each recording is asked about.
+  if (!fft && !state.missing_count) return id;
+  await reading;
+  goOn();
+  await sendHeld(await request(`/datasets/${encodeURIComponent(id)}`), fft);
   return id;
 }
 
@@ -1130,9 +1150,6 @@ async function savedDataset(name) {
   goOn();
   const manifest = structuredClone(saved.manifest);
   const fft = window_();
-  const all = [...items, ...shelved];
-  const found = new Map(manifest.items.map((entry) => [entry.item_id,
-    all.find((item) => item.pcm?.audio_sha256 === entry.audio_sha256 && held(item, fft))]));
   // The server adds to a dataset it has: one holding other recordings than
   // this manifest would train on those too, so this one gets an ID of its own.
   const stored_ = await request(`/datasets/${encodeURIComponent(manifest.dataset_id)}`).catch((error) => {
@@ -1152,17 +1169,33 @@ async function savedDataset(name) {
     keepManifest(name, manifest);
     await request("/datasets/validate", { method: "POST", json: manifest });
   });
-  const missing = [];
-  for (const entry of manifest.items) {
-    if (found.get(entry.item_id)) continue;
-    const path = `/datasets/${encodeURIComponent(manifest.dataset_id)}/items/${encodeURIComponent(entry.item_id)}`;
-    const { available } = await request(`${path}/${fft ? `frames/${fft}` : "availability"}`);
-    if (!available) missing.push(entry.item_id);
-  }
-  if (missing.length) throw new Error(`Neither this browser nor the server has ${fft ? "frames" : "tokens"} for: ${missing.join(", ")}`);
-  const here_ = { ...manifest, items: manifest.items.filter((entry) => found.get(entry.item_id)) };
-  await working(() => transfer(here_, fft, (entry) => found.get(entry.item_id)));
+  await sendHeld(manifest, fft);
   return manifest.dataset_id;
+}
+
+// What Train in this browser learns from: the token files, or the frames for
+// `fft`, of the library shown or of the manifest chosen on Train.
+export async function browserData(fft) {
+  await restored;
+  await reading;
+  const picked = localStorage.getItem("trainData") || "";
+  if (picked.startsWith("server:")) throw new Error("A manifest on a server trains on that server. Choose other training data.");
+  let chosenItems = items.filter((item) => !(fft && fromLibrary(item))).map((item) => ({ item, split: item.split, name: item.original_filename }));
+  if (picked.startsWith("saved:")) {
+    const saved = savedManifests().find((entry) => entry.name === picked.slice(6));
+    if (!saved) throw new Error("The manifest is no longer here. Choose the training data again.");
+    const all = [...items, ...shelved];
+    chosenItems = saved.manifest.items.map((entry) => ({
+      item: all.find((item) => item.pcm?.audio_sha256 === entry.audio_sha256 && held(item, fft)),
+      split: entry.split,
+      name: entry.item_id,
+    }));
+  }
+  if (!chosenItems.length) throw new Error("Add recordings under Libraries → Recordings first.");
+  const missing = chosenItems.filter(({ item }) => !item || !held(item, fft));
+  if (missing.length) throw new Error(`This browser has no ${fft ? "frames" : "tokens"} for: ${missing.map((entry) => entry.name).join(", ")}. Press Process under Libraries → Recordings.`);
+  return chosenItems.map(({ item, split }) => ({ id: item.item_id, held: split === "validation", skip: split === "test", data: fft ? item.frames[fft] : item.tokens }))
+    .filter((entry) => !entry.skip);
 }
 
 const MANIFESTS = "trainingManifests";
@@ -1189,30 +1222,44 @@ export function dropManifest(name) {
 // The recording libraries and what has tokens in each, to make a manifest of.
 export async function processedRecordings() {
   await restored;
-  const all = [...items, ...shelved].filter((item) => item.pcm && item.tokens);
-  return libraries.map((name) => ({
-    library: name,
-    recordings: all.filter((item) => libraryOf(item) === name).map((item) => ({ item, name: named(item) })),
-  }));
+  const all = [...items, ...shelved];
+  return libraries.map((name) => {
+    const own = all.filter((item) => libraryOf(item) === name);
+    return {
+      library: name,
+      total: own.length,
+      recordings: own.filter((item) => item.pcm && item.tokens).map((item) => ({ item, name: named(item) })),
+    };
+  });
 }
 
-// A manifest of these recordings, which all come from the library `from`.
-export async function manifestOf(from, recordings) {
+// A manifest of these recordings, from any of the libraries. The same audio
+// counts once, and two recordings of one name are told apart.
+export async function manifestOf(recordings) {
   await loaded;
   await persist();
-  const settings = await stored(stateKey(from)) || {};
-  if (!settings.rightsConfirmed) throw new Error(`Confirm under Libraries → Recordings, in the library “${from}”, that you have permission to train on its recordings.`);
   const datasetId = `dataset-${crypto.randomUUID()}`;
-  const entries = recordings.map((item) => ({
-    item_id: item.item_id,
-    ...declared(item.pcm),
-    split: item.split || "train",
-    provenance: provenance(item),
-    rights_basis: item.rights_basis || settings.rights || FIELD_DEFAULTS.datasetRightsBasis,
-    metadata: item.metadata,
-  }));
-  if (settings.autoSplits !== false) assignInitialSplits(entries, datasetId);
-  return { manifest_version: 1, dataset_id: datasetId, description: settings.description || FIELD_DEFAULTS.datasetDescription, items: entries };
+  const audio = new Set();
+  const ids = new Set();
+  const entries = [];
+  for (const item of recordings) {
+    if (audio.has(item.pcm.audio_sha256)) continue;
+    audio.add(item.pcm.audio_sha256);
+    let id = item.item_id;
+    for (let copy = 2; ids.has(id); copy++) id = `${item.item_id.slice(0, 80)}-${copy}`;
+    ids.add(id);
+    const settings = await stored(stateKey(libraryOf(item))) || {};
+    entries.push({
+      item_id: id,
+      ...declared(item.pcm),
+      split: item.split || "train",
+      provenance: provenance(item),
+      rights_basis: item.rights_basis || settings.rights || FIELD_DEFAULTS.datasetRightsBasis,
+      metadata: item.metadata,
+    });
+  }
+  assignInitialSplits(entries, datasetId);
+  return { manifest_version: 1, dataset_id: datasetId, description: FIELD_DEFAULTS.datasetDescription, items: entries };
 }
 
 for (const id of ["datasetDescription", "datasetRightsBasis", "datasetRightsConfirmed", "datasetAutoSplits", "transformerDatasetId"]) {

@@ -1,6 +1,6 @@
 # fahrstuhlmusik
 
-Fahrstuhlmusik is a music-model workspace: a web page and a server. Train a model on your own recordings and generate music with it, on a server with CUDA, Vulkan or its CPU, or in the browser on your own computer with WebGPU or the CPU.
+Fahrstuhlmusik is a music-model workspace: a web page and a server. Train a model on your own recordings and generate music with it, on a server with CUDA, Vulkan or its CPU, or in the browser on your own computer: training with WebGPU, generating with WebGPU or the CPU. Training in the browser runs while the page is open and keeps each checkpoint as the model; it has no resume, so **Train** again continues from the last checkpoint with a new optimizer state.
 
 ## User guide
 
@@ -49,7 +49,7 @@ Under **Libraries → Recordings** choose where to process, add recordings and p
 
 ## Recording libraries
 
-**Libraries → Recordings** lists the recordings in this browser and what each connected server holds of them; **Delete** there removes a recording from the server and its datasets (API: `GET /recordings`, `DELETE /recordings/<sha256>`). There are as many libraries as you make. **Libraries → Training Manifests** keeps manifests, made from a library's processed recordings or loaded from a `.json` file, and lists those on each server (API: `GET /datasets`, `GET`/`DELETE /datasets/<dataset>`). On **Train**, **Training data** is the recording library shown under Recordings or one of these manifests. A library saves to a library file (`.hmlib`, `hmmly-library`): their tokens and descriptions, not their audio. Saving needs the recordings processed in this browser. Loading one adds its recordings to the library of its name; a file that is already there, told by the SHA-256 of its bytes, is skipped, when loading and when adding files. A library holds tokens, so the Spectral model leaves its recordings out.
+**Libraries → Recordings** lists the recordings in this browser and what each connected server holds of them; **Delete** there removes a recording from the server and its datasets (API: `GET /recordings`, `DELETE /recordings/<sha256>`). There are as many libraries as you make. **Libraries → Training Manifests** keeps manifests, made from the processed recordings of one or several libraries or loaded from a `.json` file, and lists those on each server (API: `GET /datasets`, `GET`/`DELETE /datasets/<dataset>`). On **Train**, **Training data** is the recording library shown under Recordings or one of these manifests. A library saves to a library file (`.hmlib`, `hmmly-library`): their tokens and descriptions, not their audio. Saving needs the recordings processed in this browser. Loading one adds its recordings to the library of its name; a file that is already there, told by the SHA-256 of its bytes, is skipped, when loading and when adding files. A library holds tokens, so the Spectral model leaves its recordings out.
 
 ## Model size
 

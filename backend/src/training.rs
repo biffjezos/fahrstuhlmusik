@@ -128,10 +128,12 @@ pub(crate) fn decode_scale(prepared: &[TrainingExample]) -> f32 {
 /// Runs `engine` until its epochs are done or `cancelled` says so.
 /// `settings` is read before every step, which waits while `paused` says so;
 /// `report` gets every status.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn run(
     engine: &mut impl TrainEngine,
     data: Data<'_>,
     checkpoints: &Checkpoints<'_>,
+    keep: impl Fn(&MusicTransformer) -> Result<()>,
     settings: impl Fn() -> Option<Settings>,
     cancelled: impl Fn() -> bool + Sync,
     paused: impl Fn() -> bool,
@@ -251,6 +253,7 @@ pub(crate) fn run(
                                 Ok(train::save_optimizer(optimizer, model, sink)?)
                             })
                             .map_err(|e| format!("Could not save a checkpoint: {e:#}"))?;
+                        keep(model).map_err(|e| format!("Could not store the model: {e:#}"))?;
                         set_field(
                             &mut progress.borrow_mut(),
                             "checkpoint_step",
@@ -363,6 +366,7 @@ mod tests {
                 engine,
                 data,
                 &job,
+                |_| Ok(()),
                 || {
                     Some(Settings {
                         epochs,

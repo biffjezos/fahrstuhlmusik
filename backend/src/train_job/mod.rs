@@ -22,7 +22,7 @@ use axum::{
     Json, Router,
 };
 use hmmly_dataset::DatasetManifest;
-use hmmly_ml_session::ArtifactStore;
+use hmmly_ml_session::{ArtifactStore, SessionError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -495,6 +495,19 @@ async fn update_training_settings(
             format!("{error:#}"),
         ),
     }
+}
+
+/// Store `bytes` as the model's next version and drop the one before: a
+/// checkpoint is no revision to keep.
+fn keep(store: &dyn ArtifactStore, model_id: &str, bytes: &[u8]) -> Result<u32> {
+    let version = model_store::add_version(store, model_id, bytes)?;
+    if version > 1 {
+        match store.delete_version(&model_store::model_id(model_id)?, version - 1) {
+            Ok(()) | Err(SessionError::NotFound) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(version)
 }
 
 #[cfg(test)]

@@ -2,6 +2,7 @@
 //! both generate through this, each on its own engine.
 pub mod models;
 pub mod spectral;
+pub mod training;
 
 use anyhow::{Error, Result};
 use hmmly_audio::{encodec::Joiner, wav, Planar};
