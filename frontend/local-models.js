@@ -23,23 +23,39 @@ async function transact(mode, work) {
   });
 }
 
+// Those the browser could not store: held until the page is closed.
+const unsaved = new Map();
+
 // Each with what a server would list of it, and its `file`.
-export const localModels = () => transact("readonly", (store) => store.getAll());
+export async function localModels() {
+  const stored = await transact("readonly", (store) => store.getAll()).catch(() => []);
+  return [...unsaved.values(), ...stored.filter((model) => !unsaved.has(model.model_id))];
+}
 
-export const localModel = (name) => transact("readonly", (store) => store.get(name));
+export const localModel = async (name) => unsaved.get(name)
+  ?? await transact("readonly", (store) => store.get(name)).catch(() => undefined);
 
-// Keep a model file under the name it carries; a kept one of that name is
-// replaced only if `replace` says so.
+// Keep a model file under the name it carries; one of that name is replaced
+// only if `replace` says so, else nothing is returned. `problem` says why the
+// browser could not store it.
 export async function keepModel(file, replace) {
   const info = await describeModel(file);
-  if (await localModel(info.model_id) && !await replace(info.model_id)) return null;
-  await transact("readwrite", (store) => store.put({ ...info, file: new Blob([file]) }));
+  if (await localModel(info.model_id) && !await replace(info.model_id)) return {};
+  const model = { ...info, file: new Blob([file]) };
+  let problem;
+  try {
+    await transact("readwrite", (store) => store.put(model));
+    unsaved.delete(info.model_id);
+  } catch (error) {
+    unsaved.set(info.model_id, model);
+    problem = error?.message || "no storage";
+  }
   emit("localmodelschanged");
-  return info.model_id;
+  return { name: info.model_id, problem };
 }
 
 export async function dropModel(name) {
-  await transact("readwrite", (store) => store.delete(name));
+  if (!unsaved.delete(name)) await transact("readwrite", (store) => store.delete(name));
   emit("localmodelschanged");
 }
 

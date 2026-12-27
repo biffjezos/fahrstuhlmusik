@@ -115,13 +115,18 @@ $("libraryModelFile").addEventListener("change", async (event) => {
   const say = (message, bad) => status("localModelStatus", message, bad);
   try {
     say(`Loading ${file.name}…`);
-    const name = await keepModel(file, (kept) => confirm(`Replace the model "${kept}" kept in this browser?`));
+    const { name, problem } = await keepModel(file, (kept) => confirm(`Replace the model "${kept}" kept in this browser?`));
     if (!name) return say("Kept the earlier one.");
-    say(`Loaded ${name}.`);
-    if (!connected()) return;
-    await upload(file);
+    say(problem ? `Loaded ${name} until this page is closed; the browser could not store it: ${problem}` : `Loaded ${name}.`, !!problem);
+  } catch (error) {
+    say(error.message, true);
+  }
+  // A connected server gets the file even if the browser could not take it.
+  if (!connected()) return;
+  try {
+    const { model_id: name } = await upload(file);
     changed(`Imported ${name}.`);
-  } catch (error) { say(error.message, true); }
+  } catch (error) { fail(error); }
 });
 
 function localRow(model) {
@@ -149,13 +154,9 @@ function localRow(model) {
 }
 
 async function showLocal() {
-  try {
-    const kept = await localModels();
-    $("localModelList").replaceChildren(...kept.map(localRow));
-    if (!kept.length) status("localModelStatus", "No models kept here yet.");
-  } catch (error) {
-    status("localModelStatus", `This browser cannot keep models: ${error.message}`, true);
-  }
+  const kept = await localModels();
+  $("localModelList").replaceChildren(...kept.map(localRow));
+  if (!kept.length) status("localModelStatus", "No models kept here yet.");
 }
 
 // The published library: an index file that lists models and their parts.

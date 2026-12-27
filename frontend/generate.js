@@ -132,12 +132,7 @@ $("generateBackend").addEventListener("change", () => {
 });
 on("trainerchange", showTrainer);
 async function loadModels() {
-  try {
-    ownModels = await kept.localModels();
-  } catch {
-    // This browser keeps none; Libraries says why.
-    ownModels = [];
-  }
+  ownModels = await kept.localModels();
   try {
     models = await api("/models");
   } catch {
@@ -296,9 +291,10 @@ async function generateSong(model, seconds, temperature) {
   }
 }
 
-// The model to make a song from here: the one kept here, or the server's.
+// The model to make a song from here, the one the list shows: the server's if
+// it has that name, else the one kept here.
 async function localModel(model) {
-  const own = await kept.localModel(model);
+  const own = models.some((listed) => listed.model_id === model) ? null : await kept.localModel(model);
   const bytes = await (own?.file ?? await modelBlob(model, { server: "generate" })).arrayBuffer();
   return { bytes, name: model };
 }
@@ -309,10 +305,11 @@ $("generateModelFile").addEventListener("change", async (event) => {
   event.target.value = "";
   if (!file) return;
   try {
-    const name = await kept.keepModel(file, (known) => confirm(`Replace the model "${known}" kept in this browser?`));
+    const { name, problem } = await kept.keepModel(file, (known) => confirm(`Replace the model "${known}" kept in this browser?`));
     if (!name) return;
     await loadModels();
     $("generateModel").value = name;
+    if (problem) status(`${trainer()}GenerateStatus`, `${name} is loaded until this page is closed; the browser could not store it: ${problem}`, true);
   } catch (error) {
     status(`${trainer()}GenerateStatus`, error.message, true);
   }
