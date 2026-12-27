@@ -32,6 +32,7 @@
 .advanced { margin-top: 18px; }
 .advanced summary { cursor: pointer; color: var(--muted); margin-bottom: 12px; }
 .log { max-height: 24rem; overflow: auto; white-space: pre-wrap; }
+fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 .server-list { list-style: none; padding: 0; margin: 0 0 12px; }
 .server-entry { border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 12px; }
 .guide { max-width: 900px; }

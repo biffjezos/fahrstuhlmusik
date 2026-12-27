@@ -178,6 +178,7 @@ mod tests {
             name: "test".to_owned(),
             memory_total_bytes: Some(gigabytes << 30),
             usable: true,
+            precision: None,
         }
     }
 

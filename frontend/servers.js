@@ -3,9 +3,11 @@
 // address it was entered for.
 const LIST = "servers";
 const tokenKey = (id) => `serverToken.${id}`;
-const chosenKey = (role) => `server.${role}`;
+const whereKey = (step) => `where.${step}`;
 
-export const ROLES = { train: "training server", generate: "generation server" };
+// The steps that choose for themselves where they run.
+export const STEPS = { process: "processing", train: "training", generate: "generation" };
+export const BROWSER = "browser";
 
 export function list() {
   try {
@@ -19,16 +21,24 @@ const keep = (servers) => localStorage.setItem(LIST, JSON.stringify(servers));
 
 export const byId = (id) => list().find((server) => server.id === id) || null;
 
-// The one chosen for `role`; a lone server needs no choice.
-export function chosenServer(role) {
+// Where `step` runs: "browser", a server's id, or "" while the choice is open.
+// What is the only option needs no choice; only training cannot run in the
+// browser, so a lone server is its only one.
+export function where(step) {
   const all = list();
-  return all.find((server) => server.id === localStorage.getItem(chosenKey(role))) || (all.length === 1 ? all[0] : null);
+  const stored = localStorage.getItem(whereKey(step));
+  if (stored === BROWSER || all.some((server) => server.id === stored)) return stored;
+  if (!all.length) return BROWSER;
+  return step === "train" && all.length === 1 ? all[0].id : "";
 }
 
-export function chooseServer(role, id) {
-  if (id) localStorage.setItem(chosenKey(role), id);
-  else localStorage.removeItem(chosenKey(role));
+export function setWhere(step, value) {
+  if (value) localStorage.setItem(whereKey(step), value);
+  else localStorage.removeItem(whereKey(step));
 }
+
+// The server `step` runs on, if it runs on one.
+export const chosenServer = (step) => byId(where(step));
 
 export const tokenOf = (id) => sessionStorage.getItem(tokenKey(id)) || "";
 
@@ -39,9 +49,9 @@ export function setToken(id, token) {
 
 export function addServer() {
   // A server that was the only one stays chosen when another joins it.
-  for (const role of Object.keys(ROLES)) {
-    const chosen = chosenServer(role);
-    if (chosen) chooseServer(role, chosen.id);
+  for (const step of Object.keys(STEPS)) {
+    const chosen = chosenServer(step);
+    if (chosen) setWhere(step, chosen.id);
   }
   const server = { id: crypto.randomUUID(), name: "", url: "" };
   keep([...list(), server]);
@@ -63,8 +73,8 @@ export function changeServer(id, change) {
 export function removeServer(id) {
   keep(list().filter((server) => server.id !== id));
   setToken(id, "");
-  for (const role of Object.keys(ROLES)) {
-    if (localStorage.getItem(chosenKey(role)) === id) chooseServer(role, "");
+  for (const step of Object.keys(STEPS)) {
+    if (localStorage.getItem(whereKey(step)) === id) setWhere(step, "");
   }
 }
 

@@ -1,18 +1,16 @@
 // Settings: the list of servers, each with its connection test and, under
 // "Advanced", its GPU check. Elsewhere: the selectors that pick one of them.
 import { request } from "./http.js?v=dev";
-import { setCards } from "./cards.js?v=dev";
+import { setCards } from "./places.js?v=dev";
 import { gpuCheck } from "./gpu-check.js?v=dev";
-import { addServer, byId, changeServer, chooseServer, chosenServer, list, nameOf, removeServer, ROLES, setToken, tokenOf } from "./servers.js?v=dev";
-import { $, element, emit, invalid, status } from "./ui.js?v=dev";
+import { addServer, byId, changeServer, chosenServer, list, removeServer, setToken, tokenOf } from "./servers.js?v=dev";
+import { $, element, emit, invalid, on, status } from "./ui.js?v=dev";
 
-// What a successful test of the server chosen for a role sets off.
+// What a successful test of the server chosen for a step sets off.
 const CONNECTED = { train: "connected", generate: "generationconnected" };
 
 // Each entry's row and the outcome of its last test.
 const rows = new Map();
-
-const isChosen = (role, id) => chosenServer(role)?.id === id;
 
 function showDashboard() {
   const server = chosenServer("train");
@@ -20,16 +18,8 @@ function showDashboard() {
   $("dashboardBackend").textContent = !row ? "Not connected" : row.capabilities ? "Connected" : "Not connected";
 }
 
-function fillSelectors() {
-  for (const select of document.querySelectorAll("[data-server]")) {
-    select.replaceChildren(new Option("Select a server", ""), ...list().map((server) => new Option(nameOf(server), server.id)));
-    select.value = chosenServer(select.dataset.server)?.id || "";
-  }
-}
-
 // The list or a choice changed.
 function changed() {
-  fillSelectors();
   $("serverListEmpty").hidden = list().length > 0;
   showDashboard();
   emit("serverschanged");
@@ -38,8 +28,8 @@ function changed() {
 function announce(id) {
   const { capabilities } = rows.get(id);
   if (!capabilities) return;
-  for (const role of Object.keys(ROLES)) {
-    if (isChosen(role, id)) emit(CONNECTED[role], { capabilities });
+  for (const [step, event] of Object.entries(CONNECTED)) {
+    if (chosenServer(step)?.id === id) emit(event, { capabilities });
   }
 }
 
@@ -130,13 +120,13 @@ function addRow(server) {
   });
 }
 
-for (const select of document.querySelectorAll("[data-server]")) {
-  select.addEventListener("change", () => {
-    chooseServer(select.dataset.server, select.value);
-    changed();
-    if (select.value) announce(select.value);
-  });
-}
+// Another server chosen for a step is as good as a newly connected one.
+on("placeschanged", (step) => {
+  const server = chosenServer(step);
+  showDashboard();
+  emit("serverschanged");
+  if (server && rows.has(server.id)) announce(server.id);
+});
 
 $("addServer").addEventListener("click", () => {
   const server = addServer();

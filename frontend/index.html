@@ -51,9 +51,12 @@
 <section data-view="recordings" data-title="Recordings" class="section-block">
 <div class="section-heading"><p>Choose where, add recordings, press Process. They are kept for your next visit.</p></div>
 <div class="panel">
-<label class="field-label" for="datasetTokenizer">Where to process</label>
-<select id="datasetTokenizer" class="form-select dark-input" data-save><option value="">Select where</option><option value="original">On the server: uploads your original files</option><option value="server">On the server: uploads the decoded audio</option><option value="cpu">In this browser on the CPU: uploads only the result</option><option value="webgpu">In this browser with WebGPU: uploads only the result</option></select>
-<div class="form-grid"><div><label class="field-label" for="trainServerRecordings">Server, when processing on the server</label><select id="trainServerRecordings" class="form-select dark-input" data-server="train"></select></div></div>
+<fieldset id="processPlace" class="plain">
+<legend class="field-label">Processing</legend>
+<div data-place="process"></div>
+<label class="field-label" for="processDecode">Decoding</label>
+<select id="processDecode" class="form-select dark-input"><option value="">Select</option><option value="browser">In this browser: a server gets only the audio or the result</option><option value="server">On that server: uploads your original files</option></select>
+</fieldset>
 <div id="datasetAdapter" class="inline-status" hidden></div>
 <label class="field-label" for="datasetAudioFiles">Recordings</label>
 <input id="datasetAudioFiles" type="file" accept=".mp3,.aac,.m4a,.wav,.flac,.ogg,.mp4,.m4v,.mp4v,audio/*,video/mp4,video/x-m4v" multiple class="form-control file-input">
@@ -97,7 +100,7 @@
 <div><label class="field-label" for="modelChunk">Chunk (frames)</label><input id="modelChunk" class="form-control dark-input" required type="number" min="1" step="1" data-save></div>
 <div><label class="field-label" for="modelMemory">Memory tokens</label><input id="modelMemory" class="form-control dark-input" required type="number" min="1" step="1" data-save></div>
 </div>
-<div id="precisionField" class="form-grid" hidden><div><label class="field-label" for="modelPrecision">Precision of the new model</label><select id="modelPrecision" class="form-select dark-input" data-save><option value="">Select</option><option value="float32">32-bit float</option><option value="float16">16-bit float (Volta and Turing tensor cores)</option><option value="bfloat16">bfloat16 (Ampere and newer)</option></select></div></div>
+<p id="precisionNote" class="panel-description"></p>
 <details class="advanced">
 <summary>Advanced</summary>
 <div class="form-grid">
@@ -123,9 +126,7 @@
 <button id="downloadModel" class="btn-outline-custom" type="button" hidden>Download trained model</button>
 <button id="downloadCheckpoint" class="btn-outline-custom" type="button" hidden>Download latest checkpoint</button>
 </div>
-<div class="form-grid"><div><label class="field-label" for="trainServer">Training server</label><select id="trainServer" class="form-select dark-input" data-server="train"></select></div></div>
-<span class="field-label">Trains on</span>
-<div class="mb-3" data-cards="train"></div>
+<div data-place="train"></div>
 <div class="inline-status" data-cardhint="train"></div>
 <div id="transformerSize" class="inline-status" role="status" data-trainer="transformer"></div>
 <div id="transformerFit" class="inline-status" role="status" data-trainer="transformer"></div>
@@ -137,9 +138,8 @@
 
 <section data-view="generate" data-title="Generate" class="section-block">
 <div class="panel">
+<div data-place="generate"></div>
 <div class="form-grid">
-<div><label class="field-label" for="generateLocation">Run on</label><select id="generateLocation" class="form-select dark-input" data-save><option value="server">Remote server</option><option value="browser">This browser</option></select></div>
-<div id="generateBackendField" hidden><label class="field-label" for="generateBackend">Backend</label><select id="generateBackend" class="form-select dark-input"></select></div>
 <div><label class="field-label" for="generateModel">Model</label><select id="generateModel" class="form-select dark-input"><option value="">Select a model</option></select></div>
 <div><label class="field-label" for="generateSeconds">Length in seconds</label><input type="number" id="generateSeconds" class="form-control dark-input" required></div>
 <div><label class="field-label" for="generateTemperature">Temperature</label><input type="number" id="generateTemperature" class="form-control dark-input" step="any" required></div>
@@ -152,9 +152,6 @@
 <button id="generateStop" class="btn-danger-quiet" type="button" disabled>Stop</button>
 <button id="generateSave" class="btn-outline-custom" type="button" disabled>Save audio</button>
 </div>
-<div class="form-grid"><div><label class="field-label" for="generateServer">Generation server</label><select id="generateServer" class="form-select dark-input" data-server="generate"></select></div></div>
-<span class="field-label">Generates on</span>
-<div class="mb-3" data-cards="generate"></div>
 <div class="inline-status" data-cardhint="generate"></div>
 <div id="generateFit" class="inline-status" role="status"></div>
 <div data-trainer="transformer">
@@ -181,7 +178,7 @@
 </div>
 <div class="panel mt-3">
 <div class="panel-kicker">ON THE SERVER</div>
-<div id="libraryServerChoice" hidden><label class="field-label" for="libraryServer">Server</label><select id="libraryServer" class="form-select dark-input"><option value="train">Training server</option><option value="generate">Generation server</option></select></div>
+<div id="libraryServerChoice" hidden><label class="field-label" for="libraryServer">Server</label><select id="libraryServer" class="form-select dark-input"></select></div>
 <div id="libraryStatus" class="inline-status" role="status"></div>
 <div id="modelLibraryList" class="model-list" aria-live="polite"></div>
 </div>

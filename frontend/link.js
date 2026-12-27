@@ -1,7 +1,7 @@
 // The status light: whether the servers answer and accept the token, and
 // whether anything went wrong lately. A click or tap says why.
-import { connection, separate } from "./http.js?v=dev";
-import { chosenServer, ROLES } from "./servers.js?v=dev";
+import { connection } from "./http.js?v=dev";
+import { byId, chosenServer, nameOf, STEPS } from "./servers.js?v=dev";
 import { $, element, on } from "./ui.js?v=dev";
 
 const PING_EVERY = 10000;
@@ -33,7 +33,7 @@ function link(server) {
 
 function judge(server) {
   const state = link(server);
-  if (!state) return ["red", "Not connected: no server chosen, or it has no address and API token."];
+  if (!state) return ["red", "Not connected: no address and API token in Settings."];
   if (state.rejected) return ["red", "Not connected: the server rejected the API token."];
   if (!state.asked) return ["red", "Checking the connection…"];
   const lost = state.misses >= (busy.size ? MISSES : 1);
@@ -47,16 +47,19 @@ function judge(server) {
 const LABELS = { red: "Not connected", yellow: "Unstable", green: "Connected" };
 const WORST = ["red", "yellow", "green"];
 
-// Both roles if they are two servers, else the one in use.
-const inUse = () => (separate() ? ["train", "generate"] : [chosenServer("train") || !chosenServer("generate") ? "train" : "generate"]);
+// The servers some step is set to run on.
+const inUse = () => [...new Set(Object.keys(STEPS).map((step) => chosenServer(step)?.id).filter(Boolean))];
+
+const named = (id) => nameOf(byId(id));
 
 function show() {
   const servers = inUse();
   const judged = servers.map((server) => [server, ...judge(server)]);
-  const colour = WORST.find((name) => judged.some((entry) => entry[1] === name));
+  const colour = WORST.find((name) => judged.some((entry) => entry[1] === name)) || "red";
   const light = $("linkStatus");
   light.dataset.link = colour;
-  light.title = judged.map(([server, , why]) => (servers.length > 1 ? `${ROLES[server]}: ${why}` : why)).join("\n");
+  light.title = judged.map(([server, , why]) => (servers.length > 1 ? `${named(server)}: ${why}` : why)).join("\n")
+    || "Not connected: no server is in use.";
   $("linkLabel").textContent = LABELS[colour];
   $("linkDetails").replaceChildren(...judged.map(([server, , why]) => {
     const state = links[server];
@@ -64,7 +67,7 @@ function show() {
     if (typeof state?.ping === "number" && !state.misses) lines.push(`Ping ${Math.round(state.ping)} ms.`);
     if (state?.problem) lines.push(`Last error, ${new Date(state.problem.at).toLocaleTimeString()}: ${state.problem.message}`);
     return element("div", {}, [
-      element("strong", { textContent: ROLES[server] }),
+      element("strong", { textContent: named(server) }),
       ...lines.map((line) => element("div", { textContent: line })),
     ]);
   }));

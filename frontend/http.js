@@ -1,20 +1,15 @@
 // The one authorized backend request and browser download, shared by the pages' scripts.
-import { byId, chosenServer, list, ROLES, tokenOf } from "./servers.js?v=dev";
+import { byId, chosenServer, list, STEPS, tokenOf } from "./servers.js?v=dev";
 import { emit } from "./ui.js?v=dev";
 
-// A server is named by its role, "train" or "generate", or by its list entry.
-const entry = (server) => (server in ROLES ? chosenServer(server) : byId(server));
-
-// True if generation and training use two different servers.
-export function separate() {
-  const [train, generate] = ["train", "generate"].map((role) => chosenServer(role)?.url.toLowerCase());
-  return !!train && !!generate && train !== generate;
-}
+// A server is named by the step that runs on it, or by its list entry.
+const entry = (server) => (server in STEPS ? chosenServer(server) : byId(server));
 
 export function connection(server = "train") {
   const found = entry(server);
   if (!found?.url) {
-    throw new Error(list().length ? `Choose the ${ROLES[server] || "server"} first.` : "Add a server in Settings first.");
+    const what = STEPS[server] ? `the server for ${STEPS[server]}` : "a server";
+    throw new Error(list().length ? `Choose ${what} first.` : "Add a server in Settings first.");
   }
   const token = tokenOf(found.id);
   // Every route but the health check needs it, so nothing is sent without one.
@@ -22,23 +17,16 @@ export function connection(server = "train") {
   return { base: found.url, token, id: found.id };
 }
 
-// The status light hears of a server in use, whatever it was asked through.
-function tell(name, id, detail) {
-  for (const role of Object.keys(ROLES)) {
-    if (chosenServer(role)?.id === id) emit(name, { server: role, ...detail });
-  }
-}
-
 // JSON responses are returned parsed; anything else as the Response.
 export async function request(path, { server = "train", ...options } = {}) {
   const { base, token, id } = connection(server);
   try {
     const answer = await self.serverRequest(base, token, path, options);
-    tell("serveranswer", id, { path });
+    emit("serveranswer", { server: id, path });
     return answer;
   } catch (error) {
     // A request given up on by the page is no fault of the server.
-    if (error.name !== "AbortError") tell("serverfailure", id, { error });
+    if (error.name !== "AbortError") emit("serverfailure", { server: id, error });
     throw error;
   }
 }

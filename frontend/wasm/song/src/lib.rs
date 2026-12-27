@@ -46,6 +46,25 @@ async fn open(backend: &str) -> Result<Backend, JsError> {
     }
 }
 
+/// The format a new Transformer model is made in where this browser's
+/// `backend` computes, as the library says: the same rule the server follows.
+#[wasm_bindgen]
+pub async fn new_model_precision(backend: String) -> Result<String, JsError> {
+    let precision = match backend.as_str() {
+        "cpu" => Precision::Float32,
+        "webgpu" => {
+            let caps = hmmly_compute_wgpu::detect().await;
+            let card = caps.devices.first().map(|device| device.info.ordinal);
+            Precision::for_new_model(&caps, card.as_slice()).map_err(error)?
+        }
+        _ => return Err(error("Choose what computes: CPU or WebGPU.")),
+    };
+    match serde_json::to_value(precision).map_err(error)? {
+        serde_json::Value::String(name) => Ok(name),
+        other => Err(error(format!("Unknown precision {other}."))),
+    }
+}
+
 /// Why this browser cannot compute through WebGPU; nothing if it can.
 #[wasm_bindgen]
 pub async fn webgpu_unavailable() -> Option<String> {

@@ -4,7 +4,8 @@ import { ensureModel, saveModel } from "./local-models.js?v=dev";
 import { blobRequest, connectedTo, request, save } from "./http.js?v=dev";
 import { $, emit, invalid, on, status } from "./ui.js?v=dev";
 import { ensureDataset } from "./datasets.js?v=dev";
-import { cardsMissing, chosen, warnFit } from "./cards.js?v=dev";
+import { choiceMissing, chosen, newModelPrecision, warnFit } from "./places.js?v=dev";
+import { BROWSER, where } from "./servers.js?v=dev";
 import { duration, gpuTiles, number, tiles } from "./metrics.js?v=dev";
 import { lossChart } from "./chart.js?v=dev";
 import { getSettings } from "./settings.js?v=dev";
@@ -52,9 +53,11 @@ function valid(ids) {
 }
 
 function showButtons(checkpoint) {
-  $("startTraining").disabled = starting || ACTIVE.includes(state) || cardsMissing("train");
-  $("resumeTraining").disabled = cardsMissing("train");
-  $("createModel").disabled = starting || cardsMissing("train");
+  // Training runs on a server; this browser only makes new model files.
+  const cannotTrain = !where("train") || where("train") === BROWSER || choiceMissing("train");
+  $("startTraining").disabled = starting || ACTIVE.includes(state) || cannotTrain;
+  $("resumeTraining").disabled = cannotTrain;
+  $("createModel").disabled = starting || !where("train") || choiceMissing("train");
   $("cancelTraining").hidden = !ACTIVE.includes(state);
   $("resumeTraining").hidden = starting || !RESUMABLE.includes(state);
   $("downloadModel").hidden = state !== "completed";
@@ -177,15 +180,15 @@ async function begin(type, modelId, datasetId, resume) {
 }
 
 // What a new model of this name would be, from the fields.
-function newModel() {
+async function newModel() {
   if (trainer() === "spectral") {
     const { sampleRate, fftSize } = getSettings();
     return { preprocessing: { sample_rate: sampleRate, fft_size: fftSize, hop_size: fftSize / 4 } };
   }
   if (!valid(Object.values(SHAPE_FIELDS))) throw new Error("Enter the size of the new model.");
-  // A server says what its device computes with; without one the user does.
-  const precision = connectedTo("train") ? null : $("modelPrecision").value;
-  if (precision === "") throw new Error("Choose the precision of the new model.");
+  // A server decides by its own cards; this browser is told the library's rule.
+  const precision = connectedTo("train") ? null : await newModelPrecision("train");
+  if (precision === "") throw new Error("Choose where and what computes first.");
   return {
     precision,
     seed: Number($("transformerSeed").value),
@@ -206,9 +209,18 @@ function showFit() {
 }
 
 for (const id of ["transformerModelId", ...Object.values(SHAPE_FIELDS)]) $(id).addEventListener("change", showFit);
-const showPrecision = () => { $("precisionField").hidden = !!connectedTo("train"); };
-for (const event of ["connected", "serverschanged", "viewshown"]) on(event, showPrecision);
-showPrecision();
+const FORMATS = { float32: "32-bit float", float16: "16-bit float", bfloat16: "bfloat16" };
+let precisionAsked = 0;
+async function showPrecision() {
+  const question = ++precisionAsked;
+  const format = where("train") ? await newModelPrecision("train") : "";
+  if (question !== precisionAsked) return;
+  status("precisionNote", format ? `A new model is made in ${FORMATS[format] || format}, what the chosen machine computes in.` : "");
+}
+on("cardschanged", () => {
+  showPrecision();
+  showButtons();
+});
 on("cardschanged", showFit);
 on("trainerchange", showFit);
 on("modelschanged", showFit);

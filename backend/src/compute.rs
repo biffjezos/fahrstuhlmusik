@@ -34,6 +34,8 @@ pub(crate) struct Card {
     pub memory_total_bytes: Option<u64>,
     /// The library offers formats to compute in on it.
     pub usable: bool,
+    /// The format a new model is made in for it, as the library says.
+    pub precision: Option<Precision>,
 }
 
 /// One backend of this machine: its cards, or why it cannot be used.
@@ -66,6 +68,7 @@ fn offer(backend: Backend, caps: &BackendCaps) -> Offer {
                 name: device.info.name.clone(),
                 memory_total_bytes: device.info.total_memory_bytes,
                 usable: !device.dtypes.is_empty(),
+                precision: Precision::for_new_model(caps, &[device.info.ordinal]).ok(),
             })
             .collect(),
         caps: Some(caps.clone()),
@@ -81,6 +84,7 @@ fn cpu(enabled: bool) -> Offer {
             name: format!("{threads} threads"),
             memory_total_bytes: None,
             usable: true,
+            precision: Some(Precision::Float32),
         }]
     } else {
         Vec::new()
@@ -310,6 +314,7 @@ mod tests {
                     name: format!("card {card}"),
                     memory_total_bytes: Some(8 << 30),
                     usable,
+                    precision: None,
                 })
                 .collect(),
             caps: None,

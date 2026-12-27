@@ -2,7 +2,7 @@
 // behaviour lives in its own module.
 import { $, emit, notify, on } from "./ui.js?v=dev";
 import "./settings.js?v=dev";
-import "./cards.js?v=dev";
+import "./places.js?v=dev";
 import { startServers } from "./servers-view.js?v=dev";
 import "./library.js?v=dev";
 import "./datasets.js?v=dev";
