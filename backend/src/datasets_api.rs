@@ -25,7 +25,11 @@ use tokio::io::AsyncReadExt;
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/datasets/validate", post(validate_dataset_manifest))
-        .route("/datasets/{dataset_id}", delete(delete_dataset))
+        .route("/datasets", get(list_datasets))
+        .route(
+            "/datasets/{dataset_id}",
+            get(dataset_manifest).delete(delete_dataset),
+        )
         .route("/datasets/{dataset_id}/status", get(dataset_status))
         .route(
             "/datasets/{dataset_id}/items/{item_id}/availability",
@@ -134,6 +138,55 @@ async fn validate_dataset_manifest(
         "rights_review_required": true,
         "note": "Validation checks declarations and metadata only; it does not verify licenses or inspect audio bytes."
     })).into_response()
+}
+
+/// The training manifests the server holds, each in short.
+async fn list_datasets(State(s): State<AppState>) -> Response {
+    let guard = s.dataset_lock.clone().read_owned().await;
+    let root = s.dataset_dir.clone();
+    let listed = tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        dataset_ingest::manifests(&root)
+    })
+    .await;
+    match listed {
+        Ok(Ok(manifests)) => Json(
+            manifests
+                .iter()
+                .map(|manifest| {
+                    serde_json::json!({
+                        "dataset_id": manifest.dataset_id,
+                        "description": manifest.description,
+                        "item_count": manifest.items.len(),
+                        "duration_ms": manifest.items.iter().map(|item| item.duration_ms).sum::<u64>(),
+                    })
+                })
+                .collect::<Vec<_>>(),
+        )
+        .into_response(),
+        Ok(Err(error)) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "DATASET_LIST_FAILED",
+            format!("{error:#}"),
+        ),
+        Err(error) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "DATASET_LIST_TASK_FAILED",
+            format!("{error:#}"),
+        ),
+    }
+}
+
+async fn dataset_manifest(State(s): State<AppState>, Path(dataset_id): Path<String>) -> Response {
+    let _guard = s.dataset_lock.clone().read_owned().await;
+    match dataset_ingest::load_manifest(&s.dataset_dir, &dataset_id).await {
+        Ok(manifest) => Json(manifest).into_response(),
+        Err(error) => api_error(
+            StatusCode::NOT_FOUND,
+            "DATASET_MANIFEST_NOT_FOUND",
+            format!("{error:#}"),
+        ),
+    }
 }
 
 async fn dataset_status(State(s): State<AppState>, Path(dataset_id): Path<String>) -> Response {

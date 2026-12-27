@@ -735,6 +735,14 @@ pub(crate) fn remove_file_if_present(path: &Path) -> Result<()> {
     }
 }
 
+/// Every stored manifest.
+pub fn manifests(root: &Path) -> Result<Vec<DatasetManifest>> {
+    Ok(stored_manifests(root)?
+        .into_iter()
+        .map(|(_, manifest)| manifest)
+        .collect())
+}
+
 /// Remove data that belongs to no dataset, so that deleting datasets could
 /// never reach it: interrupted temporary files and the shared audio copies,
 /// window indexes and token objects. Call only before serving requests.

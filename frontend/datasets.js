@@ -461,7 +461,7 @@ function renderFiles() {
     ]);
   }));
   emit("recordingschanged");
-  for (const id of ["datasetManifestEditor", "datasetDescription", "datasetRightsBasis", "datasetRightsConfirmed", "datasetAutoSplits"]) {
+  for (const id of ["datasetDescription", "datasetRightsBasis", "datasetRightsConfirmed", "datasetAutoSplits"]) {
     $(id).disabled = uploading;
   }
   const processed = items.filter((item) => doneAt(item, backend));
@@ -1012,11 +1012,11 @@ async function makeTokens(tokenizer, item, name, payload, facts, signal) {
 
 // The training server gets what it does not hold: the tokens or frames, never
 // the audio. A lost connection repeats the recording it hit, not the dataset.
-async function transfer(manifest, fft) {
+async function transfer(manifest, fft, recordingOf = (entry) => items.find((candidate) => candidate.item_id === entry.item_id)) {
   for (const [index, entry] of manifest.items.entries()) {
     checkStop();
     if (givenUp()) throw stopped();
-    const item = items.find((candidate) => candidate.item_id === entry.item_id);
+    const item = recordingOf(entry);
     const path = `/datasets/${encodeURIComponent(manifest.dataset_id)}/items/${encodeURIComponent(entry.item_id)}`;
     const doing = `Adding ${index + 1} of ${manifest.items.length} to the dataset: ${item.original_filename}`;
     await self.untilReached(async () => {
@@ -1054,6 +1054,9 @@ export async function ensureDataset(tell, stopAsked = () => false) {
 
 async function preparedDataset() {
   await restored;
+  const picked = localStorage.getItem("trainData") || "";
+  if (picked.startsWith("server:")) return serverDataset(picked.slice(7));
+  if (picked.startsWith("saved:")) return savedDataset(picked.slice(6));
   if (readingNow) report(readingNow);
   await reading;
   const datasetId = $("transformerDatasetId").value.trim();
@@ -1079,37 +1082,114 @@ async function preparedDataset() {
   return $("transformerDatasetId").value;
 }
 
-for (const id of ["datasetManifestEditor", "datasetDescription", "datasetRightsBasis", "datasetRightsConfirmed", "datasetAutoSplits", "transformerDatasetId"]) {
+// A manifest the training server holds: its recordings are there already.
+async function serverDataset(id) {
+  report(`Checking dataset ${id} on the server…`);
+  const state = await request(`/datasets/${encodeURIComponent(id)}/status`);
+  // Frames are not part of the status; the job says what is missing of them.
+  if (!window_() && state.missing_count) throw new Error(`${state.missing_count} recording(s) of dataset ${id} have no tokens on the server.`);
+  return id;
+}
+
+// A manifest kept in this browser: the server gets it, and of its recordings,
+// from whichever library holds them, what it lacks.
+async function savedDataset(name) {
+  const saved = savedManifests().find((entry) => entry.name === name);
+  if (!saved) throw new Error(`The manifest “${name}” is no longer here. Choose the training data again.`);
+  goOn();
+  const manifest = structuredClone(saved.manifest);
+  const fft = window_();
+  const all = [...items, ...shelved];
+  const found = new Map(manifest.items.map((entry) => [entry.item_id,
+    all.find((item) => item.pcm?.audio_sha256 === entry.audio_sha256 && held(item, fft))]));
+  // The server adds to a dataset it has: one holding other recordings than
+  // this manifest would train on those too, so this one gets an ID of its own.
+  const stored_ = await request(`/datasets/${encodeURIComponent(manifest.dataset_id)}`).catch((error) => {
+    if (error.status !== 404) throw error;
+    return null;
+  });
+  const wanted = new Set(manifest.items.map((entry) => `${entry.item_id} ${entry.audio_sha256}`));
+  if (stored_?.items.some((entry) => !wanted.has(`${entry.item_id} ${entry.audio_sha256}`))) {
+    manifest.dataset_id = `dataset-${crypto.randomUUID()}`;
+    keepManifest(name, manifest);
+  }
+  report("Checking the manifest…");
+  await request("/datasets/validate", { method: "POST", json: manifest }).catch(async (error) => {
+    // The same ID with other audio of a recording.
+    if (error.status !== 409) throw error;
+    manifest.dataset_id = `dataset-${crypto.randomUUID()}`;
+    keepManifest(name, manifest);
+    await request("/datasets/validate", { method: "POST", json: manifest });
+  });
+  const missing = [];
+  for (const entry of manifest.items) {
+    if (found.get(entry.item_id)) continue;
+    const path = `/datasets/${encodeURIComponent(manifest.dataset_id)}/items/${encodeURIComponent(entry.item_id)}`;
+    const { available } = await request(`${path}/${fft ? `frames/${fft}` : "availability"}`);
+    if (!available) missing.push(entry.item_id);
+  }
+  if (missing.length) throw new Error(`Neither this browser nor the server has ${fft ? "frames" : "tokens"} for: ${missing.join(", ")}`);
+  const here_ = { ...manifest, items: manifest.items.filter((entry) => found.get(entry.item_id)) };
+  await working(() => transfer(here_, fft, (entry) => found.get(entry.item_id)));
+  return manifest.dataset_id;
+}
+
+const MANIFESTS = "trainingManifests";
+
+// The training manifests kept in this browser, each under a name.
+export function savedManifests() {
+  return JSON.parse(localStorage.getItem(MANIFESTS) || "[]");
+}
+
+function storeManifests(all) {
+  localStorage.setItem(MANIFESTS, JSON.stringify(all));
+  emit("manifestschanged");
+}
+
+export function keepManifest(name, manifest) {
+  storeManifests([...savedManifests().filter((entry) => entry.name !== name), { name, manifest }]
+    .sort((a, b) => a.name.localeCompare(b.name)));
+}
+
+export function dropManifest(name) {
+  storeManifests(savedManifests().filter((entry) => entry.name !== name));
+}
+
+// The recording libraries and what has tokens in each, to make a manifest of.
+export async function processedRecordings() {
+  await restored;
+  const all = [...items, ...shelved].filter((item) => item.pcm && item.tokens);
+  return libraries.map((name) => ({
+    library: name,
+    recordings: all.filter((item) => libraryOf(item) === name).map((item) => ({ item, name: named(item) })),
+  }));
+}
+
+// A manifest of these recordings, which all come from the library `from`.
+export async function manifestOf(from, recordings) {
+  await loaded;
+  await persist();
+  const settings = await stored(stateKey(from)) || {};
+  if (!settings.rightsConfirmed) throw new Error(`Confirm under Libraries → Recordings, in the library “${from}”, that you have permission to train on its recordings.`);
+  const datasetId = `dataset-${crypto.randomUUID()}`;
+  const entries = recordings.map((item) => ({
+    item_id: item.item_id,
+    ...declared(item.pcm),
+    split: item.split || "train",
+    provenance: provenance(item),
+    rights_basis: item.rights_basis || settings.rights || FIELD_DEFAULTS.datasetRightsBasis,
+    metadata: item.metadata,
+  }));
+  if (settings.autoSplits !== false) assignInitialSplits(entries, datasetId);
+  return { manifest_version: 1, dataset_id: datasetId, description: settings.description || FIELD_DEFAULTS.datasetDescription, items: entries };
+}
+
+for (const id of ["datasetDescription", "datasetRightsBasis", "datasetRightsConfirmed", "datasetAutoSplits", "transformerDatasetId"]) {
   $(id).addEventListener("change", () => {
-    if (id === "datasetManifestEditor" || id === "datasetAutoSplits") changed();
+    if (id === "datasetAutoSplits") changed();
     return persist();
   });
 }
-
-$("deleteDataset").addEventListener("click", async () => {
-  const id = $("transformerDatasetId").value.trim();
-  if (!id) return report("There is no dataset ID to delete.", true);
-  if (!confirm(`Delete dataset "${id}" and every recording sent from here from the server? Recordings, tokens and training examples cannot be restored. Trained models and the files in this browser are kept.`)) return;
-  try {
-    // A dataset the server never got has nothing of its own, but audio may have been sent.
-    await request(`/datasets/${encodeURIComponent(id)}`, { method: "DELETE" }).catch((error) => {
-      if (error.status !== 404) throw error;
-    });
-    resume = null;
-    changed();
-    await discard(items);
-    for (const item of items) {
-      delete item.sent;
-      delete item.uploads;
-      await persistItem(item);
-    }
-    renderFiles();
-    await persist();
-    report(`Dataset "${id}" was deleted from the server.`);
-  } catch (error) {
-    report(error.message, true);
-  }
-});
 
 // Another place or model type keeps the results that fit it; the rest wait for
 // Process.
