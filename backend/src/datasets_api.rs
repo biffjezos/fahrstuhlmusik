@@ -203,13 +203,19 @@ async fn dataset_item_availability(
             )
         }
     };
-    let found = async {
-        dataset_ingest::reuse_existing_object(&s.dataset_dir, &dataset_id, &item).await?;
-        let root = s.dataset_dir.clone();
+    // Available is what training can use: the item's tokens. The audio is read
+    // only where there are none yet: checking and decoding it takes long.
+    let adopt = || {
+        let (root, dataset_id, item) = (s.dataset_dir.clone(), dataset_id.clone(), item.clone());
         tokio::task::spawn_blocking(move || codec_runtime::adopt_tokens(&root, &dataset_id, &item))
-            .await?
     };
-    // Available is what training can use: the item's tokens.
+    let found = async {
+        if adopt().await?? {
+            return anyhow::Ok(true);
+        }
+        dataset_ingest::reuse_existing_object(&s.dataset_dir, &dataset_id, &item).await?;
+        adopt().await?
+    };
     match found.await {
         Ok(available) => Json(serde_json::json!({ "available": available })).into_response(),
         Err(error) => api_error(
@@ -877,6 +883,14 @@ mod tests {
         );
         let status = dataset_ingest::dataset_status(&root, "d").await.unwrap();
         assert_eq!((status.missing_count, status.ingested_count), (0, 1));
+        // With its tokens stored an item's audio is not read again: this one
+        // does not even match its digest.
+        let object = root.join("objects/aa");
+        std::fs::create_dir_all(&object).unwrap();
+        std::fs::write(object.join(&digest), b"not audio").unwrap();
+        let path = Path(("d".to_owned(), "i".to_owned()));
+        let answer = dataset_item_availability(State(state.clone()), path).await;
+        assert_eq!(answer.status(), StatusCode::OK);
         let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -88,11 +88,13 @@ let reading = Promise.resolve();
 
 // Whoever waits for the recordings, such as Train, hears what is said about them.
 let waiting = null;
+// Whether whoever waits has asked to stop.
+let givenUp = () => false;
 // What the reading says now; it is told to whoever starts to wait.
 let readingNow = "";
 const report = (message, bad = false) => {
   status("datasetStatus", message, bad);
-  if (!bad) waiting?.(message);
+  waiting?.(message, bad);
 };
 const worker = "serviceWorker" in navigator
   ? navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch(() => null)
@@ -856,38 +858,44 @@ async function makeTokens(tokenizer, item, name, payload, facts, signal) {
 }
 
 // The training server gets what it does not hold: the tokens or frames, never
-// the audio.
+// the audio. A lost connection repeats the recording it hit, not the dataset.
 async function transfer(manifest, fft) {
   for (const [index, entry] of manifest.items.entries()) {
     checkStop();
+    if (givenUp()) throw stopped();
     const item = items.find((candidate) => candidate.item_id === entry.item_id);
     const path = `/datasets/${encodeURIComponent(manifest.dataset_id)}/items/${encodeURIComponent(entry.item_id)}`;
-    report(`Adding ${index + 1} of ${manifest.items.length} to the dataset: ${item.original_filename}…`);
-    const { available } = await request(`${path}/${fft ? `frames/${fft}` : "availability"}`);
-    if (available) continue;
-    await request(`${path}/${fft ? `frames/${fft}` : "tokens"}`, {
-      method: "PUT",
-      headers: { "Source-Sha256": entry.audio_sha256, ...(fft ? {} : { "Input-Version": item.token_version }) },
-      body: fft ? item.frames[fft] : item.tokens,
-    }).catch(async (error) => {
-      // Tokens of an older build of the page are made again by Process. A
-      // library's are all there is of the recording and stay.
-      if (error.status === 409 && !fft && !fromLibrary(item)) {
-        delete item.tokens;
-        await persistItem(item);
-      }
-      throw error;
-    });
+    const doing = `Adding ${index + 1} of ${manifest.items.length} to the dataset: ${item.original_filename}`;
+    await self.untilReached(async () => {
+      report(`${doing}…`);
+      const { available } = await request(`${path}/${fft ? `frames/${fft}` : "availability"}`);
+      if (available) return;
+      await request(`${path}/${fft ? `frames/${fft}` : "tokens"}`, {
+        method: "PUT",
+        headers: { "Source-Sha256": entry.audio_sha256, ...(fft ? {} : { "Input-Version": item.token_version }) },
+        body: fft ? item.frames[fft] : item.tokens,
+      }).catch(async (error) => {
+        // Tokens of an older build of the page are made again by Process. A
+        // library's are all there is of the recording and stay.
+        if (error.status === 409 && !fft && !fromLibrary(item)) {
+          delete item.tokens;
+          await persistItem(item);
+        }
+        throw error;
+      });
+    }, { stopped: () => stop.signal.aborted || givenUp(), tell: (message) => report(`${doing}. ${message}`, true) });
   }
 }
 
 // The ID of a dataset the server holds completely, uploading what is missing.
-export async function ensureDataset(tell) {
+export async function ensureDataset(tell, stopAsked = () => false) {
   waiting = tell;
+  givenUp = stopAsked;
   try {
     return await preparedDataset();
   } finally {
     waiting = null;
+    givenUp = () => false;
   }
 }
 

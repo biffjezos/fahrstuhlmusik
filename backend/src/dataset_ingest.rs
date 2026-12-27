@@ -705,16 +705,15 @@ pub async fn dataset_status(root: &Path, dataset_id: &str) -> Result<DatasetStat
             .join("records")
             .join(dataset_id)
             .join(format!("{}.json", item.item_id));
+        // Tokens are what training reads: with them the audio, which may
+        // never have been sent, is not looked at.
+        let tokenized = codec_runtime::has_tokens(root, dataset_id, &item);
+        if tokenized {
+            ingested_count += 1;
+        }
         let status = match fs::read(&receipt_path).await {
-            // Tokens made in a browser stand for audio that was never sent.
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                if codec_runtime::has_tokens(root, dataset_id, &item) {
-                    ingested_count += 1;
-                    "tokenized"
-                } else {
-                    "missing"
-                }
-            }
+            _ if tokenized => "tokenized",
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => "missing",
             Err(_) => "receipt_unreadable",
             Ok(data) => match serde_json::from_slice::<IngestReceipt>(&data) {
                 Err(_) => "receipt_invalid",

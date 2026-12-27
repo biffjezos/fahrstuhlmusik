@@ -197,7 +197,10 @@ async function follow() {
 
 // One step of starting a job, tried again while the server cannot be reached.
 // Each is safe to repeat.
-const reached = (step) => self.untilReached(step, { stopped: () => givenUp, tell: (message) => report(message, true) });
+const reached = (step, doing) => self.untilReached(step, {
+  stopped: () => givenUp,
+  tell: (message) => report(doing ? `${doing} ${message}` : message, true),
+});
 
 // The job this browser follows, as kept.
 const keep = (record) => (record ? localStorage.setItem(JOB_KEY, record) : localStorage.removeItem(JOB_KEY));
@@ -227,6 +230,7 @@ async function begin(type, modelId, datasetId, resume) {
         });
         if (known && (!resume || ACTIVE.includes(known.state))) return;
       }
+      report("Starting the job…");
       const again = sent;
       sent = true;
       await request("/models/train", { method: "POST", json: asked }).catch((error) => {
@@ -319,8 +323,11 @@ $("startTraining").addEventListener("click", () => {
   return starter(async () => {
     const modelId = $(nameField()).value.trim();
     report("Checking the recordings…");
-    const datasetId = await reached(() => ensureDataset(report));
-    await reached(() => ensureModel(modelId, type, newModel));
+    const datasetId = await reached(() => ensureDataset(report, () => givenUp));
+    await reached(() => {
+      report(`Recordings are ready. Preparing model ${modelId}…`);
+      return ensureModel(modelId, type, newModel, report);
+    }, "Preparing the model.");
     if (givenUp) return report("Stopped.");
     report("Starting the job…");
     await begin(type, modelId, datasetId, false);

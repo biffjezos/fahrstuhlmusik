@@ -62,22 +62,23 @@ export async function dropModel(name) {
 
 // Before `server` works with the model `name`: one only this browser has is
 // sent to it.
-export async function onServer(name, server) {
+export async function onServer(name, server, tell) {
   const known = await request("/models", { server });
   if (known.some((model) => model.model_id === name)) return;
   const kept = await localModel(name);
   if (!kept) return;
+  tell?.(`Sending model ${name} to the server (${(kept.file.size / 1e6).toFixed(0)} MB)…`);
   await request("/models", { server, method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: kept.file });
   emit("modelschanged");
 }
 
 // The model `name` of `type`: the one that exists, or a new one as `describe()`
 // says, made on the training server if one is connected and else here.
-export async function ensureModel(name, type, describe) {
+export async function ensureModel(name, type, describe, tell) {
   const connected = connectedTo("train");
   let found;
   if (connected) {
-    await onServer(name, "train");
+    await onServer(name, "train", tell);
     found = (await request("/models", { server: "train" })).find((model) => model.model_id === name);
   } else {
     found = await localModel(name);
@@ -87,6 +88,7 @@ export async function ensureModel(name, type, describe) {
   if (found) return { created: false, file };
   const { precision, ...model } = { type, ...await describe() };
   if (connected) {
+    tell?.(`Making the new model ${name} on the server…`);
     await request("/models/initialize", { server: "train", method: "POST", json: { model_id: name, ...model, ...chosen("train") } });
     emit("modelschanged");
     return { created: true, file };
