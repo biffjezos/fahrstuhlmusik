@@ -108,6 +108,18 @@ impl Claim {
     }
 }
 
+/// Whether two jobs, each on the cards of its backend, may meet on one device:
+/// one of them then waits for or pauses the other.
+pub(crate) fn share_device(one: (Backend, &[u32]), other: (Backend, &[u32])) -> bool {
+    one.1.iter().any(|&card| {
+        let claim = Claim::on(one.0, card);
+        other
+            .1
+            .iter()
+            .any(|&card| claim.same_device(&Claim::on(other.0, card)))
+    })
+}
+
 /// Whether audio is being generated on the device of `claim`.
 pub(crate) fn generating_on(claim: &Claim) -> bool {
     claim.generation_in(&held())
@@ -166,6 +178,16 @@ pub(crate) static GPU_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn jobs_meet_on_the_same_card_and_on_vulkan_with_any_cuda_card() {
+        let (cuda, wgpu, cpu) = (Backend::Cuda, Backend::Wgpu, Backend::Cpu);
+        assert!(share_device((cuda, &[0, 1]), (cuda, &[1])));
+        assert!(!share_device((cuda, &[0]), (cuda, &[1])));
+        assert!(share_device((wgpu, &[0]), (cuda, &[3])));
+        assert!(share_device((cpu, &[0]), (cpu, &[0])));
+        assert!(!share_device((cpu, &[0]), (cuda, &[0])));
+    }
 
     #[test]
     fn generating_pauses_a_card_in_use_and_holds_off_new_work() {

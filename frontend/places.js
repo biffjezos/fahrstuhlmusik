@@ -88,6 +88,37 @@ export async function newModelPrecision(step) {
   return formats.length === 1 ? formats[0] : "";
 }
 
+// What happens when two steps run on one device of one server.
+const MEETINGS = [
+  ["generate", "train", "Generating on the device that trains pauses training until the song ends or is stopped."],
+  ["process", "train", "Tokenizing and training use one device: tokenizing waits while training runs, and training cannot start while it tokenizes."],
+  ["process", "generate", "Tokenizing pauses while a song is generated on the same device."],
+];
+let meetingsAsked = 0;
+let meetings = {};
+
+// The server says whether two choices meet; the page only words it.
+async function showMeetings() {
+  const question = ++meetingsAsked;
+  const found = {};
+  for (const [one, other, text] of MEETINGS) {
+    const [first, second] = [chosen(one), chosen(other)];
+    if (!first || !second || chosenServer(one)?.url !== chosenServer(other)?.url) continue;
+    let warning = "";
+    try {
+      const { shared } = await request("/compute/shared", { server: one, method: "POST", json: { one: first, other: second } });
+      if (shared) warning = text;
+    } catch (error) {
+      warning = `Cannot check whether two steps share a device: ${error.message}`;
+    }
+    if (!warning) continue;
+    for (const step of [one, other]) found[step] = [...new Set([...(found[step] || []), warning])];
+  }
+  if (question !== meetingsAsked) return;
+  meetings = found;
+  for (const step of Object.keys(STEPS)) status(`${step}Meeting`, (meetings[step] || []).join(" "), true);
+}
+
 // The newest question of each step; an older answer is dropped.
 const asked = { train: 0, generate: 0 };
 
@@ -173,6 +204,7 @@ function draw(host) {
     ]),
     element("div", {}, cards(step).length > 1 ? cards(step).map((card) => cardLine(step, card, picked)) : []),
     element("p", { className: "panel-description", textContent: note(step) }),
+    element("p", { id: `${step}Meeting`, className: "inline-status is-error", textContent: (meetings[step] || []).join(" ") }),
   );
   host.lastElementChild.previousElementSibling.dataset.cards = step;
 }
@@ -184,6 +216,7 @@ function show() {
     hint.textContent = !where(step) ? "Choose where this runs." : choiceMissing(step) ? "Choose what computes." : "";
   }
   emit("cardschanged");
+  showMeetings();
 }
 
 export function setCards(id, found) {
