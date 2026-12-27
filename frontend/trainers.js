@@ -3,10 +3,26 @@
 // shows and saves only what the selected trainer has.
 window.Trainers = (() => {
   const list = [
-    { id: "transformer", name: "Transformer", settings: [] },
+    {
+      id: "transformer",
+      name: "Transformer",
+      settings: [],
+      // The Train fields that say which model this is and how large.
+      fields: ({ model_id, training }) => ({
+        transformerModelId: model_id,
+        modelLayers: training.layers,
+        modelHidden: training.hidden_size,
+        modelHeads: training.attention_heads,
+        modelFeedForward: training.feed_forward_size,
+        modelContext: training.context_frames,
+        modelChunk: training.chunk_frames,
+        modelMemory: training.memory_tokens,
+      }),
+    },
     {
       id: "spectral",
       name: "Spectral model",
+      fields: ({ model_id, training }) => ({ spectralModelId: model_id, fftSize: training.fft_size }),
       settings: [
         { group: "Training", key: "batchSize", label: "Frames per training request", value: 128, min: 2, max: 50000, step: 1 },
         { group: "Training", key: "sampleRate", label: "Sample rate (Hz)", value: 22050, options: [22050] },

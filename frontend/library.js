@@ -40,11 +40,23 @@ async function sendModel(model) {
   changed(`${model.model_id} is on the ${SERVERS[to].name}.`);
 }
 
-async function copyModel(model) {
+// Train is filled with this model, its name and size, and opened.
+function fillTrain(model) {
+  const change = (id, value) => {
+    $(id).value = value;
+    $(id).dispatchEvent(new Event("change"));
+  };
+  change("trainerChoice", model.type);
+  const { fields } = window.Trainers.list.find((trainer) => trainer.id === model.type);
+  for (const [id, value] of Object.entries(fields(model))) change(id, value);
+  location.hash = "#train";
+}
+
+async function duplicateModel(model) {
   const name = prompt("Name of the copy:", `${model.model_id}-copy`)?.trim();
   if (!name) return;
   await api(`${path(model)}/copy`, { method: "POST", json: { model_id: name } });
-  changed(`Copied to ${name}.`);
+  changed(`Duplicated as ${name}.`);
 }
 
 async function deleteModel(model) {
@@ -82,7 +94,8 @@ function row(model) {
     ]),
     element("div", { className: "row-actions" }, [
       action("Export", exportModel, "btn-outline-custom"),
-      action("Copy", copyModel),
+      action("Copy", fillTrain),
+      action("Duplicate", duplicateModel),
       ...(separate() ? [action(`Send to ${SERVERS[other()].name}`, sendModel)] : []),
       action("Delete", deleteModel, "btn-danger-quiet"),
     ]),
@@ -142,6 +155,7 @@ function localRow(model) {
     ]),
     element("div", { className: "row-actions" }, [
       action("Export", () => save(model.file, `${model.model_id}.safetensors`), "btn-outline-custom"),
+      action("Copy", () => fillTrain(model)),
       ...(connected() ? [action("Send to server", async () => {
         await onServer(model.model_id, shown());
         status("localModelStatus", `${model.model_id} is on the server.`);

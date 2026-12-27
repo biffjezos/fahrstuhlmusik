@@ -81,13 +81,11 @@ pub fn describe(bytes: &[u8]) -> Result<Info> {
             model_type: ModelType::Transformer,
             parameter_count,
             trained,
-            training: json!({
-                "sample_rate": config.sample_rate, "layers": config.layers,
-                "hidden_size": config.hidden_size,
-            }),
+            training: json!(config),
         },
         ModelInfo::Spectral {
             model_id,
+            bins,
             frames_learned,
             parameter_count,
             trained,
@@ -97,7 +95,11 @@ pub fn describe(bytes: &[u8]) -> Result<Info> {
             model_type: ModelType::Spectral,
             parameter_count,
             trained,
-            training: json!({"sample_rate": SPECTRAL_SAMPLE_RATE, "frames": frames_learned}),
+            training: json!({
+                "sample_rate": SPECTRAL_SAMPLE_RATE, "frames": frames_learned,
+                // A frame holds half a window's frequencies and the constant one.
+                "fft_size": bins.saturating_sub(1).saturating_mul(2),
+            }),
         },
     };
     // The name inside the file becomes its id.
