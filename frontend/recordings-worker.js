@@ -1,7 +1,7 @@
 // The heavy work on a recording, off the page's thread. One worker does one
 // piece of work, so that its memory goes with it.
 import { sha256Hex } from "./digest.js?v=dev";
-import init, { pcm_header as pcmHeader, pcm_piece as pcmPiece, check_readable as checkReadable, decode_audio as decodeAudio } from "./pkg/audio_preprocessor.js";
+import init, { pcm_header as pcmHeader, pcm_piece as pcmPiece, check_sendable as checkSendable, decode_audio as decodeAudio } from "./pkg/audio_preprocessor.js";
 
 // The Spectral model's frames of an upload file, made by the module that also
 // generates in this browser; loaded only when asked for.
@@ -34,9 +34,9 @@ async function answer(data) {
     const file = pcmFile(data);
     return { payload: file, sha256: await sha256Hex(file) };
   }
-  const file = new Uint8Array(await (data.decode || data.readable).arrayBuffer());
-  // Both throw with the reason if the file cannot be read.
-  if (data.readable) return checkReadable(file);
+  const file = new Uint8Array(await (data.decode || data.sendable).arrayBuffer());
+  // Both throw with the reason.
+  if (data.sendable) return checkSendable(file);
   const audio = decodeAudio(file);
   return { planar: audio.planar, rate: audio.sample_rate, channels: audio.channels, mayBeHeAac: audio.may_be_he_aac };
 }

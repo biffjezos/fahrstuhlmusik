@@ -6,7 +6,7 @@ import { connection, request, connectedTo, save } from "./http.js?v=dev";
 import { readLibrary, writeLibrary } from "./recording-library.js?v=dev";
 import { getSettings } from "./settings.js?v=dev";
 import { $, button, element, emit, on, status } from "./ui.js?v=dev";
-import { decodeRecording, inBackground, serverReads } from "./recording-decode.js?v=dev";
+import { decodeRecording, inBackground, sendable } from "./recording-decode.js?v=dev";
 import { chosen as computeChosen } from "./cards.js?v=dev";
 
 const DATABASE = "fahrstuhlmusik-dataset-workspace";
@@ -435,7 +435,7 @@ async function read(backend) {
         // Sent before and not tokenized yet: the server has it.
         if (!inBrowser(backend) && sentFor(item, backend)) continue;
         // A file the server reads itself is not decoded here.
-        if (backend === "original" && await serverReads(item.sourceFile)) {
+        if (backend === "original" && await sendable(item.sourceFile)) {
           readingNow = `Checking ${name}…`;
           report(readingNow);
           originals.push({ id: item.item_id, name: item.original_filename, blob: item.sourceFile, sha256: await inBackground({ digest: item.sourceFile }) });

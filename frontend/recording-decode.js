@@ -13,8 +13,9 @@ export function inBackground(message, moved = []) {
   }).finally(() => background.terminate());
 }
 
-// Whether the server can read the file itself.
-export const serverReads = (file) => inBackground({ readable: file }).then(() => true, () => false);
+// Whether the file may go to the server as it is: the server can read it itself
+// and it holds no video. A video's audio is decoded here and only that is sent.
+export const sendable = (file) => inBackground({ sendable: file }).then(() => true, () => false);
 
 // The samples are copied in pieces, so that the page answers in between.
 const COPY_SAMPLES = 1 << 22;

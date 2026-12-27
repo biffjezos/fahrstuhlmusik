@@ -1,8 +1,12 @@
 //! What the page does with recordings and their dataset, done by `hmmly-media`:
 //! the upload format, the Spectral model's input, file names and splits.
-use hmmly_audio::{decode::Decoder, pcm};
+use hmmly_audio::{
+    decode::{video_track, Decoder, VideoTrack},
+    pcm,
+};
 use hmmly_dataset::{DatasetItem, FilenameKind};
 use sha2::{Digest as _, Sha256};
+use std::{io::Cursor, sync::Arc};
 use wasm_bindgen::prelude::*;
 
 mod library;
@@ -35,15 +39,30 @@ pub fn pcm_piece(planar: &[f32], channels: usize) -> Result<Vec<u8>, JsError> {
     pcm::interleave(&split(planar, channels)?).map_err(error)
 }
 
-fn open(file: Vec<u8>) -> Result<Decoder, JsError> {
-    Decoder::from_reader(std::io::Cursor::new(file), None).map_err(error)
+/// A file's bytes, read by more than one reader without copying them.
+#[derive(Clone)]
+struct Bytes(Arc<Vec<u8>>);
+
+impl AsRef<[u8]> for Bytes {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
 }
 
-/// Whether the server's decoder reads this file whole; the reason if it cannot
-/// open it. Not if it is AAC that may be HE-AAC, which that decoder reads
-/// without its high band. Only the start of the file is looked at.
+fn open(file: Bytes) -> Result<Decoder, JsError> {
+    Decoder::from_reader(Cursor::new(file), None).map_err(error)
+}
+
+/// Whether the file may be sent to the server as it is: the server's decoder
+/// reads it whole and it holds no video, whose picture must not leave this
+/// computer. The reason if not, or if this cannot be told.
 #[wasm_bindgen]
-pub fn check_readable(file: Vec<u8>) -> Result<(), JsError> {
+pub fn check_sendable(file: Vec<u8>) -> Result<(), JsError> {
+    let file = Bytes(Arc::new(file));
+    if video_track(Cursor::new(file.clone())) != VideoTrack::No {
+        return Err(JsError::new("It holds video, or may."));
+    }
+    // AAC that may be HE-AAC is read without its high band.
     if open(file)?.may_be_he_aac() {
         return Err(JsError::new("It may be HE-AAC."));
     }
@@ -63,7 +82,7 @@ pub struct Audio {
 /// The audio of a WAV, FLAC, MP3, Ogg Vorbis or AAC file, at its own rate.
 #[wasm_bindgen]
 pub fn decode_audio(file: Vec<u8>) -> Result<Audio, JsError> {
-    let mut decoder = open(file)?;
+    let mut decoder = open(Bytes(Arc::new(file)))?;
     let channels = decoder.channels();
     let mut split = vec![Vec::new(); channels];
     while let Some(chunk) = decoder.next_chunk().map_err(error)? {
