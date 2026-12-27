@@ -1,6 +1,7 @@
 // The models on the server and the published models.
 import { modelBlob, request, save, separate, SERVERS } from "./http.js?v=dev";
 import { sha256Hex } from "./digest.js?v=dev";
+import { dropModel, keepModel, localModels, onServer } from "./local-models.js?v=dev";
 import { $, button, element, emit, on, status } from "./ui.js?v=dev";
 
 // The server whose models are listed, and the other one.
@@ -56,9 +57,9 @@ function upload(body, server = shown()) {
   return api("/models", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body, server });
 }
 
-function row(model) {
+function details(model) {
   const training = model.training || {};
-  const details = [
+  return [
     typeName(model.type),
     model.trained ? "trained" : "untrained",
     `${Number(model.parameter_count).toLocaleString()} parameters`,
@@ -66,6 +67,9 @@ function row(model) {
     training.layers ? `${training.layers} layers` : "",
     training.hidden_size ? `width ${training.hidden_size}` : "",
   ].filter(Boolean).join(" · ");
+}
+
+function row(model) {
   const action = (label, run, className) => button(label, async () => {
     try {
       await run(model);
@@ -74,7 +78,7 @@ function row(model) {
   return element("div", { className: "button-row model-row" }, [
     element("div", {}, [
       element("strong", { textContent: model.model_id }),
-      element("div", { className: "small-muted", textContent: details }),
+      element("div", { className: "small-muted", textContent: details(model) }),
     ]),
     element("div", { className: "row-actions" }, [
       action("Export", exportModel, "btn-outline-custom"),
@@ -102,16 +106,57 @@ async function refresh() {
   } catch (error) { fail(error); }
 }
 
+// Loading keeps the file in this browser; a connected server gets it too.
+$("loadModel").addEventListener("click", () => $("libraryModelFile").click());
 $("libraryModelFile").addEventListener("change", async (event) => {
   const file = event.target.files[0];
-  if (!file) return;
-  try {
-    status("libraryStatus", `Importing ${file.name}…`);
-    const { model_id: name } = await upload(file);
-    changed(`Imported ${name}.`);
-  } catch (error) { fail(error); }
   event.target.value = "";
+  if (!file) return;
+  const say = (message, bad) => status("localModelStatus", message, bad);
+  try {
+    say(`Loading ${file.name}…`);
+    const name = await keepModel(file, (kept) => confirm(`Replace the model "${kept}" kept in this browser?`));
+    if (!name) return say("Kept the earlier one.");
+    say(`Loaded ${name}.`);
+    if (!connected()) return;
+    await upload(file);
+    changed(`Imported ${name}.`);
+  } catch (error) { say(error.message, true); }
 });
+
+function localRow(model) {
+  const action = (label, run, className) => button(label, async () => {
+    try {
+      await run();
+    } catch (error) { status("localModelStatus", error.message, true); }
+  }, className);
+  return element("div", { className: "button-row model-row" }, [
+    element("div", {}, [
+      element("strong", { textContent: model.model_id }),
+      element("div", { className: "small-muted", textContent: details(model) }),
+    ]),
+    element("div", { className: "row-actions" }, [
+      action("Export", () => save(model.file, `${model.model_id}.safetensors`), "btn-outline-custom"),
+      ...(connected() ? [action("Send to server", async () => {
+        await onServer(model.model_id, shown());
+        status("localModelStatus", `${model.model_id} is on the server.`);
+      })] : []),
+      action("Delete", async () => {
+        if (confirm(`Delete the model "${model.model_id}" from this browser?`)) await dropModel(model.model_id);
+      }, "btn-danger-quiet"),
+    ]),
+  ]);
+}
+
+async function showLocal() {
+  try {
+    const kept = await localModels();
+    $("localModelList").replaceChildren(...kept.map(localRow));
+    if (!kept.length) status("localModelStatus", "No models kept here yet.");
+  } catch (error) {
+    status("localModelStatus", `This browser cannot keep models: ${error.message}`, true);
+  }
+}
 
 // The published library: an index file that lists models and their parts.
 
@@ -208,6 +253,8 @@ async function loadPublished() {
   }
 }
 
+on("localmodelschanged", showLocal);
+for (const event of ["connected", "serverschanged"]) on(event, showLocal);
 on("connected", refresh);
 on("generationconnected", refresh);
 on("serverschanged", refresh);
@@ -219,6 +266,9 @@ on("trainerchange", () => {
   if (connected()) refresh();
 });
 on("viewshown", (view) => {
-  if (view === "models") loadPublished();
+  if (view === "models") {
+    loadPublished();
+    showLocal();
+  }
   if (view !== "settings" && connected()) refresh();
 });

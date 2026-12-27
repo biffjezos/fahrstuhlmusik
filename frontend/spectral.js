@@ -4,6 +4,7 @@ import { request } from "./http.js?v=dev";
 import { $, emit, on, status } from "./ui.js?v=dev";
 import { getSettings } from "./settings.js?v=dev";
 import { cardsMissing, chosen } from "./cards.js?v=dev";
+import { onServer } from "./local-models.js?v=dev";
 import { recordingFiles } from "./datasets.js?v=dev";
 
 // A long recording contributes at most this many frames, spread over its length.
@@ -58,6 +59,7 @@ $("train").addEventListener("click", async () => {
     const total = frames.length / bins;
     if (total < 2) throw new Error("The recordings are too short: at least two spectral frames are needed.");
     const { backend, cards: [card] } = chosen("train");
+    await onServer($("spectralModelId").value.trim(), "train");
     const session = await request("/training-sessions", { method: "POST", json: {
       model_id: $("spectralModelId").value.trim(),
       backend, card,

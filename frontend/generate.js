@@ -1,6 +1,7 @@
 // One panel generates with either trainer. A Transformer song is a job whose
 // segments play as they appear; the Spectral model returns one finished file.
 import { blobRequest, modelBlob, request, save } from "./http.js?v=dev";
+import * as kept from "./local-models.js?v=dev";
 import { $, fill, invalid, keepOnChange, on, status } from "./ui.js?v=dev";
 import { duration, gpuTiles, number, tiles } from "./metrics.js?v=dev";
 import { browserSong, webgpuUnavailable } from "./browser-song.js?v=dev";
@@ -41,6 +42,8 @@ let running = false;
 let spectralAudio = null;
 let spectralBusy = false;
 let models = [];
+// Those this browser keeps.
+let ownModels = [];
 // A song asked of the server and not answered yet.
 let starting = false;
 // Stops what is being made in this browser; `songName` is its file name.
@@ -84,7 +87,7 @@ function showLocation() {
 
 function showFit() {
   const modelId = $("generateModel").value;
-  const onServer = trainer() === "transformer" && !here() && modelId;
+  const onServer = trainer() === "transformer" && !here() && modelId && models.some((model) => model.model_id === modelId);
   warnFit("generateFit", "generate", onServer ? { model_id: modelId } : null);
 }
 
@@ -102,9 +105,10 @@ function showTrainer() {
 }
 
 function showModels() {
-  const own = models.filter((model) => model.type === trainer() && (trainer() === "transformer" || model.trained));
+  const listed = [...models, ...ownModels.filter((own) => !models.some((model) => model.model_id === own.model_id))];
+  const own = listed.filter((model) => model.type === trainer() && (trainer() === "transformer" || model.trained));
   const options = own.map((model) =>
-    new Option(`${model.model_id} · ${model.trained ? "trained" : "untrained"}`, model.model_id));
+    new Option(`${model.model_id} · ${model.trained ? "trained" : "untrained"}${model.file ? " · in this browser" : ""}`, model.model_id));
   // With several models the user picks one; a single one needs no picking.
   if (options.length > 1) options.unshift(new Option("Select a model", ""));
   fill($("generateModel"), options.length ? options : [new Option("Train a model first", "")]);
@@ -129,6 +133,12 @@ $("generateBackend").addEventListener("change", () => {
 on("trainerchange", showTrainer);
 async function loadModels() {
   try {
+    ownModels = await kept.localModels();
+  } catch {
+    // This browser keeps none; Libraries says why.
+    ownModels = [];
+  }
+  try {
     models = await api("/models");
   } catch {
     // Not connected: Settings says why.
@@ -138,7 +148,7 @@ async function loadModels() {
   await findSong();
 }
 
-for (const event of ["connected", "generationconnected", "serverschanged", "modelschanged"]) on(event, loadModels);
+for (const event of ["connected", "generationconnected", "serverschanged", "modelschanged", "localmodelschanged"]) on(event, loadModels);
 on("viewshown", (view) => {
   if (view === "generate") loadModels();
 });
@@ -269,6 +279,7 @@ async function generateSong(model, seconds, temperature) {
   try {
     await newSong();
     const seed = $("generateSeed").value.trim();
+    await kept.onServer(model, "generate");
     const { backend, cards: [card] } = chosen("generate");
     const started = await api("/models/transformer/generate", { method: "POST", json: {
       model_id: model, backend, card, seconds: continuous ? 0 : seconds, temperature, ...(seed ? { seed: Number(seed) } : {}),
@@ -285,12 +296,27 @@ async function generateSong(model, seconds, temperature) {
   }
 }
 
-// The model to make a song from here: the chosen file, or the server's.
+// The model to make a song from here: the one kept here, or the server's.
 async function localModel(model) {
-  const file = $("generateModelFile").files[0];
-  const bytes = await (file ?? await modelBlob(model, { server: "generate" })).arrayBuffer();
-  return { bytes, name: file ? file.name.replace(/\.safetensors$/i, "") : model };
+  const own = await kept.localModel(model);
+  const bytes = await (own?.file ?? await modelBlob(model, { server: "generate" })).arrayBuffer();
+  return { bytes, name: model };
 }
+
+// A file chosen here is loaded like any other and selected.
+$("generateModelFile").addEventListener("change", async (event) => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (!file) return;
+  try {
+    const name = await kept.keepModel(file, (known) => confirm(`Replace the model "${known}" kept in this browser?`));
+    if (!name) return;
+    await loadModels();
+    $("generateModel").value = name;
+  } catch (error) {
+    status(`${trainer()}GenerateStatus`, error.message, true);
+  }
+});
 
 async function generateHere(model, seconds, temperature) {
   continuous = false;
@@ -340,7 +366,8 @@ async function showFile(blob, seconds, began) {
   await $("player").play().catch(() => status("spectralGenerateStatus", "Audio is ready. Press play."));
 }
 
-function fromServer(model, seconds, temperature) {
+async function fromServer(model, seconds, temperature) {
+  await kept.onServer(model, "generate");
   const { backend, cards: [card] } = chosen("generate");
   return blobRequest("/generate", { server: "generate", method: "POST", json: { model_id: model, backend, card, seconds, temperature } });
 }
@@ -382,8 +409,7 @@ async function generateFile(model, seconds, temperature) {
 $("generate").addEventListener("click", () => {
   const name = trainer();
   const model = $("generateModel").value;
-  const ownFile = here() && $("generateModelFile").files.length;
-  if (!model && !ownFile) return status(`${name}GenerateStatus`, $("generateModel").length > 1 ? "Select a model." : "Train a model first.", true);
+  if (!model) return status(`${name}GenerateStatus`, $("generateModel").length > 1 ? "Select a model." : "Train a model first.", true);
   const fields = [$("generateSeconds"), $("generateTemperature")].filter((field) => !field.disabled);
   if (!fields.every((field) => field.checkValidity())) return status(`${name}GenerateStatus`, "Correct the marked values first.", true);
   const start = name === "spectral" ? generateFile : here() ? generateHere : generateSong;

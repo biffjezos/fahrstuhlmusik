@@ -5,49 +5,23 @@
 use crate::auth::SUBJECT;
 use crate::claims::{Claim, Lease};
 use anyhow::{anyhow, Context, Result};
+use fahrstuhlmusik_song::models::{self, Info};
 use hmmly_ml_audio::{
     artifact::{self, ModelInfo},
     config::GeneratorConfig,
-    spectral::SAMPLE_RATE as SPECTRAL_SAMPLE_RATE,
 };
 use hmmly_ml_server::scope;
 use hmmly_ml_session::{ArtifactId, ArtifactStore, ArtifactWriter, SessionError};
-use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::{
     collections::BTreeMap,
     io::{BufWriter, Read, Write},
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum ModelType {
-    Spectral,
-    Transformer,
-}
-
-/// What a model file says about itself.
-#[derive(Debug, Serialize)]
-pub(crate) struct Info {
-    pub(crate) model_id: String,
-    #[serde(rename = "type")]
-    pub(crate) model_type: ModelType,
-    pub(crate) parameter_count: u64,
-    pub(crate) trained: bool,
-    pub(crate) training: Value,
-}
-
 /// Largest model file that is stored or read.
 const MAX_MODEL_BYTES: u64 = 512 * 1024 * 1024;
 
-/// The one rule for model and job IDs, which become file names and artifact ids.
-pub(crate) fn safe_id(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 95
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-}
+pub(crate) use fahrstuhlmusik_song::models::safe_id;
 
 /// An artifact id of the server's one user. A job's files have a dot in their
 /// name, which no model name can hold.
@@ -200,39 +174,10 @@ fn checked(bytes: &[u8]) -> Result<ModelInfo> {
 
 /// Check a model file and describe it.
 pub(crate) fn inspect(bytes: &[u8]) -> Result<Info> {
-    let info = match checked(bytes)? {
-        ModelInfo::Transformer {
-            model_id,
-            config,
-            parameter_count,
-            trained,
-        } => Info {
-            model_id,
-            model_type: ModelType::Transformer,
-            parameter_count,
-            trained,
-            training: json!({
-                "sample_rate": config.sample_rate, "layers": config.layers,
-                "hidden_size": config.hidden_size,
-            }),
-        },
-        ModelInfo::Spectral {
-            model_id,
-            frames_learned,
-            parameter_count,
-            trained,
-            ..
-        } => Info {
-            model_id,
-            model_type: ModelType::Spectral,
-            parameter_count,
-            trained,
-            training: json!({"sample_rate": SPECTRAL_SAMPLE_RATE, "frames": frames_learned}),
-        },
-    };
-    // The name inside an uploaded file becomes its id.
-    model_id(&info.model_id)?;
-    Ok(info)
+    if bytes.len() as u64 > MAX_MODEL_BYTES {
+        return Err(anyhow!("The model file is too large."));
+    }
+    models::describe(bytes)
 }
 
 /// The name and configuration of a Transformer model file, checked completely.

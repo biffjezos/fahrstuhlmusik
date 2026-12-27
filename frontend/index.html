@@ -168,12 +168,17 @@
 <div class="button-row library-switch"><button type="button" class="btn-outline-custom" data-show-library="models">Models</button><button type="button" class="btn-outline-custom" data-show-library="recordings">Recordings</button></div>
 <div data-library="models">
 <div class="panel">
+<div class="panel-kicker">IN THIS BROWSER</div>
+<div class="button-row"><button id="loadModel" class="btn-primary-custom" type="button">Load a model file</button></div>
+<input type="file" id="libraryModelFile" accept=".safetensors" aria-label="Model file to load" hidden>
+<div id="localModelStatus" class="inline-status" role="status"></div>
+<div id="localModelList" class="model-list" aria-live="polite"></div>
+</div>
+<div class="panel mt-3">
 <div class="panel-kicker">ON THE SERVER</div>
 <div id="libraryServerChoice" hidden><label class="field-label" for="libraryServer">Server</label><select id="libraryServer" class="form-select dark-input"><option value="train">Training server</option><option value="generate">Generation server</option></select></div>
 <div id="libraryStatus" class="inline-status" role="status"></div>
 <div id="modelLibraryList" class="model-list" aria-live="polite"></div>
-<label class="field-label" for="libraryModelFile">Import a model file</label>
-<input type="file" id="libraryModelFile" class="form-control file-input" accept=".safetensors">
 </div>
 <div class="panel mt-3">
 <div class="panel-kicker">PUBLISHED MODELS</div>

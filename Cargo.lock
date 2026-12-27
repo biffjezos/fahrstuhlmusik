@@ -392,6 +392,7 @@ dependencies = [
  "hmmly-audio",
  "hmmly-ml-audio",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
