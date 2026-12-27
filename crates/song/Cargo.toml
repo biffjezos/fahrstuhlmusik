@@ -9,4 +9,4 @@ anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 hmmly-audio = { git = "https://github.com/biffjezos/hmmly-media", rev = "91360e297470375260df06b19c2e1c231ccfd1fb" }
-hmmly-ml-audio = { git = "https://github.com/biffjezos/hmmly-ml", rev = "9d95c426eae4393e134ecfded5a643681987b25e" }
+hmmly-ml-audio = { git = "https://github.com/biffjezos/hmmly-ml", rev = "79f722bc960947b5e6fed9f3401260a24aa1c94e" }

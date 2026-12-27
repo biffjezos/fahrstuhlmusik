@@ -25,7 +25,6 @@ use hmmly_compute_cuda::CudaRuntime;
 use hmmly_dataset::DatasetManifest;
 use hmmly_ml_audio::train::{self, CpuTrainer, Data, RunEnd, TrainEngine};
 use hmmly_ml_audio::{
-    artifact::MusicTransformer,
     config::{GeneratorConfig, Shape},
     memory,
 };
@@ -36,7 +35,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     fs,
-    io::Write,
     path::{Path as FsPath, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -50,7 +48,6 @@ static JOB_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/capabilities", get(capabilities_report))
-        .route("/models/transformer/initialize", post(initialize))
         .route("/models/transformer/fit", post(fit))
         .route("/models/transformer/train", post(start_training))
         .route(
@@ -86,16 +83,6 @@ async fn capabilities_report() -> Response {
             format!("{error:#}"),
         ),
     }
-}
-
-#[derive(Deserialize)]
-struct InitializeRequest {
-    model_id: String,
-    seed: u64,
-    shape: Shape,
-    /// What will train it, as the training request names it.
-    backend: Backend,
-    cards: Vec<u32>,
 }
 
 #[derive(Deserialize)]
@@ -167,76 +154,6 @@ async fn fit(State(s): State<AppState>, ApiJson(request): ApiJson<FitRequest>) -
         Err(error) => api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "FIT_TASK_FAILED",
-            format!("{error:#}"),
-        ),
-    }
-}
-
-async fn initialize(
-    State(s): State<AppState>,
-    ApiJson(request): ApiJson<InitializeRequest>,
-) -> Response {
-    let Ok(id) = model_store::model_id(&request.model_id) else {
-        return invalid_id();
-    };
-    let chosen = match compute::chosen(compute::offers(), request.backend, &request.cards) {
-        Ok(chosen) => chosen,
-        Err(message) => return compute::invalid(message),
-    };
-    let precision =
-        match compute::new_model_precision(compute::offers(), request.backend, &request.cards) {
-            Ok(precision) => precision,
-            Err(error) => return compute::invalid(format!("{error:#}")),
-        };
-    let config = GeneratorConfig::new(request.shape, precision);
-    let store = s.jobs.artifacts();
-    let lease = match Lease::acquire([Claim::Model(request.model_id.clone())]) {
-        Ok(lease) => lease,
-        Err(taken) => return claims::busy_response(taken),
-    };
-    match model_store::latest(store.as_ref(), &id) {
-        Ok(None) => {}
-        Ok(Some(_)) => {
-            return api_error(
-                StatusCode::CONFLICT,
-                "MODEL_EXISTS",
-                "A model with this name already exists. Delete it first or choose another name.",
-            )
-        }
-        Err(error) => {
-            return api_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "TRANSFORMER_INITIALIZATION_FAILED",
-                format!("{error:#}"),
-            )
-        }
-    }
-    let result = tokio::task::spawn_blocking(move || {
-        let _lease = lease;
-        let parameter_count = config.parameter_count()?;
-        capabilities::check_fits_all(&chosen, &config, Work::Train)?;
-        let mut bytes = Vec::new();
-        MusicTransformer::initialize(&request.model_id, config.clone(), request.seed)?
-            .save(&mut bytes)?;
-        model_store::put(store.as_ref(), &id, 1, |sink| Ok(sink.write_all(&bytes)?))?;
-        Ok::<_, anyhow::Error>(json!({
-            "model_id": request.model_id,
-            "config": config,
-            "parameter_count": parameter_count,
-            "artifact_bytes": bytes.len(),
-        }))
-    })
-    .await;
-    match result {
-        Ok(Ok(receipt)) => (StatusCode::CREATED, Json(receipt)).into_response(),
-        Ok(Err(error)) => api_error(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "TRANSFORMER_INITIALIZATION_FAILED",
-            format!("{error:#}"),
-        ),
-        Err(error) => api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "TRANSFORMER_INITIALIZATION_TASK_FAILED",
             format!("{error:#}"),
         ),
     }

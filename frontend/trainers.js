@@ -2,11 +2,32 @@
 // marks what belongs to it in the pages with data-trainer="<id>"; the app then
 // shows and saves only what the selected trainer has.
 window.Trainers = (() => {
+  // Each size of a Transformer and the Train field that holds it.
+  const shape = {
+    layers: "modelLayers",
+    hidden_size: "modelHidden",
+    attention_heads: "modelHeads",
+    feed_forward_size: "modelFeedForward",
+    context_frames: "modelContext",
+    chunk_frames: "modelChunk",
+    memory_tokens: "modelMemory",
+  };
   const list = [
-    { id: "transformer", name: "Transformer", settings: [] },
+    {
+      id: "transformer",
+      name: "Transformer",
+      settings: [],
+      shape,
+      // The Train fields that say which model this is and how large.
+      fields: ({ model_id, training }) => ({
+        transformerModelId: model_id,
+        ...Object.fromEntries(Object.entries(shape).map(([size, field]) => [field, training[size]])),
+      }),
+    },
     {
       id: "spectral",
       name: "Spectral model",
+      fields: ({ model_id, training }) => ({ spectralModelId: model_id, fftSize: training.fft_size }),
       settings: [
         { group: "Training", key: "batchSize", label: "Frames per training request", value: 128, min: 2, max: 50000, step: 1 },
         { group: "Training", key: "sampleRate", label: "Sample rate (Hz)", value: 22050, options: [22050] },

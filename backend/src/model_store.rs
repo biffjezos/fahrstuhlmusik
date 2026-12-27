@@ -228,7 +228,7 @@ pub(crate) enum Added {
 }
 
 /// Store the first version of the model `name`, as `write` writes it.
-fn create(
+pub(crate) fn create(
     store: &dyn ArtifactStore,
     name: &str,
     write: impl FnOnce(&mut BufWriter<Sink>) -> Result<()>,

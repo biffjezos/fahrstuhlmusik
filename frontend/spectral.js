@@ -4,7 +4,7 @@ import { request } from "./http.js?v=dev";
 import { $, emit, on, status } from "./ui.js?v=dev";
 import { getSettings } from "./settings.js?v=dev";
 import { cardsMissing, chosen } from "./cards.js?v=dev";
-import { onServer } from "./local-models.js?v=dev";
+import { onServer, saveModel } from "./local-models.js?v=dev";
 import { recordingFiles } from "./datasets.js?v=dev";
 
 // A long recording contributes at most this many frames, spread over its length.
@@ -43,9 +43,25 @@ async function prepare(files, settings) {
   }
 }
 
+const preprocessing = ({ sampleRate, fftSize }) => ({ sample_rate: sampleRate, fft_size: fftSize, hop_size: fftSize / 4 });
+
+// A file of the model before any training.
+$("createSpectralModel").addEventListener("click", async () => {
+  if (!$("spectralModelId").reportValidity()) return status("trainStatus", "Enter a model name.", true);
+  $("createSpectralModel").disabled = true;
+  try {
+    status("trainStatus", await saveModel($("spectralModelId").value.trim(), "spectral", () => ({ preprocessing: preprocessing(getSettings()) })));
+  } catch (error) {
+    status("trainStatus", error.message, true);
+  }
+  showButton();
+});
+
 $("train").addEventListener("click", async () => {
-  const files = await recordingFiles();
-  if (!files.length) return status("trainStatus", "Add recordings on the Recordings tab first.", true);
+  const { files, without } = await recordingFiles();
+  // Recordings loaded from a library hold tokens, which this model cannot use.
+  const leftOut = without ? ` ${without} recording(s) from a library have no audio here and were left out.` : "";
+  if (!files.length) return status("trainStatus", `Add recordings on the Recordings tab first.${leftOut}`, true);
   if (!$("spectralModelId").reportValidity()) return status("trainStatus", "Enter a model name.", true);
   const settings = getSettings();
   const bins = settings.fftSize / 2 + 1;
@@ -63,7 +79,7 @@ $("train").addEventListener("click", async () => {
     const session = await request("/training-sessions", { method: "POST", json: {
       model_id: $("spectralModelId").value.trim(),
       backend, card,
-      preprocessing: { sample_rate: settings.sampleRate, fft_size: settings.fftSize, hop_size: settings.fftSize / 4 },
+      preprocessing: preprocessing(settings),
     } });
     // Split evenly, so that no request is left with a single frame.
     const requests = Math.ceil(total / settings.batchSize);
@@ -83,7 +99,7 @@ $("train").addEventListener("click", async () => {
       version = result.version;
       $("progress").style.width = `${Math.round(sent / total * 100)}%`;
     }
-    status("trainStatus", `Training complete · ${sent} frames · ${rate()} frames/s · model version ${version}.`);
+    status("trainStatus", `Training complete · ${sent} frames · ${rate()} frames/s · model version ${version}.${leftOut}`);
     emit("modelschanged");
   } catch (error) {
     status("trainStatus", `Training failed after ${sent} frames: ${error.message}`, true);
@@ -94,6 +110,9 @@ $("train").addEventListener("click", async () => {
   }
 });
 
-const showButton = () => { $("train").disabled = training || cardsMissing("train"); };
+const showButton = () => {
+  $("train").disabled = training || cardsMissing("train");
+  $("createSpectralModel").disabled = training || cardsMissing("train");
+};
 on("cardschanged", showButton);
 showButton();

@@ -1,23 +1,28 @@
 //! Generation and tokenizing in the browser, on its CPU or through WebGPU, with
 //! the model and `EnCodec` code of `hmmly-ml`. The person names the backend; neither stands
 //! in for the other.
+use fahrstuhlmusik_song::models::NewModel;
 use fahrstuhlmusik_song::{
     render, spectral_wav, stereo, wav_bytes, Report, CODEC_URL, DEFAULT_TOP_K,
 };
-use hmmly_audio::pcm;
+use hmmly_audio::{encodec::Frame as Segment, pcm, Planar};
 use hmmly_compute::Role;
 use hmmly_compute_wgpu::WgpuDevice;
+use hmmly_ml_audio::config::Precision;
 use hmmly_ml_audio::{
     artifact,
     codec::{
-        EncodecDecoder, EncodecEncoder, SegmentDecoder, SegmentEncoder, Tokenization, INPUT_VERSION,
+        Assembly, EncodecDecoder, EncodecEncoder, SegmentDecoder, SegmentEncoder, Segmenter,
+        INPUT_VERSION,
     },
     generate::{CpuEngine, Engine, GenerateOptions},
     model::Frame,
     spectral::{self, Engine as _, Model},
 };
 use hmmly_ml_audio_wgpu::{SpectralEngine, WgpuEncodecDecoder, WgpuEncodecEncoder, WgpuEngine};
-use std::{ops::ControlFlow, sync::atomic::AtomicBool, time::Duration};
+use std::{
+    collections::VecDeque, io::Cursor, ops::ControlFlow, sync::atomic::AtomicBool, time::Duration,
+};
 use wasm_bindgen::prelude::*;
 
 fn error(cause: impl std::fmt::Display) -> JsError {
@@ -62,37 +67,101 @@ pub fn model_info(model: Vec<u8>) -> Result<String, JsError> {
     serde_json::to_string(&info).map_err(error)
 }
 
+/// The file of a new model, described as the server's initialize route takes
+/// it. `precision` is the number format of a Transformer's weights, which the
+/// user chooses when there is no server's device to ask.
+#[wasm_bindgen]
+pub fn new_model(name: &str, model: &str, precision: Option<String>) -> Result<Vec<u8>, JsError> {
+    let model: NewModel = serde_json::from_str(model).map_err(error)?;
+    let precision = match precision {
+        Some(precision) => serde_json::from_value(precision.into()).map_err(error)?,
+        None if matches!(model, NewModel::Spectral { .. }) => Precision::Float32,
+        None => return Err(error("Choose the precision of the new model.")),
+    };
+    fahrstuhlmusik_song::models::new_file(name, &model, precision).map_err(error)
+}
+
 /// How audio reaches the encoder; the server takes only tokens of its own.
 #[wasm_bindgen]
 pub fn input_version() -> String {
     INPUT_VERSION.to_owned()
 }
 
-/// Tokenize the audio of an upload file with `encoder`, a second at a time.
-async fn tokens(
-    encoder: impl SegmentEncoder,
-    pcm: &[u8],
-    progress: &js_sys::Function,
-) -> Result<Vec<u8>, JsError> {
-    let mut reader = pcm::Reader::new(pcm).map_err(error)?;
-    let mut run =
-        Tokenization::new(encoder, reader.sample_rate(), reader.channels()).map_err(error)?;
-    let mut told = |segments: usize| {
-        // A page that stops listening ends the work.
-        progress
-            .call1(&JsValue::NULL, &JsValue::from(segments as u32))
-            .is_ok()
-    };
-    while let Some(piece) = reader.next_chunk().map_err(error)? {
-        run.push(&piece, &mut told).await.map_err(error)?;
+/// A recording's upload file being cut into the segments the encoder takes,
+/// one a second, so that several workers can encode them at once.
+#[wasm_bindgen]
+pub struct Splitter {
+    reader: pcm::Reader<Cursor<Vec<u8>>>,
+    /// Until the file is through.
+    segmenter: Option<Segmenter>,
+    /// From then on.
+    assembly: Option<Assembly>,
+    ready: VecDeque<Segment>,
+}
+
+#[wasm_bindgen]
+impl Splitter {
+    #[wasm_bindgen(constructor)]
+    pub fn new(pcm: Vec<u8>) -> Result<Splitter, JsError> {
+        let reader = pcm::Reader::new(Cursor::new(pcm)).map_err(error)?;
+        let segmenter = Segmenter::new(reader.sample_rate(), reader.channels()).map_err(error)?;
+        Ok(Self {
+            reader,
+            segmenter: Some(segmenter),
+            assembly: None,
+            ready: VecDeque::new(),
+        })
     }
-    let mut file = Vec::new();
-    run.finish(told)
-        .await
-        .map_err(error)?
-        .write(&mut file)
-        .map_err(error)?;
-    Ok(file)
+
+    /// The next segment, its left and right samples; nothing after the last.
+    pub fn next_segment(&mut self) -> Result<Option<js_sys::Array>, JsError> {
+        while self.ready.is_empty() {
+            let Some(segmenter) = self.segmenter.as_mut() else {
+                break;
+            };
+            if let Some(piece) = self.reader.next_chunk().map_err(error)? {
+                self.ready.extend(segmenter.push(&piece).map_err(error)?);
+            } else if let Some(segmenter) = self.segmenter.take() {
+                let (rest, assembly) = segmenter.finish().map_err(error)?;
+                self.ready.extend(rest);
+                self.assembly = Some(assembly);
+            }
+        }
+        let Some(segment) = self.ready.pop_front() else {
+            return Ok(None);
+        };
+        (0..2)
+            .map(|channel| {
+                let samples = segment.samples.channel(channel);
+                let samples = samples.ok_or_else(|| error("A segment is not stereo."))?;
+                Ok(js_sys::Float32Array::from(samples))
+            })
+            .collect::<Result<js_sys::Array, _>>()
+            .map(Some)
+    }
+
+    /// The token file, from the ids of every segment in the order the segments
+    /// were handed out.
+    pub fn assemble(self, ids: Vec<js_sys::Uint16Array>) -> Result<Vec<u8>, JsError> {
+        let assembly = self
+            .assembly
+            .ok_or_else(|| error("The recording is not through."))?;
+        let codes = ids
+            .iter()
+            .map(|ids| {
+                (ids.to_vec().chunks_exact(Frame::default().len()))
+                    .map(|frame| Frame::try_from(frame).map_err(error))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut file = Vec::new();
+        assembly
+            .tokens(codes)
+            .map_err(error)?
+            .write(&mut file)
+            .map_err(error)?;
+        Ok(file)
+    }
 }
 
 /// The encoder on the chosen backend, its weights read and uploaded once for
@@ -129,18 +198,16 @@ impl Tokenizer {
         Ok(Self { encoder })
     }
 
-    /// The token file of a recording's upload file. `progress(segments)` is
-    /// called before each second of audio. The CPU does not yield while it
-    /// works, so run it in a worker.
-    pub async fn tokenize(
-        &self,
-        pcm: Vec<u8>,
-        progress: js_sys::Function,
-    ) -> Result<Vec<u8>, JsError> {
-        match &self.encoder {
-            Ready::Cpu(encoder) => tokens(&**encoder, &pcm, &progress).await,
-            Ready::Webgpu(encoder) => tokens(&**encoder, &pcm, &progress).await,
-        }
+    /// The ids of one of [`Splitter`]'s segments. The CPU does not yield while
+    /// it works, so run it in a worker.
+    pub async fn encode(&self, left: Vec<f32>, right: Vec<f32>) -> Result<Vec<u16>, JsError> {
+        let audio = Planar::from_channels(vec![left, right]).map_err(error)?;
+        let encoder: &dyn SegmentEncoder = match &self.encoder {
+            Ready::Cpu(encoder) => &**encoder,
+            Ready::Webgpu(encoder) => &**encoder,
+        };
+        let frames = encoder.encode_segment(&audio).await.map_err(error)?;
+        Ok(frames.concat())
     }
 }
 

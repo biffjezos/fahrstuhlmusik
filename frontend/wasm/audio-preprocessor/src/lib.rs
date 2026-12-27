@@ -5,6 +5,8 @@ use hmmly_dataset::{DatasetItem, FilenameKind};
 use sha2::{Digest as _, Sha256};
 use wasm_bindgen::prelude::*;
 
+mod library;
+
 fn error(error: impl std::fmt::Display) -> JsError {
     JsError::new(&error.to_string())
 }
