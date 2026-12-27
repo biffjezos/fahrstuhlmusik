@@ -28,14 +28,18 @@ async function transact(mode, work) {
 // Those the browser could not store: held until the page is closed.
 const unsaved = new Map();
 
+// A record kept as bytes, where the browser would not store the file, as a file.
+const opened = (record) => (record?.bytes ? { ...record, file: new Blob([record.bytes]) } : record);
+const put = (record) => transact("readwrite", (store) => store.put(record));
+
 // Each with what a server would list of it, and its `file`.
 export async function localModels() {
   const stored = await transact("readonly", (store) => store.getAll()).catch(() => []);
-  return [...unsaved.values(), ...stored.filter((model) => !unsaved.has(model.model_id))];
+  return [...unsaved.values(), ...stored.filter((model) => !unsaved.has(model.model_id)).map(opened)];
 }
 
 export const localModel = async (name) => unsaved.get(name)
-  ?? await transact("readonly", (store) => store.get(name)).catch(() => undefined);
+  ?? opened(await transact("readonly", (store) => store.get(name)).catch(() => undefined));
 
 // Keep a model file under the name it carries; one of that name is replaced
 // only if `replace` says so, else nothing is returned. `problem` says why the
@@ -46,11 +50,12 @@ export async function keepModel(file, replace) {
   const model = { ...info, file: new Blob([file]) };
   let problem;
   try {
-    await transact("readwrite", (store) => store.put(model));
+    // Some browsers fail to store a file and still store its bytes.
+    await put(model).catch(async () => put({ ...info, bytes: await file.arrayBuffer() }));
     unsaved.delete(info.model_id);
   } catch (error) {
     unsaved.set(info.model_id, model);
-    problem = error?.message || "no storage";
+    problem = [error?.name, error?.message].filter(Boolean).join(": ") || "no storage";
   }
   emit("localmodelschanged");
   return { name: info.model_id, problem };
