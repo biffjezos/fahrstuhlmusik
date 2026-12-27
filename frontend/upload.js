@@ -2,7 +2,7 @@
 // when the page is left, or by the page where there is none.
 //
 // `job` holds the server's address and token, the recordings ({ id, name, format,
-// blob, sha256; `format` names the audio that is sent) and, to go on with one that was broken off, its digest and upload
+// blob, sha256; `format` names the audio that is sent, `position` which of how many it is) and, to go on with one that was broken off, its digest and upload
 // ID. `halt.stopped()` ends the run, `halt.dropped(id)` leaves one recording out;
 // `tell` hears what happens: each recording ends with what the server read
 // from it (`facts`) or with why it did not take it (`failed`).
@@ -12,11 +12,10 @@ self.uploadRecordings = async (job, tell, halt) => {
   const checkStop = () => { if (halt.stopped()) throw new Error("Stopped."); };
   // What is wrong with one file does not stop the others.
   const ofTheFile = new Set([400, 413, 422]);
-  for (const [index, { id, name, format, blob, sha256 }] of job.recordings.entries()) {
+  for (const { id, name, position, format, blob, sha256 } of job.recordings) {
     checkStop();
     if (halt.dropped(id)) continue;
     const audio = `/audio/${sha256}/uploads`;
-    const position = `${index + 1} of ${job.recordings.length}: ${name}`;
     const sendFile = async () => {
       // A session the server no longer knows is replaced by a new one.
       let session = job.resume?.sha256 === sha256
