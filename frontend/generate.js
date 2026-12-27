@@ -60,7 +60,10 @@ function buttons() {
   $("generate").disabled = busy || unchosen;
   $("generateStop").disabled = !(transformer ? running : spectralBusy && stopHere);
   $("generateSave").disabled = transformer ? !segments.length : !spectralAudio;
-  $("generateKeep").disabled = $("generateSave").disabled;
+  // A file has its own player; a song made in pieces is played from here.
+  $("generatePlay").hidden = !transformer;
+  $("generatePlay").disabled = !segments.length;
+  $("generatePlay").textContent = audio?.state === "running" ? "Pause" : "Play";
 }
 
 // Length and temperature are kept per trainer.
@@ -143,10 +146,35 @@ async function play(blob) {
   playAt += buffer.duration;
 }
 
+// Music goes into the library by itself, a long song also while it is made, so
+// that a reload does not lose it. One save after the other, so that a part
+// never replaces the whole.
+let saving = Promise.resolve(true);
+const SAVE_EVERY = 10;
+
+// Whether it was kept; `name` is that of the trainer whose panel says why not.
+function keep(title, made, name = "transformer") {
+  saving = saving.then(async () => {
+    try {
+      await keepSong(`${title}.wav`, await made());
+      return true;
+    } catch (error) {
+      status(`${name}GenerateStatus`, `Could not save the music to the library: ${error.message}. Use Save audio.`, true);
+      return false;
+    }
+  });
+  return saving;
+}
+
+const keepSoFar = () => {
+  const parts = [...segments];
+  return keep(songName, () => song(parts));
+};
+
 // One WAV file from the segments' samples, under the first segment's header.
-async function song() {
-  const header = new Uint8Array(await segments[0].slice(0, HEADER_BYTES).arrayBuffer());
-  const data = segments.map((segment) => segment.slice(HEADER_BYTES));
+async function song(parts = [...segments]) {
+  const header = new Uint8Array(await parts[0].slice(0, HEADER_BYTES).arrayBuffer());
+  const data = parts.map((segment) => segment.slice(HEADER_BYTES));
   const bytes = data.reduce((sum, part) => sum + part.size, 0);
   const view = new DataView(header.buffer);
   view.setUint32(4, HEADER_BYTES - 8 + bytes, true);
@@ -183,8 +211,13 @@ async function newSong() {
   buttons();
   $("transformerGenerateMetrics").replaceChildren();
   await audio?.close();
-  // Opened on the click, so that the browser allows sound.
+  newAudio();
+}
+
+// Silent until Play: the pieces are lined up as they come.
+function newAudio() {
   audio = new AudioContext({ sampleRate: 48000 });
+  audio.suspend();
   playAt = 0;
 }
 
@@ -200,6 +233,7 @@ async function follow(id) {
       segments.push(blob);
       if (continuous && segments.length > KEPT_SEGMENTS) segments.shift();
       buttons();
+      if (fetched % SAVE_EVERY === 0 && localStorage.getItem("keptSong") !== id) keepSoFar();
       await play(blob);
     }
     const load = report.state === "running" ? await gpuTiles("generate", report.backend === "cuda" ? [report.card] : []) : [];
@@ -215,6 +249,8 @@ async function follow(id) {
     status("transformerGenerateStatus", failed ? `Generation failed: ${report.error}`
       : report.state === "interrupted" ? "The server restarted during generation."
         : `${report.state === "cancelled" ? "Stopped" : "Done"}: ${made}. Seed ${report.seed}.`, failed);
+    // Once: a song deleted from the library stays deleted after a reload.
+    if (segments.length && localStorage.getItem("keptSong") !== id && await keepSoFar()) localStorage.setItem("keptSong", id);
     finished();
   } catch (error) {
     status("transformerGenerateStatus", `${error.message} Retrying…`, true);
@@ -241,14 +277,6 @@ async function findSong() {
   // A continuous song keeps only what was not yet heard.
   fetched = continuous ? Math.max(0, report.segments - LEAD_SECONDS) : 0;
   buttons();
-  // A browser plays nothing until the page is clicked; a click on Stop is not
-  // a wish to hear it.
-  const hear = (event) => {
-    if (event.target === $("generateStop")) return;
-    document.removeEventListener("click", hear);
-    if (audio.state === "suspended") audio.resume();
-  };
-  document.addEventListener("click", hear);
   await follow(job);
 }
 
@@ -285,6 +313,7 @@ async function localModel(model) {
 }
 
 // A file chosen here is loaded like any other and selected.
+$("chooseModelFile").addEventListener("click", () => $("generateModelFile").click());
 $("generateModelFile").addEventListener("change", async (event) => {
   const file = event.target.files[0];
   event.target.value = "";
@@ -318,12 +347,14 @@ async function generateHere(model, seconds, temperature) {
       showReport(report);
       status("transformerGenerateStatus", `Generating here… ${duration(report.seconds)} ready. Seed ${seed}.`);
       buttons();
+      if (segments.length % SAVE_EVERY === 0) keepSoFar();
       playing = playing.then(() => play(wav)).catch((error) => status("transformerGenerateStatus", `Could not play: ${error.message}`, true));
     }, (error, stopped) => {
       stopHere = null;
       showReport({ ...report, state: error ? "failed" : stopped ? "cancelled" : "completed" });
       status("transformerGenerateStatus", error ? `Generation failed: ${error}`
         : `${stopped ? "Stopped" : "Done"}: ${duration(report.seconds)}. Seed ${seed}.`, !!error);
+      if (segments.length) keepSoFar();
       finished();
     });
     buttons();
@@ -333,7 +364,7 @@ async function generateHere(model, seconds, temperature) {
   }
 }
 
-async function showFile(blob, seconds, began) {
+function showFile(blob, seconds, began) {
   spectralAudio = blob;
   const took = (performance.now() - began) / 1000;
   URL.revokeObjectURL($("player").src);
@@ -344,8 +375,7 @@ async function showFile(blob, seconds, began) {
     ["SPEED", `${number(seconds / Math.max(took, 0.001), 1)} × real time`],
   ]);
   status("spectralGenerateStatus", "Audio is ready.");
-  // The browser may refuse to play by itself; the player stays usable.
-  await $("player").play().catch(() => status("spectralGenerateStatus", "Audio is ready. Press play."));
+  keep(`spectral-${new Date().toISOString().slice(0, 19).replaceAll(":", "-")}`, () => blob, "spectral");
 }
 
 async function fromServer(model, seconds, temperature) {
@@ -378,7 +408,7 @@ async function generateFile(model, seconds, temperature) {
   try {
     const began = performance.now();
     const blob = await (here() ? fromHere : fromServer)(model, seconds, temperature);
-    if (blob) await showFile(blob, seconds, began);
+    if (blob) showFile(blob, seconds, began);
     else status("spectralGenerateStatus", "Stopped.");
   } catch (error) {
     status("spectralGenerateStatus", `Generation failed: ${error.message}`, true);
@@ -399,9 +429,27 @@ $("generate").addEventListener("click", () => {
   return start(model, Number($("generateSeconds").value), Number($("generateTemperature").value));
 });
 
+$("generatePlay").addEventListener("click", async () => {
+  try {
+    // A finished song that was heard to its end starts over.
+    if (!running && audio.currentTime >= playAt) {
+      await audio.close();
+      newAudio();
+      for (const segment of segments) await play(segment);
+    }
+    await (audio.state === "running" ? audio.suspend() : audio.resume());
+  } catch (error) {
+    status("transformerGenerateStatus", `Could not play: ${error.message}`, true);
+  }
+  buttons();
+});
+
 $("generateStop").addEventListener("click", async () => {
   try {
-    if (trainer() === "transformer") await audio?.suspend();
+    if (trainer() === "transformer") {
+      await audio?.suspend();
+      buttons();
+    }
     if (stopHere) return stopHere();
     await api(`/models/transformer/generation-jobs/${job}`, { method: "POST" });
   } catch (error) {
@@ -416,18 +464,6 @@ $("generateSave").addEventListener("click", async () => {
     else save(spectralAudio, "spectral.wav");
   } catch (error) {
     status(`${name}GenerateStatus`, `Could not save the audio: ${error.message}`, true);
-  }
-});
-
-$("generateKeep").addEventListener("click", async () => {
-  const name = trainer();
-  const say = (message, bad) => status(`${name}GenerateStatus`, message, bad);
-  try {
-    const title = name === "transformer" ? `${songName}` : `spectral-${new Date().toISOString().slice(0, 19).replaceAll(":", "-")}`;
-    await keepSong(`${title}.wav`, name === "transformer" ? await song() : spectralAudio);
-    say("Kept under Libraries → Generated Music.");
-  } catch (error) {
-    say(`Could not keep the audio: ${error.message}`, true);
   }
 });
 

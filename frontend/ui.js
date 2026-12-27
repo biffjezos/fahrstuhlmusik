@@ -44,7 +44,20 @@ export function notify(message) {
 const storageKey = (field) => `field.${field.id}`;
 
 // Show why a value was not accepted, next to its field.
-export function invalid(field, message) {
+// The browser words its own messages in its own language; this page is English.
+function inEnglish(field) {
+  const wrong = field.validity;
+  if (wrong.valueMissing) return "Enter a value.";
+  if (wrong.patternMismatch) return "Use only letters, digits, - and _ (no spaces).";
+  if (wrong.rangeUnderflow) return `Enter at least ${field.min}.`;
+  if (wrong.rangeOverflow) return `Enter at most ${field.max}.`;
+  if (wrong.stepMismatch) return `Enter a step of ${field.step}.`;
+  if (wrong.typeMismatch) return "Enter a full address.";
+  return "Enter a valid value.";
+}
+
+export function invalid(field, text) {
+  const message = text && text === field.validationMessage ? inEnglish(field) : text;
   field.classList.toggle("is-invalid", !!message);
   const next = field.nextElementSibling;
   const note = next?.classList.contains("field-error") ? next : null;

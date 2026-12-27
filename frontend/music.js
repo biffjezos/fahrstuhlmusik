@@ -24,7 +24,10 @@ async function transact(mode, work) {
 }
 
 export async function keepSong(name, blob) {
-  await transact("readwrite", (store) => store.put({ name, blob, added: Date.now() }));
+  const record = { name, added: Date.now() };
+  const put = (more) => transact("readwrite", (store) => store.put({ ...record, ...more }));
+  // Some browsers fail to store a file and still store its bytes.
+  await put({ blob }).catch(async () => put({ bytes: await blob.arrayBuffer(), type: blob.type }));
   await showLocal();
 }
 
@@ -70,6 +73,7 @@ async function showLocal() {
     return [];
   });
   songs.sort((a, b) => b.added - a.added);
+  for (const song of songs) song.blob ||= new Blob([song.bytes], { type: song.type });
   $("localSongs").replaceChildren(...songs.map(({ name, blob }) => row(name, blob.size, [
     button("Play", () => play($("musicPlayer"), blob)),
     button("Copy to Generate", () => copyToGenerate(name, blob)),
