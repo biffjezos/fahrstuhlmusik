@@ -82,7 +82,7 @@
 </section>
 
 <section data-view="train" data-title="Train" class="section-block">
-<div class="section-heading"><p>Name the model and press Train.</p></div>
+<div class="section-heading"><p>Name the model and press Train. <a class="text-link" href="#models">New models are made in Libraries ↗</a></p></div>
 <p class="panel-description"><span id="trainRecordings">No recordings yet.</span> <a class="text-link" href="#recordings">Recordings ↗</a></p>
 <div class="panel" data-trainer="transformer">
 <div class="form-grid">
@@ -90,23 +90,6 @@
 <div><label class="field-label" for="transformerLearningRate">Learning rate</label><input id="transformerLearningRate" class="form-control dark-input" required type="number" min="0.0000001" max="0.01" step="any" value="0.0001" data-save></div>
 <div><label class="field-label" for="downloadEvery">Download every Nth checkpoint (0 = off)</label><input id="downloadEvery" class="form-control dark-input" required type="number" min="0" max="1000" value="0" data-save></div>
 </div>
-<p class="panel-description">Size of a new model. An existing model keeps its own.</p>
-<div class="form-grid">
-<div><label class="field-label" for="modelLayers">Layers</label><input id="modelLayers" class="form-control dark-input" required type="number" min="1" step="1" data-save></div>
-<div><label class="field-label" for="modelHidden">Hidden size</label><input id="modelHidden" class="form-control dark-input" required type="number" min="1" step="1" data-save></div>
-<div><label class="field-label" for="modelHeads">Attention heads</label><input id="modelHeads" class="form-control dark-input" required type="number" min="1" step="1" data-save></div>
-<div><label class="field-label" for="modelFeedForward">Feed-forward size</label><input id="modelFeedForward" class="form-control dark-input" required type="number" min="1" step="1" data-save></div>
-<div><label class="field-label" for="modelContext">Context (frames, 150 per second)</label><input id="modelContext" class="form-control dark-input" required type="number" min="1" step="1" data-save></div>
-<div><label class="field-label" for="modelChunk">Chunk (frames)</label><input id="modelChunk" class="form-control dark-input" required type="number" min="1" step="1" data-save></div>
-<div><label class="field-label" for="modelMemory">Memory tokens</label><input id="modelMemory" class="form-control dark-input" required type="number" min="1" step="1" data-save></div>
-</div>
-<p id="precisionNote" class="panel-description"></p>
-<details class="advanced">
-<summary>Advanced</summary>
-<div class="form-grid">
-<div><label class="field-label" for="transformerSeed">Random seed for a new model</label><input id="transformerSeed" class="form-control dark-input" required type="number" min="0" value="42" data-save></div>
-</div>
-</details>
 </div>
 <div class="panel" data-trainer="spectral">
 <label class="field-label" for="spectralModelId">Model name (an existing model is trained further)</label>
@@ -123,7 +106,6 @@
 <p id="machineStatus" class="panel-description"></p>
 <div class="button-row">
 <button id="startTraining" class="btn-primary-custom" type="button">Train ↗</button>
-<button id="createModel" class="btn-outline-custom" type="button">Create model and save to file</button>
 <button id="cancelTraining" class="btn-danger-quiet" type="button" hidden>Stop training</button>
 <button id="resumeTraining" class="btn-outline-custom" type="button" hidden>Resume training</button>
 <button id="downloadModel" class="btn-outline-custom" type="button" hidden>Download trained model</button>
@@ -171,9 +153,31 @@
 <div class="button-row library-switch"><button type="button" class="btn-outline-custom" data-show-library="models">Models</button><button type="button" class="btn-outline-custom" data-show-library="recordings">Recordings</button></div>
 <div data-library="models">
 <div class="panel">
-<div class="panel-kicker">IN THIS BROWSER</div>
-<div class="button-row"><button id="loadModel" class="btn-primary-custom" type="button">Load a model file</button></div>
+<div class="panel-kicker">NEW MODEL</div>
+<label class="field-label" for="newModelName">Model name</label><input type="text" id="newModelName" class="form-control dark-input" maxlength="95" pattern="[A-Za-z0-9_\-]{1,95}" required>
+<div data-trainer="transformer">
+<div class="form-grid">
+<div><label class="field-label" for="modelLayers">Layers</label><input id="modelLayers" class="form-control dark-input" required type="number" min="1" step="1" value="4" data-save></div>
+<div><label class="field-label" for="modelHidden">Hidden size</label><input id="modelHidden" class="form-control dark-input" required type="number" min="1" step="1" value="256" data-save></div>
+<div><label class="field-label" for="modelHeads">Attention heads</label><input id="modelHeads" class="form-control dark-input" required type="number" min="1" step="1" value="4" data-save></div>
+<div><label class="field-label" for="modelFeedForward">Feed-forward size</label><input id="modelFeedForward" class="form-control dark-input" required type="number" min="1" step="1" value="1024" data-save></div>
+<div><label class="field-label" for="modelContext">Context (frames, 150 per second)</label><input id="modelContext" class="form-control dark-input" required type="number" min="1" step="1" value="900" data-save></div>
+<div><label class="field-label" for="modelChunk">Chunk (frames)</label><input id="modelChunk" class="form-control dark-input" required type="number" min="1" step="1" value="300" data-save></div>
+<div><label class="field-label" for="modelMemory">Memory tokens</label><input id="modelMemory" class="form-control dark-input" required type="number" min="1" step="1" value="32" data-save></div>
+</div>
+<details class="advanced">
+<summary>Advanced</summary>
+<div class="form-grid">
+<div><label class="field-label" for="transformerSeed">Random seed for a new model</label><input id="transformerSeed" class="form-control dark-input" required type="number" min="0" value="42" data-save></div>
+</div>
+</details>
+</div>
+<div class="button-row"><button id="newModel" class="btn-primary-custom" type="button">New model</button><button id="loadModel" class="btn-outline-custom" type="button">Load from file</button></div>
 <input type="file" id="libraryModelFile" accept=".safetensors" aria-label="Model file to load" hidden>
+<div id="newModelStatus" class="inline-status" role="status"></div>
+</div>
+<div class="panel mt-3">
+<div class="panel-kicker">IN THIS BROWSER</div>
 <div id="localModelStatus" class="inline-status" role="status"></div>
 <div id="localModelList" class="model-list" aria-live="polite"></div>
 </div>

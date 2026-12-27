@@ -77,6 +77,24 @@ export function choiceMissing(step) {
   return listed.has(where(step)) && !chosen(step);
 }
 
+// The fastest a server offers: CUDA, else Vulkan, else its CPU, on the card
+// with the most memory. Null while the server has not said what it has.
+export function fastest(server) {
+  for (const id of ["cuda", "vulkan", "cpu"]) {
+    const found = listed.get(server)?.find((backend) => backend.backend === id);
+    const [card] = (found?.cards || []).filter((entry) => entry.usable)
+      .sort((a, b) => (b.memory_total_bytes || 0) - (a.memory_total_bytes || 0));
+    if (card) return { backend: id, cards: [card.card] };
+  }
+  return null;
+}
+
+// The format of a model made in this browser with no backend chosen.
+export async function browserPrecision() {
+  here ||= await detect();
+  return here.precisions.webgpu || here.precisions.cpu;
+}
+
 // The format a new Transformer model is made in where `step` computes, as that
 // machine's library says; "" while that is not chosen.
 export async function newModelPrecision(step) {
@@ -201,7 +219,7 @@ function draw(host) {
   // For recordings every way there is stands in this list, so that none of them
   // has to be looked for.
   const offers = (text) => (step === "process" ? ` · ${text}` : "");
-  const here_ = step === "train" ? "This browser (new model files only)" : "This browser";
+  const here_ = step === "train" ? "This browser (cannot train)" : "This browser";
   const machines = [
     { id: BROWSER, name: here_ + offers(frames(step) ? "CPU" : "CPU or WebGPU") },
     ...list().map((server) => ({ id: server.id, name: nameOf(server) + offers("original files or decoded audio") })),

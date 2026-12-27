@@ -53,7 +53,7 @@ On the Recordings tab choose where to process, add recordings and press **Proces
 
 ## Model size
 
-Both model types train as a job (`POST /models/train`) with status, stop and resume; the model decides which step loop runs. **Train** shows a new or existing Transformer's parameter count and estimated memory to train and to generate once a backend is chosen. **Create model and save to file** creates the untrained model and downloads it.
+Both model types train as a job (`POST /models/train`) with status, stop and resume; the model decides which step loop runs. **Train** shows a new or existing Transformer's parameter count and estimated memory to train and to generate once a backend is chosen. **Libraries → Models → New model** creates an untrained model without training it, on the listed server with the fastest backend it has, else in this browser.
 
 ## Transformer generation
 

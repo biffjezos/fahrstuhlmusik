@@ -28,11 +28,11 @@ Do not use your Vast.ai account API key as `API_TOKEN`.
 
 1. On **Train**, select multiple MP3, M4A, WAV, FLAC, OGG, MP4 or M4V files.
 2. The browser reads them at once. For MP4/M4V only the audio track is used; the video is not uploaded. If a file cannot be decoded the app says so; remove it, or use a browser that supports its format.
-3. Name the model and, for a new one, enter its size: layers, hidden size, attention heads, feed-forward size, context and chunk in frames (150 per second), and memory tokens. No size is built in. The server refuses a model that does not fit its GPU; the memory figures are estimates. For comparison, 4 layers, hidden size 256, 4 heads, feed-forward 1024, context 900, chunk 300 and 32 memory tokens is about 30 MB; 12, 768, 12, 3072, 4500, 300 and 256 is about 500 MB.
+3. Under **Libraries → Models**, name a new model and set its size: layers, hidden size, attention heads, feed-forward size, context and chunk in frames (150 per second), and memory tokens. The fields start at the smaller example below. Press **New model**, then enter its name on **Train**. The server refuses a model that does not fit its GPU; the memory figures are estimates. For comparison, 4 layers, hidden size 256, 4 heads, feed-forward 1024, context 900, chunk 300 and 32 memory tokens is about 30 MB; 12, 768, 12, 3072, 4500, 300 and 256 is about 500 MB.
 4. Set epochs, learning rate and **save a checkpoint every N steps**.
 5. Confirm that you have permission to use every recording for model training.
 
-Under **Advanced** you can edit the dataset manifest (provenance, rights, artist IDs, splits), set the seed and delete the dataset. Under **Model Library** every model, of any type, can be exported, copied and deleted, and a `.safetensors` model file can be imported. Filenames in the form `Artist - Track.ext` are read for the artist. The dataset needs at least three independent artist or audio groups.
+Under **Advanced** you can edit the dataset manifest (provenance, rights, artist IDs, splits) and delete the dataset. Under **Libraries → Models** every model, of any type, can be exported, copied and deleted, and a `.safetensors` model file can be imported. Filenames in the form `Artist - Track.ext` are read for the artist. The dataset needs at least three independent artist or audio groups.
 
 ## 4. Train
 

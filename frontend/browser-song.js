@@ -1,7 +1,7 @@
 // Generation and tokenizing in this browser, each in a worker of its own.
 
 const spawn = () => new Worker("./generate-worker.js?v=dev", { type: "module" });
-const failed = (event) => event.message || "the browser could not start the generator";
+const failed = (event) => event.message || "the browser could not run its model code (too little memory for the file is one cause)";
 
 // What this browser can do: why WebGPU cannot be used (null if it can), the
 // input version of the tokens it makes (null if it cannot tell) and the format
