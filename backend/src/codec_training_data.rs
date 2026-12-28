@@ -78,7 +78,6 @@ pub struct PrepareRequest {
     pub chunk_frames: usize,
 }
 
-
 pub fn prepare(
     root: &Path,
     manifest: &hmmly_dataset::DatasetManifest,
@@ -199,8 +198,7 @@ pub fn prepare(
     for split in ["train", "validation", "test"] {
         for example in examples.iter().filter(|e| e.split == split) {
             serde_json::to_writer(&mut writer, example)?;
-            writer.write_all(b"
-")?;
+            writer.write_all(b"\n")?;
         }
     }
     writer.flush()?;
