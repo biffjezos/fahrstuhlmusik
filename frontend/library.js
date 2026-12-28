@@ -95,6 +95,9 @@ function details(model) {
     training.sample_rate ? `${training.sample_rate} Hz` : "",
     training.layers ? `${training.layers} layers` : "",
     training.hidden_size ? `width ${training.hidden_size}` : "",
+    training.chunk_frames ? `${training.chunk_frames}-frame chunks` : "",
+    training.context_frames ? `${training.context_frames}-frame context` : "",
+    training.chunk_frames && training.code_frame_rate ? `${(training.chunk_frames / training.code_frame_rate).toFixed(1)} s per chunk` : "",
     fileSize(model.file?.size ?? model.file_bytes),
   ].filter(Boolean).join(" · ");
 }
