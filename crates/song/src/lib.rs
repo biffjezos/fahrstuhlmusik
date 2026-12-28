@@ -170,7 +170,12 @@ mod tests {
     #[test]
     fn speed_leaves_the_waiting_out() {
         let second = Duration::from_secs(1);
-        let report = Report::new(CODEC_FRAME_RATE as usize, u64::from(SAMPLE_RATE), 3 * second, second);
+        let report = Report::new(
+            CODEC_FRAME_RATE as usize,
+            u64::from(SAMPLE_RATE),
+            3 * second,
+            second,
+        );
         assert_eq!(report.seconds, 1.0);
         assert_eq!(report.tokens_per_second, Some(300.0));
         assert_eq!(report.realtime_factor, Some(0.5));
