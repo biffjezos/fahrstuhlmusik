@@ -14,10 +14,10 @@ Use a causal decoder-only frame Transformer with a shared temporal trunk and fou
 - **Temporal trunk:** pre-normalized Transformer blocks using RMSNorm, rotary positional embeddings, causal multi-head self-attention, and SwiGLU feed-forward layers.
 - **Output:** four independent 1,024-way categorical heads predict the next frame's codebook indices. Training uses teacher-forced next-frame targets and the mean cross-entropy over codebooks.
 - **Conditioning:** project global track metadata (genre, mood, key, tempo, instrumentation, and user prompt/controls when available) into the frame hidden stream. Time-aligned section controls may vary across chunks. Conditioning vocabularies and alignment are part of Milestone 1, Task 3.
-- **Long-form generation:** generate in 300-frame (2-second) chunks. Each chunk attends to a rolling 4,500-frame (30-second) acoustic context plus 256 recurrent memory tokens. A learned memory-update block compresses chunk information into the memory state at chunk boundaries so the model can retain arrangement context beyond the local acoustic window. The same state is carried across the complete track.
+- **Long-form generation:** generate in `config.chunk_frames` chunks (duration = `chunk_frames / 150` seconds for the current codec). Each chunk attends to a rolling 4,500-frame (30-second) acoustic context plus 256 recurrent memory tokens. A learned memory-update block compresses chunk information into the memory state at chunk boundaries so the model can retain arrangement context beyond the local acoustic window. The same state is carried across the complete track.
 - **Sampling:** sample each codebook head at each frame using configurable temperature/top-k/top-p controls; decode the resulting ordered frame stream through the exact EnCodec codec/version recorded in the artifact.
 
-The recurrent memory state is model state, not a second codec or an independent audio token stream. Training examples preserve song order and 300-frame chunk boundaries, define BOS/EOS sentinels, next-frame labels, loss/attention masks, padding ID, and conditioning alignment. The terminal EOS sentinel is masked from the 1,024-way codebook loss. No latent memory targets are fabricated: the PyTorch training worker computes audio-conditioned memory updates and carries detached memory state across consecutive chunks. The worker is experimental; CUDA loss-reduction, restart recovery, and inference/codec decoding remain unverified or unimplemented.
+The recurrent memory state is model state, not a second codec or an independent audio token stream. Training examples preserve song order and model-configured chunk boundaries, define BOS/EOS sentinels, next-frame labels, loss/attention masks, padding ID, and conditioning alignment. The terminal EOS sentinel is masked from the 1,024-way codebook loss. No latent memory targets are fabricated: the PyTorch training worker computes audio-conditioned memory updates and carries detached memory state across consecutive chunks. The worker is experimental; CUDA loss-reduction, restart recovery, and inference/codec decoding remain unverified or unimplemented.
 
 ## Reference configuration
 
@@ -64,3 +64,6 @@ The Rust contract is `hmmly-ml`'s `GeneratorConfig` (`hmmly-ml-audio`, `config`)
 - Autoregressive sampling, EnCodec decoding integration, and generated-audio validation.
 
 These remain subsequent Milestone 1 tasks (primarily Tasks 3–5) and Milestone 2, Task 6. Do not describe Transformer as trainable or generative until those paths exist and pass lifecycle tests.
+
+
+Training and generation use the model artifact's `chunk_frames`; the codec itself remains at 150 frames per second. The UI reports duration and sequence/memory estimates from the model's actual configuration.
