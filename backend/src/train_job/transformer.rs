@@ -20,10 +20,9 @@ use serde_json::{json, Value};
 pub(super) fn check(weights: &[u8], chosen: &[crate::compute::Card]) -> Result<()> {
     let config = model_store::transformer(weights)?.1;
     // Examples are whole chunks with their start token.
-    let chunk = hmmly_codec_tokens::FRAMES_PER_CHUNK as u64;
-    if (config.chunk_frames as u64) < chunk || config.context_frames as u64 <= chunk {
+    if config.chunk_frames == 0 || config.context_frames <= config.chunk_frames {
         return Err(anyhow!(
-            "Training needs chunk_frames of at least {chunk} and more context_frames than that."
+            "Training needs a positive chunk_frames value and context_frames larger than the chunk."
         ));
     }
     capabilities::check_fits_all(chosen, &config, Work::Train)
@@ -40,7 +39,13 @@ impl TrainingJob {
             );
             !self.run.cancelled()
         })?;
-        let request = codec_training_data::PrepareRequest { items };
+        let weights = model_store::read(self.store.as_ref(), &self.model_id)?
+            .context("The model is no longer stored.")?;
+        let (_, config) = model_store::transformer(&weights)?;
+        let request = codec_training_data::PrepareRequest {
+            items,
+            chunk_frames: config.chunk_frames,
+        };
         Ok(codec_training_data::prepare(&self.root, &self.manifest, request)?.examples)
     }
 
