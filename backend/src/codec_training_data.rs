@@ -3,7 +3,7 @@
 use crate::digest;
 use anyhow::{anyhow, Context, Result};
 use fahrstuhlmusik_song::training::{special_tokens, PAD};
-use hmmly_codec_tokens::{chunks, Frame, TokenFile};
+use hmmly_codec_tokens::{Chunk, Frame, SpecialTokens, TokenFile, CODEBOOKS};
 use hmmly_dataset::conditioning;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -74,6 +74,78 @@ pub struct TokenizedItemRef {
 #[derive(Debug)]
 pub struct PrepareRequest {
     pub items: Vec<TokenizedItemRef>,
+    /// Number of codec frames in each model training example.
+    pub chunk_frames: usize,
+}
+
+
+/// Cut a tokenized recording at the model's chunk length. Codec segments remain
+/// untouched: a training chunk may span any number of them.
+fn chunks_with_size(file: &TokenFile, tokens: SpecialTokens, chunk_frames: usize) -> Result<Vec<Chunk>> {
+    if chunk_frames == 0 {
+        return Err(anyhow!("chunk_frames must be at least one."));
+    }
+    let SpecialTokens { bos, eos, pad, vocabulary_size } = tokens;
+    if [bos, eos, pad].iter().any(|&id| id < hmmly_codec_tokens::CODEBOOK_SIZE
+        || u32::from(id) >= vocabulary_size)
+        || bos == eos || bos == pad || eos == pad {
+        return Err(anyhow!("Invalid special token IDs."));
+    }
+    if file.sample_count == 0 || file.segments.is_empty() {
+        return Err(anyhow!("The token file contains no audio."));
+    }
+    let mut flat = Vec::new();
+    let mut spans = Vec::with_capacity(file.segments.len());
+    for segment in &file.segments {
+        if segment.frames.is_empty() || !segment.scale.is_finite() || segment.scale <= 0.0 {
+            return Err(anyhow!("Invalid codec segment."));
+        }
+        if segment.frames.iter().flatten().any(|&id| id >= hmmly_codec_tokens::CODEBOOK_SIZE) {
+            return Err(anyhow!("A codec token is outside the codebook."));
+        }
+        spans.push((flat.len(), segment.frames.len(), segment.scale));
+        flat.extend_from_slice(&segment.frames);
+    }
+    if flat.is_empty() {
+        return Err(anyhow!("The token file contains no frames."));
+    }
+    let narrow = |n: usize| u32::try_from(n).map_err(|_| anyhow!("A codec segment is too large."));
+    let mut out = Vec::with_capacity(flat.len().div_ceil(chunk_frames));
+    let mut first = 0;
+    for (index, frames) in flat.chunks(chunk_frames).enumerate() {
+        let start = index.checked_mul(chunk_frames).ok_or_else(|| anyhow!("Chunk offset overflow."))?;
+        let end = start + frames.len();
+        while spans.get(first).is_some_and(|&(at, len, _)| at + len <= start) {
+            first += 1;
+        }
+        let mut chunk = Chunk {
+            index: index as u64,
+            start_frame: start as u64,
+            frame_count: frames.len(),
+            input_ids: Vec::with_capacity(frames.len() + 1),
+            labels: Vec::with_capacity(frames.len() + 1),
+            loss_mask: vec![1; frames.len()],
+            attention_mask: vec![1; frames.len() + 1],
+            segment_boundaries: Vec::new(),
+            segment_start_frames: Vec::new(),
+            segment_frame_counts: Vec::new(),
+            segment_scales: Vec::new(),
+            is_final: end == flat.len(),
+        };
+        chunk.input_ids.push([bos; CODEBOOKS]);
+        chunk.input_ids.extend_from_slice(frames);
+        chunk.labels.extend_from_slice(frames);
+        chunk.labels.push([eos; CODEBOOKS]);
+        chunk.loss_mask.push(0);
+        for &(at, len, scale) in spans[first..].iter().take_while(|span| span.0 < end) {
+            chunk.segment_boundaries.push(narrow(at.saturating_sub(start))?);
+            chunk.segment_start_frames.push(at as u64);
+            chunk.segment_frame_counts.push(narrow(len)?);
+            chunk.segment_scales.push(scale);
+        }
+        out.push(chunk);
+    }
+    Ok(out)
 }
 
 pub fn prepare(
@@ -84,6 +156,9 @@ pub fn prepare(
     manifest
         .validate()
         .map_err(|e| anyhow!("Invalid manifest: {e}"))?;
+    if request.chunk_frames == 0 {
+        return Err(anyhow!("chunk_frames must be at least one."));
+    }
     if request.items.is_empty() {
         return Err(anyhow!("At least one tokenized item is required."));
     }
@@ -128,7 +203,7 @@ pub fn prepare(
             .with_context(|| format!("Cannot open token file {}", token_path.display()))?;
         let file = TokenFile::read(BufReader::new(file))?;
         let condition = conditioning(&item.metadata)?;
-        for chunk in chunks(&file, special_tokens())? {
+        for chunk in chunks_with_size(&file, special_tokens(), request.chunk_frames)? {
             frame_total = frame_total.saturating_add(chunk.frame_count as u64);
             examples.push(TrainingExample {
                 schema_version: SCHEMA_VERSION,
