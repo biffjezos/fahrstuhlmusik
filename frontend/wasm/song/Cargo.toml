@@ -9,11 +9,11 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 fahrstuhlmusik-song = { path = "../../../crates/song" }
-hmmly-audio = { git = "https://github.com/biffjezos/hmmly-media", rev = "6d725c222d3b691de7ecefe5b999c904f854fa6b" }
-hmmly-compute = { git = "https://github.com/biffjezos/hmmly-ml", rev = "8803f724c79ba6be577cfc23589c8b7393df7def" }
-hmmly-compute-wgpu = { git = "https://github.com/biffjezos/hmmly-ml", rev = "8803f724c79ba6be577cfc23589c8b7393df7def" }
-hmmly-ml-audio-wgpu = { git = "https://github.com/biffjezos/hmmly-ml", rev = "8803f724c79ba6be577cfc23589c8b7393df7def" }
-hmmly-ml-audio = { git = "https://github.com/biffjezos/hmmly-ml", rev = "8803f724c79ba6be577cfc23589c8b7393df7def" }
+hmmly-audio = { git = "https://github.com/biffjezos/hmmly-media", rev = "6c614c148baaab7f12eed25057bebe5827775ddc" }
+hmmly-compute = { git = "https://github.com/biffjezos/hmmly-ml", rev = "deffc8303bc4c957eb5c2d3b78e8abfbcad1667c" }
+hmmly-compute-wgpu = { git = "https://github.com/biffjezos/hmmly-ml", rev = "deffc8303bc4c957eb5c2d3b78e8abfbcad1667c" }
+hmmly-ml-audio-wgpu = { git = "https://github.com/biffjezos/hmmly-ml", rev = "deffc8303bc4c957eb5c2d3b78e8abfbcad1667c" }
+hmmly-ml-audio = { git = "https://github.com/biffjezos/hmmly-ml", rev = "deffc8303bc4c957eb5c2d3b78e8abfbcad1667c" }
 anyhow = "1"
 js-sys = "0.3"
 serde_json = "1"
