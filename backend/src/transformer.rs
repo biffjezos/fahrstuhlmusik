@@ -165,5 +165,8 @@ mod tests {
         );
         let generate = size["generation_bytes"].as_u64().unwrap();
         assert!(size["training_bytes"].as_u64().unwrap() > generate && generate > 0);
+        assert_eq!(size["codec_frame_rate"], json!(hmmly_ml_audio::config::FRAME_RATE));
+        assert_eq!(size["chunk_frames"], json!(config.chunk_frames));
+        assert_eq!(size["training_sequence_frames"], json!(config.memory_tokens + config.context_frames));
     }
 }
