@@ -138,6 +138,7 @@
 <div><label class="field-label" for="modelChunk">Training chunk (frames)</label><input id="modelChunk" class="form-control dark-input" required type="number" min="1" step="1" value="300" data-save></div>
 <div><label class="field-label" for="modelMemory">Memory tokens</label><input id="modelMemory" class="form-control dark-input" required type="number" min="1" step="1" value="32" data-save></div>
 </div>
+<p class="panel-description">EnCodec fixes the codec rate at 150 frames per second; this is not independently adjustable. Chunk size controls how much new music is learned at once; context controls how much earlier music the model can consider. Longer chunks and context increase GPU memory use and training time. For a roughly 60M-parameter genre model and a small corpus, start around 512–1,024 chunk frames, 2,048–4,096 context frames and 32–64 memory tokens. The live estimate below reports actual duration, sequence length and memory for the chosen shape.</p>
 <details class="advanced">
 <summary>Advanced</summary>
 <div class="form-grid">
