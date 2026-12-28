@@ -18,6 +18,10 @@ Released models will be named ```biff_<model size_class>_<parameter_count>_<opti
 | Suggested Corpus size (hours) | **750** | **2,000** | **4,500** | **9,000** | **18,000** | **35,000** |
 | Size on file | ~112 MB (..) | | | | | |
 
+# The untrained models
+
+```fahrstuhlmusik``` uses the neural ```ÈnCodec 48.8``` (decoder) to process audio files of various formats into tokens. Generating sounds on an untrained model of any size will sound slighty more structured rather than random rustle/noise.
+
 # Expriments
 
 ## Models 
