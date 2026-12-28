@@ -215,6 +215,79 @@ function note(step) {
   return backends(step).filter((backend) => backend.missing).map((backend) => `${backend.name}: ${backend.missing}`).join(" ");
 }
 
+
+function draw(host) {
+  const step = host.dataset.place;
+
+  // For recordings every way there is stands in this list, so that none of them
+  // has to be looked for.
+  const offers = (text) => (step === "process" ? ` · ${text}` : "");
+  const here_ = "This browser";
+
+  const machines = [
+    { id: BROWSER, name: here_ + offers(frames(step) ? "CPU" : "CPU or WebGPU") },
+    ...list().map((server) => ({
+      id: server.id,
+      name: nameOf(server) + offers("original files or decoded audio"),
+    })),
+  ];
+
+  if (!list().length) {
+    machines.push({
+      id: "none",
+      name: `A server${offers("original files or decoded audio")}`,
+      missing: "add one under Settings",
+      why: "add one under Settings",
+    });
+  }
+
+  const picked = chosenCards(step).map((card) => card.label);
+
+  // Create the card container and put data-cards on the actual
+  // parent of the checkboxes.
+  const cardHost = element(
+    "div",
+    {},
+    cards(step).length > 1
+      ? cards(step).map((card) => cardLine(step, card, picked))
+      : []
+  );
+
+  cardHost.dataset.cards = step;
+
+  host.replaceChildren(
+    element("div", { className: "form-grid" }, [
+      select(
+        step,
+        "Where",
+        `Where (${STEPS[step]})`,
+        machines,
+        where(step),
+        (value) => setWhere(step, value)
+      ),
+      select(
+        step,
+        "Backend",
+        "Backend",
+        backends(step),
+        backendOf(step),
+        (value) => localStorage.setItem(backendKey(step), value)
+      ),
+    ]),
+    cardHost,
+    element("p", {
+      className: "panel-description",
+      textContent: note(step),
+    }),
+    element("p", {
+      id: `${step}Meeting`,
+      className: "inline-status is-error",
+      textContent: (meetings[step] || []).join(" "),
+    })
+  );
+}
+
+/*
 function draw(host) {
   const step = host.dataset.place;
   // For recordings every way there is stands in this list, so that none of them
@@ -238,7 +311,7 @@ function draw(host) {
   );
   host.lastElementChild.previousElementSibling.dataset.cards = step;
 }
-
+*/
 function show() {
   for (const host of document.querySelectorAll("[data-place]")) draw(host);
   for (const hint of document.querySelectorAll("[data-cardhint]")) {
