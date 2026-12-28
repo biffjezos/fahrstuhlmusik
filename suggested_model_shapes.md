@@ -44,12 +44,17 @@ The above model shape table shows optimized values ound brackets .(..)```.
 
 The optimized values were selected based on the musical characteristics of the genre-mix where grooves frequently repeat over 4–32 bars with relatively subtle variations.
 
-- At **48.8 EnCodec frames per second**, increasing the **context** from 2,048 **to 8,192 frames** expands the available musical history from approximately **42 to 168 seconds**, allowing the model to observe multiple repetitions and their transitions.
-- Increasing the **chunk size** from 512 **to 2,048 frames** provides longer training sequences, exposing the model to more complete musical phrases.
-- Increasing **memory tokens** from 32 **to 128** is intended to improve information retention across chunks. The model's **12 layers and 512 hidden dimensions** remain unchanged, preserving its original parameter capacity while giving it more temporal context to learn the repetitive structures characteristic of the genre.
+- At **150 EnCodec frames per second**, increasing the **context** from 2,048 **to 8,192 frames** expands the available musical history from approximately **13.7 to 54.6 seconds**, allowing the model to observe multiple repetitions and their transitions.
+- Increasing the **chunk size** from 512 **to 2,048 frames** (about 3.4 to 13.7 seconds) provides longer training sequences, exposing the model to more complete musical phrases.
+- Increasing **memory tokens** from 32 **to 128** is intended to improve information retention across chunks. The model's **12 layers and 512 hidden dimensions** remain unchanged, preserving its roughly 60M parameter capacity while giving it more temporal context to learn the repetitive structures characteristic of the genre.
 
 #### Generated music
 
 ..
 
 
+
+
+## Practical starting point for a ~60M genre model
+
+The 60M shape is 12 layers, hidden size 512, 8 attention heads and feed-forward size 2,048. For a small, tightly curated corpus (around the currently documented 34 hours), begin with **context 2,048, chunk 512 and 32 memory tokens**. This gives about 13.7 seconds of context and 3.4 seconds of new audio per training example. If validation loss remains healthy and the corpus contains enough repeated examples, try context 4,096 and chunk 1,024. The 8,192 / 2,048 / 128 setting is an ambitious long-context experiment, better suited to a much larger corpus (the table's 750-hour suggestion) and a GPU that passes the live training-memory estimate. Keep the EnCodec rate at 150 frames/second; it is not a tunable model hyperparameter.
