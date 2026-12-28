@@ -79,6 +79,12 @@ struct ModelSize {
     parameter_count: u64,
     training_bytes: u64,
     generation_bytes: u64,
+    codec_frame_rate: u32,
+    chunk_frames: usize,
+    context_frames: usize,
+    training_sequence_frames: usize,
+    chunk_seconds: f64,
+    context_seconds: f64,
 }
 
 fn size_of(config: &GeneratorConfig) -> Result<ModelSize> {
@@ -86,6 +92,13 @@ fn size_of(config: &GeneratorConfig) -> Result<ModelSize> {
         parameter_count: config.parameter_count()?,
         training_bytes: memory::training_bytes(config)?,
         generation_bytes: memory::generation_bytes(config)?,
+        codec_frame_rate: config.code_frame_rate,
+        chunk_frames: config.chunk_frames,
+        context_frames: config.context_frames,
+        training_sequence_frames: config.memory_tokens.checked_add(config.context_frames)
+            .ok_or_else(|| anyhow::anyhow!("Training sequence length overflow."))?,
+        chunk_seconds: config.chunk_frames as f64 / f64::from(config.code_frame_rate),
+        context_seconds: config.context_frames as f64 / f64::from(config.code_frame_rate),
     })
 }
 
