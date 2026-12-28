@@ -144,7 +144,7 @@ const asked = { train: 0, generate: 0 };
 const gigabytes = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
 const parameters = (count) => (count < 1e6 ? `${Math.round(count / 1e3)} thousand` : `${(count / 1e6).toFixed(1)} million`);
 const describe = (size) => (size
-  ? `${parameters(size.parameter_count)} parameters · about ${gigabytes(size.training_bytes)} of memory to train, ${gigabytes(size.generation_bytes)} to generate (estimates).`
+  ? `${parameters(size.parameter_count)} parameters · ${size.chunk_frames} frames / ${Number(size.chunk_seconds).toFixed(1)} s per chunk · ${size.context_frames} frames / ${Number(size.context_seconds).toFixed(1)} s context · ${size.training_sequence_frames} total sequence positions · about ${gigabytes(size.training_bytes)} to train and ${gigabytes(size.generation_bytes)} to generate (estimates).`
   : "");
 
 // Show under `id` why the cards chosen for `step` cannot hold a model, and under
