@@ -234,12 +234,12 @@ pub(crate) fn remove_item_tokens(root: &Path, dataset_id: &str, item: &DatasetIt
     Ok(())
 }
 
-/// The most bytes a token file of audio this long takes: its frames at 150 a
-/// second, and a header entry for each segment of about a second.
+/// The most bytes a token file of audio this long takes: its frames at the
+/// codec's configured frame rate, and a header entry for each segment.
 pub fn token_file_bound(duration_ms: u64) -> usize {
     let seconds = usize::try_from(duration_ms / 1000 + 2).unwrap_or(usize::MAX);
     seconds
-        .saturating_mul(2 * 150 * CODEBOOKS * 2 + 128)
+        .saturating_mul(2 * hmmly_ml_audio::config::FRAME_RATE as usize * CODEBOOKS * 2 + 128)
         .saturating_add(4096)
 }
 
