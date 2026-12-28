@@ -8,6 +8,6 @@ publish = false
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-hmmly-audio = { git = "https://github.com/biffjezos/hmmly-media", rev = "6c614c148baaab7f12eed25057bebe5827775ddc", features = ["spectrogram"] }
-hmmly-codec-tokens = { git = "https://github.com/biffjezos/hmmly-media", rev = "6c614c148baaab7f12eed25057bebe5827775ddc" }
-hmmly-ml-audio = { git = "https://github.com/biffjezos/hmmly-ml", rev = "deffc8303bc4c957eb5c2d3b78e8abfbcad1667c" }
+hmmly-audio = { git = "https://github.com/biffjezos/hmmly-media", rev = "6f0db8f74783d867699b47aad14d78d51a13e685", features = ["spectrogram"] }
+hmmly-codec-tokens = { git = "https://github.com/biffjezos/hmmly-media", rev = "6f0db8f74783d867699b47aad14d78d51a13e685" }
+hmmly-ml-audio = { git = "https://github.com/biffjezos/hmmly-ml", rev = "3c16b70a1248db32e11b53f5e56efcb2429003a1" }
