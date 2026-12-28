@@ -39,7 +39,7 @@ the first memory token.
 
 ## Tokens and chunks
 
-One frame is 4 EnCodec codebook IDs (150 frames per second). ID 1024 is BOS,
+One frame is 4 EnCodec codebook IDs. The EnCodec model configuration fixes this representation at 150 frames per second. ID 1024 is BOS,
 1025 EOS. BOS embeds as zero. A frame embedding is the sum of the 4 lookups.
 
 A chunk's sequence is `[M memory tokens][history frames][BOS][chunk frames]`.
@@ -60,3 +60,6 @@ EnCodec 48 kHz stereo, 6 kbps: segments of 150 frames decode to 48000 samples
 and overlap by 480 samples. The model does not predict the per-segment scale;
 use `decode_scale`, the median segment scale of the training audio (0.1 if
 absent).
+
+
+`chunk_frames` is a model-artifact setting. Dataset preparation uses that value for every training example, retaining a shorter final chunk. The fixed codec segment layout (150 codec frames per second, one-second segments and overlap) is independent of model chunk boundaries.
