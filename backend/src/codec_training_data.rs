@@ -1,5 +1,5 @@
 //! The Transformer's training examples: a dataset's token files, cut into
-//! chunks by `hmmly-codec-tokens` and labelled with their split.
+//! model-configured chunks and labelled with their split.
 use crate::digest;
 use anyhow::{anyhow, Context, Result};
 use fahrstuhlmusik_song::training::{special_tokens, PAD};
