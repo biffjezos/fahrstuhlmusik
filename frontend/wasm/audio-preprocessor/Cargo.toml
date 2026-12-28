@@ -8,10 +8,10 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 wasm-bindgen = "0.2"
-hmmly-audio = { git = "https://github.com/biffjezos/hmmly-media", rev = "6c614c148baaab7f12eed25057bebe5827775ddc", features = ["decode"] }
-hmmly-dataset = { git = "https://github.com/biffjezos/hmmly-media", rev = "6c614c148baaab7f12eed25057bebe5827775ddc" }
-hmmly-codec-tokens = { git = "https://github.com/biffjezos/hmmly-media", rev = "6c614c148baaab7f12eed25057bebe5827775ddc" }
-hmmly-library = { git = "https://github.com/biffjezos/hmmly-media", rev = "6c614c148baaab7f12eed25057bebe5827775ddc" }
+hmmly-audio = { git = "https://github.com/biffjezos/hmmly-media", rev = "6f0db8f74783d867699b47aad14d78d51a13e685", features = ["decode"] }
+hmmly-dataset = { git = "https://github.com/biffjezos/hmmly-media", rev = "6f0db8f74783d867699b47aad14d78d51a13e685" }
+hmmly-codec-tokens = { git = "https://github.com/biffjezos/hmmly-media", rev = "6f0db8f74783d867699b47aad14d78d51a13e685" }
+hmmly-library = { git = "https://github.com/biffjezos/hmmly-media", rev = "6f0db8f74783d867699b47aad14d78d51a13e685" }
 serde_json = "1"
 sha2 = "0.10"
 
