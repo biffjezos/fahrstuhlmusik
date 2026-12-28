@@ -28,7 +28,7 @@ Do not use your Vast.ai account API key as `API_TOKEN`.
 
 1. On **Train**, select multiple MP3, M4A, WAV, FLAC, OGG, MP4 or M4V files.
 2. The browser reads them at once. For MP4/M4V only the audio track is used; the video is not uploaded. If a file cannot be decoded the app says so; remove it, or use a browser that supports its format.
-3. Under **Libraries → Models**, name a new model and set its size: layers, hidden size, attention heads, feed-forward size, context and chunk in frames (150 per second), and memory tokens. The fields start at the smaller example below. Press **New model**, then enter its name on **Train**. The server refuses a model that does not fit its GPU; the memory figures are estimates. For comparison, 4 layers, hidden size 256, 4 heads, feed-forward 1024, context 900, chunk 300 and 32 memory tokens is about 30 MB; 12, 768, 12, 3072, 4500, 300 and 256 is about 500 MB.
+3. Under **Libraries → Models**, name a new model and set its size: layers, hidden size, attention heads, feed-forward size, context and training chunk in codec frames (150 per second, fixed by EnCodec), and memory tokens. The fields start at the smaller example below. Press **New model**, then enter its name on **Train**. The server refuses a model that does not fit its GPU; the memory figures are estimates. For comparison, 4 layers, hidden size 256, 4 heads, feed-forward 1024, context 900, chunk 300 and 32 memory tokens is about 30 MB; 12, 768, 12, 3072, 4500, 300 and 256 is about 500 MB.
 4. Set epochs, learning rate and **save a checkpoint every N steps**.
 5. Confirm that you have permission to use every recording for model training.
 
@@ -59,3 +59,6 @@ Run it from the repository root; it needs no GPU. Commit and push the `models` f
 - The manifest is generated automatically and remains editable in the app.
 - This guide does not cover music generation.
 - Transformer training runs in Rust on the GPU (`hmmly-ml`) and has not been run on a real card yet. A successful build does not prove a Vast.ai training run. Before a long experiment, run **Settings → Check GPUs** and a small training run that reaches a completed state and writes a checkpoint.
+
+
+The Transformer model's chunk setting is used when the server prepares training examples. The last part of a recording is kept even when it is shorter than the configured chunk. The size estimate shows chunk duration, context duration, total sequence positions and estimated training/generation memory. The EnCodec frame rate is fixed at 150 frames per second; it cannot be changed independently of the codec.
