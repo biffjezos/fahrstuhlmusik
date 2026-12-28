@@ -79,7 +79,6 @@ pub struct PrepareRequest {
 }
 
 
-
 pub fn prepare(
     root: &Path,
     manifest: &hmmly_dataset::DatasetManifest,
@@ -200,7 +199,8 @@ pub fn prepare(
     for split in ["train", "validation", "test"] {
         for example in examples.iter().filter(|e| e.split == split) {
             serde_json::to_writer(&mut writer, example)?;
-            writer.write_all(b"\n")?;
+            writer.write_all(b"
+")?;
         }
     }
     writer.flush()?;
@@ -230,14 +230,19 @@ pub fn prepare(
 mod tests {
     use super::*;
 
-
     #[test]
     fn model_chunk_sizes_preserve_frames_and_short_final_chunks() {
         let file = TokenFile {
             sample_count: 48_000,
             segments: vec![
-                hmmly_codec_tokens::Segment { scale: 0.5, frames: vec![[1; 4]; 400] },
-                hmmly_codec_tokens::Segment { scale: 0.75, frames: vec![[2; 4]; 300] },
+                hmmly_codec_tokens::Segment {
+                    scale: 0.5,
+                    frames: vec![[1; 4]; 400],
+                },
+                hmmly_codec_tokens::Segment {
+                    scale: 0.75,
+                    frames: vec![[2; 4]; 300],
+                },
             ],
         };
         for size in [1, 300, 512, 1_024, 2_048] {
@@ -246,7 +251,9 @@ mod tests {
             assert_eq!(chunks.first().unwrap().start_frame, 0);
             assert!(chunks.last().unwrap().is_final);
             assert_eq!(chunks.iter().filter(|c| c.is_final).count(), 1);
-            assert!(chunks.iter().all(|c| c.input_ids.len() == c.frame_count + 1));
+            assert!(chunks
+                .iter()
+                .all(|c| c.input_ids.len() == c.frame_count + 1));
             assert!(chunks.iter().all(|c| c.labels.len() == c.frame_count + 1));
             assert!(chunks.iter().all(|c| c.loss_mask.last() == Some(&0)));
             if size > 700 {
@@ -263,7 +270,10 @@ mod tests {
     fn zero_training_chunk_size_is_rejected() {
         let file = TokenFile {
             sample_count: 1,
-            segments: vec![hmmly_codec_tokens::Segment { scale: 1.0, frames: vec![[1; 4]] }],
+            segments: vec![hmmly_codec_tokens::Segment {
+                scale: 1.0,
+                frames: vec![[1; 4]],
+            }],
         };
         assert!(chunks_with_size(&file, special_tokens(), 0).is_err());
     }
