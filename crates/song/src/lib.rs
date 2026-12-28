@@ -30,7 +30,9 @@ pub fn split_channels(interleaved: &[f32], channels: usize) -> Vec<Vec<f32>> {
 }
 
 /// Sample rate of the audio the decoder makes.
-pub const SAMPLE_RATE: u32 = 48_000;
+pub const SAMPLE_RATE: u32 = hmmly_audio::encodec::SAMPLE_RATE;
+/// Frame rate is fixed by the selected EnCodec model and its encoder.
+pub const CODEC_FRAME_RATE: u32 = hmmly_ml_audio::config::FRAME_RATE;
 
 /// The publisher's EnCodec weights; `hmmly-ml` accepts only this file. The
 /// server image (`backend/Dockerfile`) downloads the same one.
@@ -168,7 +170,7 @@ mod tests {
     #[test]
     fn speed_leaves_the_waiting_out() {
         let second = Duration::from_secs(1);
-        let report = Report::new(150, u64::from(SAMPLE_RATE), 3 * second, second);
+        let report = Report::new(CODEC_FRAME_RATE as usize, u64::from(SAMPLE_RATE), 3 * second, second);
         assert_eq!(report.seconds, 1.0);
         assert_eq!(report.tokens_per_second, Some(300.0));
         assert_eq!(report.realtime_factor, Some(0.5));
