@@ -95,7 +95,9 @@ fn size_of(config: &GeneratorConfig) -> Result<ModelSize> {
         codec_frame_rate: config.code_frame_rate,
         chunk_frames: config.chunk_frames,
         context_frames: config.context_frames,
-        training_sequence_frames: config.memory_tokens.checked_add(config.context_frames)
+        training_sequence_frames: config
+            .memory_tokens
+            .checked_add(config.context_frames)
             .ok_or_else(|| anyhow::anyhow!("Training sequence length overflow."))?,
         chunk_seconds: config.chunk_frames as f64 / f64::from(config.code_frame_rate),
         context_seconds: config.context_frames as f64 / f64::from(config.code_frame_rate),
@@ -165,8 +167,14 @@ mod tests {
         );
         let generate = size["generation_bytes"].as_u64().unwrap();
         assert!(size["training_bytes"].as_u64().unwrap() > generate && generate > 0);
-        assert_eq!(size["codec_frame_rate"], json!(hmmly_ml_audio::config::FRAME_RATE));
+        assert_eq!(
+            size["codec_frame_rate"],
+            json!(hmmly_ml_audio::config::FRAME_RATE)
+        );
         assert_eq!(size["chunk_frames"], json!(config.chunk_frames));
-        assert_eq!(size["training_sequence_frames"], json!(config.memory_tokens + config.context_frames));
+        assert_eq!(
+            size["training_sequence_frames"],
+            json!(config.memory_tokens + config.context_frames)
+        );
     }
 }
