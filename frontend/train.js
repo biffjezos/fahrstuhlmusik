@@ -66,8 +66,13 @@ function showButtons(checkpoint) {
   const canDownloadModel = !running && state === "completed" && !!latest?.model_version;
   $("startTraining").disabled = running || cannotTrain;
   // Keep every action visible; unavailable actions use the shared disabled treatment.
-  $("cancelTraining").hidden = false;
-  $("cancelTraining").disabled = !running;
+  const cancel = $("cancelTraining");
+  cancel.hidden = false;
+  cancel.disabled = !running;
+  // Server jobs can resume from their latest checkpoint; browser jobs cannot.
+  const browserTraining = where("train") === BROWSER;
+  cancel.textContent = browserTraining ? "Stop" : "Pause";
+  cancel.className = browserTraining ? "btn-danger-quiet" : "btn-outline-custom";
   $("resumeTraining").hidden = false;
   $("resumeTraining").disabled = !canResume || cannotTrain;
   $("downloadCheckpoint").hidden = false;
