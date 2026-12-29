@@ -63,7 +63,7 @@ function fillTrain(model) {
   }
   change("trainerChoice", model.type);
   for (const [id, value] of values) change(id, value);
-  location.hash = "#train";
+  window.dispatchEvent(new CustomEvent("navigateview", { detail: { view: "train" } }));
 }
 
 async function duplicateModel(model) {
