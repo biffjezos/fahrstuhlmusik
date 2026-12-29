@@ -7,6 +7,7 @@ export function element(tag, properties = {}, children = []) {
   if (tag === "button" && properties.textContent) {
     const label = properties.textContent.trim();
     if (label === "Delete" || label === "Remove") node.className = "btn-delete-quiet";
+    else if (/^(Save|Export|Download|Stop|Cancel)/i.test(label)) node.className = "btn-outline-custom";
     else if (/^(Load|New |Add |Generate|Train$|Process$|Copy to |Send to )/i.test(label)) node.className = "btn-primary-custom";
   }
   node.append(...children);
