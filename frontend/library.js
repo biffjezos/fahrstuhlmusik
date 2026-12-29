@@ -115,7 +115,7 @@ function row(model) {
       action("Copy to Train", fillTrain),
       action("Duplicate", duplicateModel),
       ...others().map((server) => action(`Send to ${nameOf(server)}`, () => sendModel(model, server))),
-      action("Delete", deleteModel, "btn-danger-quiet"),
+      action("Delete", deleteModel, "btn-delete-quiet"),
     ]),
   ]);
 }
@@ -225,7 +225,7 @@ function localRow(model) {
       action("Copy to Train", () => fillTrain(model)),
       action("Delete", async () => {
         if (confirm(`Delete the model "${model.model_id}" from this browser?`)) await dropModel(model.model_id);
-      }, "btn-danger-quiet"),
+      }, "btn-delete-quiet"),
     ]),
   ]);
 }
