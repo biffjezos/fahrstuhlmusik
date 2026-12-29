@@ -55,6 +55,18 @@ function cards(step) {
 
 const cardsKey = (step) => `cards.${backendKey(step)}`;
 
+// A concise description of the configured machine and compute backend.
+export function activeBackend(step) {
+  const machine = where(step);
+  if (!machine) return "Not configured";
+  const backend = backends(step).find((entry) => entry.id === backendOf(step));
+  if (machine === BROWSER) return `This Browser - ${backend?.name || "Backend not selected"}`;
+  const server = chosenServer(step);
+  const device = chosenCards(step)[0];
+  const accelerator = device ? `${device.name} (#${device.card})` : "device not selected";
+  return `${server ? nameOf(server) : "Server"} · ${accelerator} - ${backend?.name || backendOf(step) || "Backend not selected"}`;
+}
+
 function chosenCards(step) {
   const all = cards(step).filter((card) => card.usable);
   const stored = JSON.parse(localStorage.getItem(cardsKey(step)) || "[]");
