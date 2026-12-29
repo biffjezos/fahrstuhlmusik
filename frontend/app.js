@@ -102,7 +102,7 @@ function enhancePanels(root = document) {
 }
 function selectSettingsContext() {
   enhancePanels();
-  $("#settingsContextSwitch").querySelector("button")?.click();
+  $("settingsContextSwitch")?.querySelector("button")?.click();
 }
 on("settingscontextsrendered", selectSettingsContext);
 enhancePanels();
