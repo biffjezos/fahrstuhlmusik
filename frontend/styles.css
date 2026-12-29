@@ -212,3 +212,7 @@ button:disabled,.btn-primary-custom:disabled,.btn-outline-custom:disabled,.btn-q
   .settings-context-button .context-label{display:none}
   .settings-context-button .bi{font-size:17px}
 }
+
+/* The first card begins at the same vertical position whether a toolbar exists or not. */
+.section-block:not(:has(>.button-row:first-child))::before{content:"";display:block;height:40px;margin-bottom:16px}
+.dataset-file-row>.recording-edit-form{grid-column:1/-1!important;grid-row:auto!important}
