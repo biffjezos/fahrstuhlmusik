@@ -28,12 +28,12 @@ function row(server, recording, say) {
       say(error.message, true);
     }
   }, "btn-danger-quiet");
-  return element("div", { className: "button-row model-row" }, [
-    element("div", {}, [
+  return element("div", { className: "col-12 row g-2 align-items-center model-row" }, [
+    element("div", { className: "col-12 col-lg-10" }, [
       element("strong", { textContent: name }),
       element("div", { className: "small-muted", textContent: holdings(recording) }),
     ]),
-    remove,
+    element("div", { className: "col-auto" }, [remove]),
   ]);
 }
 
@@ -45,8 +45,8 @@ async function refresh() {
   const panels = list().filter((server) => connectedTo(server.id)).map((server) => {
     const id = `recordingsOn-${server.id}`;
     const line = element("div", { id, className: "inline-status", role: "status", textContent: "Asking the server…" });
-    const found = element("div", { className: "model-list" });
-    const node = element("div", { className: "panel mt-3" }, [
+    const found = element("div", { className: "model-list row g-2" });
+    const node = element("div", { className: "col-12 panel mt-3" }, [
       element("div", { className: "panel-kicker", textContent: `ON ${nameOf(server).toUpperCase()}` }),
       line,
       found,

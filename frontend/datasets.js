@@ -230,12 +230,12 @@ function showLibraries() {
     };
     const open = act(shown ? "Shown below" : "Open", () => openLibrary(name));
     if (shown) open.disabled = true;
-    return element("div", { className: "button-row model-row" }, [
-      element("div", {}, [
+    return element("div", { className: "col-12 row g-2 align-items-center model-row" }, [
+      element("div", { className: "col-12 col-lg-4" }, [
         element("strong", { textContent: name }),
         element("div", { className: "small-muted", textContent: `${own.length} recording(s) · ${formatBytes(own.reduce((sum, item) => sum + sizeOf(item), 0))}` }),
       ]),
-      element("div", { className: "row-actions" }, [
+      element("div", { className: "col-12 col-lg-8 row-actions d-flex flex-wrap gap-2" }, [
         open,
         act("Save to file", async () => { await openLibrary(name); await saveLibrary(); }, "btn-outline-custom"),
         ...(name === FIRST_LIBRARY ? [] : [act("Delete", async () => { await openLibrary(name); await deleteLibrary(); }, "btn-danger-quiet")]),
@@ -472,8 +472,8 @@ function renderFiles() {
     const row = { step: line(""), bar: element("progress", { className: "row-progress" }) };
     rows.set(item.item_id, row);
     showProgress(row, item.item_id);
-    return element("div", { className: "dataset-file-row" }, [
-      element("div", {}, [
+    return element("div", { className: "col-12 row g-2 align-items-center dataset-file-row" }, [
+      element("div", { className: "col-12 col-lg-6" }, [
         element("strong", { textContent: named(item) }),
         line([item.original_filename, audio].filter(Boolean).join(" · ")),
         line(holdings(item)),
@@ -482,7 +482,7 @@ function renderFiles() {
         row.step,
         row.bar,
       ]),
-      element("span", { className: "tag-muted", textContent: stateOf(item, backend) }),
+      element("span", { className: "col-auto tag-muted", textContent: stateOf(item, backend) }),
       element("div", { className: "row-actions" }, [edit, remove]),
     ]);
   }));

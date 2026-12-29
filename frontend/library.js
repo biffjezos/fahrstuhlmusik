@@ -105,12 +105,12 @@ function row(model) {
       await run(model);
     } catch (error) { fail(error); }
   }, className);
-  return element("div", { className: "button-row model-row" }, [
-    element("div", {}, [
+  return element("div", { className: "col-12 row g-2 align-items-center model-row" }, [
+    element("div", { className: "col-12 col-lg-4" }, [
       element("strong", { textContent: model.model_id }),
       element("div", { className: "small-muted", textContent: details(model) }),
     ]),
-    element("div", { className: "row-actions" }, [
+    element("div", { className: "col-12 col-lg-8 row-actions d-flex flex-wrap gap-2" }, [
       action("Export", exportModel, "btn-outline-custom"),
       action("Copy to Train", fillTrain),
       action("Duplicate", duplicateModel),
@@ -215,12 +215,12 @@ function localRow(model) {
       await run();
     } catch (error) { status("localModelStatus", error.message, true); }
   }, className);
-  return element("div", { className: "button-row model-row" }, [
-    element("div", {}, [
+  return element("div", { className: "col-12 row g-2 align-items-center model-row" }, [
+    element("div", { className: "col-12 col-lg-4" }, [
       element("strong", { textContent: model.model_id }),
       element("div", { className: "small-muted", textContent: details(model) }),
     ]),
-    element("div", { className: "row-actions" }, [
+    element("div", { className: "col-12 col-lg-8 row-actions d-flex flex-wrap gap-2" }, [
       action("Export", () => save(model.file, `${model.model_id}.safetensors`), "btn-outline-custom"),
       action("Copy to Train", () => fillTrain(model)),
       action("Delete", async () => {
@@ -269,19 +269,23 @@ function publishedRow(entry) {
       status("publishedStatus", error.message, true);
     }
   };
-  return element("div", { className: "button-row model-row" }, [
-    element("strong", { textContent: `${entry.name} · ${(Number(entry.bytes) / 1048576).toFixed(1)} MiB` }),
-    button("Load onto server", report(async () => {
-      const model = await download(entry);
-      status("publishedStatus", `Uploading ${entry.name} to the server…`);
-      await upload(model);
-      emit("modelschanged");
-      status("publishedStatus", `${entry.name} is on the server.`);
-    }), "btn-outline-custom"),
-    button("Download to computer", report(async () => {
-      save(await download(entry), `${entry.id}.safetensors`);
-      status("publishedStatus", `Downloaded ${entry.name}.`);
-    })),
+  return element("div", { className: "col-12 row g-2 align-items-center model-row" }, [
+    element("div", { className: "col-12 col-lg-4" }, [
+      element("strong", { textContent: `${entry.name} · ${(Number(entry.bytes) / 1048576).toFixed(1)} MiB` }),
+    ]),
+    element("div", { className: "col-12 col-lg-8 d-flex flex-wrap gap-2" }, [
+      button("Load onto server", report(async () => {
+        const model = await download(entry);
+        status("publishedStatus", `Uploading ${entry.name} to the server…`);
+        await upload(model);
+        emit("modelschanged");
+        status("publishedStatus", `${entry.name} is on the server.`);
+      }), "btn-outline-custom"),
+      button("Download to computer", report(async () => {
+        save(await download(entry), `${entry.id}.safetensors`);
+        status("publishedStatus", `Downloaded ${entry.name}.`);
+      })),
+    ]),
   ]);
 }
 

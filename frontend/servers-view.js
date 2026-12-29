@@ -67,7 +67,7 @@ async function test(id) {
 
 function field(label, type, value, id, extra = {}) {
   const input = element("input", { type, className: "form-control dark-input", value, id: `${label.replace(/ .*/, "").toLowerCase()}-${id}`, ...extra });
-  return { input, node: element("div", {}, [element("label", { className: "field-label", htmlFor: input.id, textContent: label }), input]) };
+  return { input, node: element("div", { className: "col-12 col-md-4" }, [element("label", { className: "field-label", htmlFor: input.id, textContent: label }), input]) };
 }
 
 function addRow(server) {
@@ -81,9 +81,9 @@ function addRow(server) {
   const remove = element("button", { type: "button", className: "btn-danger-quiet", textContent: "Remove" });
   const line = element("div", { className: "inline-status", id: `server-status-${id}` });
   line.setAttribute("role", "status");
-  const node = element("div", { className: "panel server-entry" }, [
+  const node = element("div", { className: "col-12 panel server-entry" }, [
     element("div", { className: "panel-kicker", textContent: `SERVER · ${nameOf(server).toUpperCase()}` }),
-    element("div", { className: "form-grid" }, [name.node, url.node, token.node]),
+    element("div", { className: "row g-3 form-grid" }, [name.node, url.node, token.node]),
     line,
     element("div", { className: "button-row" }, [again, remove]),
     gpuCheck(id),
