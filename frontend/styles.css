@@ -229,7 +229,7 @@ button:disabled,.btn-primary-custom:disabled,.btn-outline-custom:disabled,.btn-q
 
 
 /* Shared collection empty state: one component, one visual treatment. */
-.empty-state{display:flex;align-items:center;min-height:76px;padding:18px 16px;border:1px dashed var(--line);border-radius:7px;background:var(--surface-2);color:var(--muted);font-size:11px;line-height:1.6}
+.empty-state{padding:10px 0;color:var(--muted);font-size:11px;line-height:1.6}
 .server-empty-card{margin:0 0 var(--page-content-gap);padding:20px}
 .server-empty-card .panel-kicker{margin-bottom:14px}
 .empty-state+.empty-state{margin-top:8px}
