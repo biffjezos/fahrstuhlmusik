@@ -613,6 +613,14 @@ function renderManifest() {
   return manifest;
 }
 
+// Resolve a job's recording by its immutable library/ID identity, not by
+// whichever library happens to be displayed in the page.
+function jobRecording(job, item) {
+  if (!job.recordingIds.includes(item.item_id) || libraryOf(item) !== job.library) return false;
+  return [...items, ...shelved].some((candidate) =>
+    candidate.item_id === item.item_id && libraryOf(candidate) === job.library);
+}
+
 // Decode the new recordings to the server's PCM format.
 // Take each waiting recording all the way to its result at `backend`: tokens
 // made here, or the audio on the server. One at a time, and no decoded audio is
@@ -627,7 +635,7 @@ async function read(job) {
   try {
     for (const [index, item] of pending.entries()) {
       if (jobStopped(job)) break;
-      if (!items.includes(item)) continue;
+      if (!jobRecording(job, item)) continue;
       job.current = { id: item.item_id, abort: new AbortController() };
       const name = `${index + 1} of ${pending.length}: ${item.original_filename}`;
       try {
@@ -641,10 +649,10 @@ async function read(job) {
           track(item, "Extracting audio…", undefined, undefined, job);
           const found = await sendable(item.sourceFile);
           // Removed or stopped meanwhile: nothing more is done with it.
-          if (!items.includes(item) || jobStopped(job)) continue;
+          if (!jobRecording(job, item) || jobStopped(job)) continue;
           if (found) {
             const sha256 = await inBackground({ digest: found.blob });
-            if (!items.includes(item) || jobStopped(job)) continue;
+            if (!jobRecording(job, item) || jobStopped(job)) continue;
             // Sent at once, not after the others have been looked at.
             await sendRecordings([{ id: item.item_id, name: item.original_filename, position: name, format: `${found.copied ? "AAC" : formatOf(item)} audio`.trim(), blob: found.blob, sha256 }], "file", job);
           }
@@ -652,7 +660,7 @@ async function read(job) {
         }
         const { payload, sha256, facts } = sent ? {} : await decode(context, item, name, job);
         // Removed or stopped while it was decoded: nothing more is done with it.
-        if (!items.includes(item) || jobStopped(job)) continue;
+        if (!jobRecording(job, item) || jobStopped(job)) continue;
         if (sent) {
           // Nothing left to do here.
         } else if (inBrowser(backend) && fft) {
@@ -669,7 +677,7 @@ async function read(job) {
         tokenizer?.close();
         tokenizer = null;
         // Stopped or removed: nothing is wrong with the recording.
-        if (jobStopped(job) || !items.includes(item)) continue;
+        if (jobStopped(job) || !jobRecording(job, item)) continue;
         // The server or the connection failing is not this file's fault.
         if (error.server) throw error;
         await fail(item, error.message || "no reason given");
@@ -695,7 +703,7 @@ async function read(job) {
 // The server makes the tokens, or for a window `fft` the frames, of what was sent: all are queued at once, so that
 // it goes on with them when this page is closed, and then watched.
 async function processOnServer(pending, backend, fft, job) {
-  const sent = pending.filter((item) => items.includes(item) && !item.error && sentFor(item, backend));
+  const sent = pending.filter((item) => jobRecording(job, item) && !item.error && sentFor(item, backend));
   if (!sent.length) return;
   // Frames are computed on the processor; tokens on the training device.
   const device = fft ? null : job.device;
@@ -760,7 +768,7 @@ async function processOnServer(pending, backend, fft, job) {
       for (const waitingItem of [...open.keys()]) {
         if (jobStopped(job)) throw stopped();
         // Removed meanwhile: deleting its audio ended its tokenizing.
-        if (!items.includes(waitingItem)) open.delete(waitingItem);
+        if (!jobRecording(job, waitingItem)) open.delete(waitingItem);
         else await settle(waitingItem, await ask(url(waitingItem)));
       }
     }
