@@ -60,13 +60,20 @@ function valid(ids) {
 
 function showButtons(checkpoint) {
   const cannotTrain = !where("train") || choiceMissing("train");
-  $("startTraining").disabled = starting || !!unconfirmed || ACTIVE.includes(state) || cannotTrain;
-  // A run in this browser starts again from its last checkpoint with Train.
-  $("resumeTraining").disabled = cannotTrain || where("train") === BROWSER;
-  $("cancelTraining").hidden = !starting && !unconfirmed && !ACTIVE.includes(state);
-  $("resumeTraining").hidden = starting || !RESUMABLE.includes(state);
-  $("downloadModel").hidden = state !== "completed";
-  $("downloadCheckpoint").hidden = !checkpoint;
+  const running = starting || !!unconfirmed || ACTIVE.includes(state);
+  const canResume = !running && RESUMABLE.includes(state) && where("train") !== BROWSER;
+  const hasCheckpoint = !!(checkpoint ?? latest?.checkpoint_step);
+  const canDownloadModel = !running && state === "completed" && !!latest?.model_version;
+  $("startTraining").disabled = running || cannotTrain;
+  // Keep every action visible; unavailable actions use the shared disabled treatment.
+  $("cancelTraining").hidden = false;
+  $("cancelTraining").disabled = !running;
+  $("resumeTraining").hidden = false;
+  $("resumeTraining").disabled = !canResume || cannotTrain;
+  $("downloadCheckpoint").hidden = false;
+  $("downloadCheckpoint").disabled = !hasCheckpoint;
+  $("downloadModel").hidden = false;
+  $("downloadModel").disabled = !canDownloadModel;
 }
 
 function detail(current) {
