@@ -96,7 +96,7 @@ function showLocal() {
         if (!confirm(`Delete the manifest “${name}” from this browser?`)) return;
         if (edited === name) closeEdit();
         dropManifest(name);
-      }, "btn-danger-quiet"),
+      }, "btn-delete-quiet"),
     ],
   )));
   if (!all.length) $("localManifests").replaceChildren(element("div", { className: "small-muted", textContent: "No manifest kept here yet." }));
@@ -152,7 +152,7 @@ async function showServers() {
             tell(`Deleting ${entry.dataset_id}…`);
             await request(dataset(entry), { server: server.id, method: "DELETE" });
             await showServers();
-          }), "btn-danger-quiet"),
+          }), "btn-delete-quiet"),
         ],
       )));
       tell(all.length ? `${all.length} manifest(s).` : "No manifests on this server.");
