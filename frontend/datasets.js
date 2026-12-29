@@ -635,7 +635,7 @@ async function read(job) {
             const sha256 = await inBackground({ digest: found.blob });
             if (!items.includes(item) || stop.signal.aborted || job.abortController.signal.aborted) continue;
             // Sent at once, not after the others have been looked at.
-            await sendRecordings([{ id: item.item_id, name: item.original_filename, position: name, format: `${found.copied ? "AAC" : formatOf(item)} audio`.trim(), blob: found.blob, sha256 }], "file");
+            await sendRecordings([{ id: item.item_id, name: item.original_filename, position: name, format: `${found.copied ? "AAC" : formatOf(item)} audio`.trim(), blob: found.blob, sha256 }], "file", job);
           }
           sent = !!found;
         }
@@ -651,7 +651,7 @@ async function read(job) {
           await makeTokens(tokenizer, item, name, payload, facts, AbortSignal.any([stop.signal, current.abort.signal]));
         } else {
           await sendRecordings([{ id: item.item_id, name: item.original_filename, position: name, format: "raw audio", blob: payload, sha256 }],
-            backend === "original" ? "container" : "decoded");
+            backend === "original" ? "container" : "decoded", job);
         }
       } catch (error) {
         // A tokenizer that failed or was stopped is not used again.
@@ -971,37 +971,36 @@ function inWorker(active, job, tell) {
 
 // Sends files to the server. The token is only handed on in memory: to the
 // service worker, which goes on when the page is left, or to the upload run here.
-async function sendRecordings(recordings, from) {
+async function sendRecordings(recordings, from, context) {
+  if (!context) throw new Error("An upload must belong to a processing job.");
   const { base, token, id: server } = connection("process");
-  const owner = activeJob;
-  const uploadState = owner ? (owner.uploadState ||= { resume: null, halted: false, dropped: new Set() }) :
-    { resume: null, halted: false, dropped: new Set() };
-  const job = { jobId: owner?.id || crypto.randomUUID(), backend: base, token, recordings,
+  const uploadState = context.uploadState ||= { resume: null, halted: false, dropped: new Set() };
+  const uploadJob = { jobId: context.id, backend: base, token, recordings,
     resume: uploadState.resume?.base === base ? uploadState.resume : null };
   const events = [];
-  const heard = (event) => events.push(uploadEvent(event, from, base, owner || { library: library_ }));
+  const heard = (event) => events.push(uploadEvent(event, from, base, context));
   const active = await worker && (await navigator.serviceWorker.ready).active;
   checkStop();
   uploadState.halted = false;
   uploadState.dropped.clear();
   const uploadHalt = {
-    stopped: () => uploadState.halted || !!owner?.abortController.signal.aborted || stop.signal.aborted,
+    stopped: () => uploadState.halted || context.abortController.signal.aborted || stop.signal.aborted,
     dropped: (id) => uploadState.dropped.has(id),
   };
   // Noted before it is sent, so that it can be deleted however this ends.
   for (const { id, sha256 } of recordings) {
     const item = [...items, ...shelved].find((entry) =>
-      libraryOf(entry) === owner?.library && entry.item_id === id);
+      libraryOf(entry) === context.library && entry.item_id === id);
     if (!item || item.uploads?.some((known) => known.base === base && known.sha === sha256)) continue;
     item.uploads = [...(item.uploads || []), { base, sha: sha256 }];
     await persistItem(item);
   }
   try {
-    if (active) await inWorker(active, job, heard);
-    else await self.uploadRecordings(job, heard, uploadHalt);
+    if (active) await inWorker(active, uploadJob, heard);
+    else await self.uploadRecordings(uploadJob, heard, uploadHalt);
   } catch (error) {
     // The upload does not go through request(); the status light hears it here.
-    if (stop.signal.aborted || owner?.abortController.signal.aborted) throw stopped();
+    if (stop.signal.aborted || context.abortController.signal.aborted) throw stopped();
     emit("serverfailure", { server, error: Object.assign(error, { status: error.status || 500 }) });
     throw Object.assign(error, { server: true });
   } finally {
