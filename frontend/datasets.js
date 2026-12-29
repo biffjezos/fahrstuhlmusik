@@ -6,7 +6,7 @@ import { connection, request, connectedTo, save } from "./http.js?v=dev";
 import { BROWSER, list, where } from "./servers.js?v=dev";
 import { readLibrary, writeLibrary } from "./recording-library.js?v=dev";
 import { getSettings } from "./settings.js?v=dev";
-import { $, button, element, emit, on, status } from "./ui.js?v=dev";
+import { $, button, element, emptyState, emit, on, status } from "./ui.js?v=dev";
 import { decodeRecording, inBackground, sendable } from "./recording-decode.js?v=dev";
 import { backendOf, chosen as computeChosen } from "./places.js?v=dev";
 
@@ -223,7 +223,8 @@ function showLibraries() {
   const hasCollection = libraries.some((name) => name !== FIRST_LIBRARY) || all.length > 0;
   $("activeCollectionContent").hidden = !hasCollection;
   if (!hasCollection) emit("nocollections");
-  $("recordingLibraries").replaceChildren(...libraries.filter((name) => name !== FIRST_LIBRARY || all.some((item) => libraryOf(item) === name)).map((name) => {
+  const shownLibraries = libraries.filter((name) => name !== FIRST_LIBRARY || all.some((item) => libraryOf(item) === name));
+  $("recordingLibraries").replaceChildren(...(shownLibraries.length ? shownLibraries.map((name) => {
     const own = all.filter((item) => libraryOf(item) === name);
     const shown = name === library_;
     const act = (label, work, style) => {
@@ -244,7 +245,7 @@ function showLibraries() {
         ...(name === FIRST_LIBRARY ? [] : [act("Delete", async () => { await openLibrary(name); await deleteLibrary(); }, "btn-danger-quiet")]),
       ]),
     ]);
-  }));
+  }) : [emptyState("No recording libraries kept here yet.")]));
   $("shownLibrary").textContent = library_ === FIRST_LIBRARY ? "ACTIVE COLLECTION" : `ACTIVE COLLECTION: ${library_.toUpperCase()}`;
 }
 
@@ -435,8 +436,8 @@ function track(item, text, done, total) {
 }
 
 // The names a person knows a recording by.
-const named = (item) => [item.metadata?.artist_name, item.metadata?.track_name].filter(Boolean).join(" - ")
-  || item.original_filename;
+const named = (item, index = 0) => [item.metadata?.artist_name, item.metadata?.track_name].filter(Boolean).join(" - ")
+  || item.original_filename || item.metadata?.title || item.metadata?.filename || `Recording ${index + 1}`;
 
 // What is held of a recording here, each with its size.
 function holdings(item) {
@@ -483,7 +484,7 @@ function editRecording(item, host) {
 function renderFiles() {
   const backend = chosen();
   rows.clear();
-  $("datasetFileList").replaceChildren(...items.map((item) => {
+  $("datasetFileList").replaceChildren(...(items.length ? items.map((item, index) => {
     const facts = item.pcm || item.sent;
     const audio = facts
       ? `${(facts.duration_ms / 1000).toFixed(1)} s · ${facts.sample_rate} Hz · ${facts.channels} ch`
@@ -500,7 +501,7 @@ function renderFiles() {
     if (item.error) actions.append(button("Retry", () => retry(item)));
     return element("div", { className: "dataset-file-row" }, [
       element("div", { className: "recording-file-description" }, [
-        element("strong", { textContent: named(item) }),
+        element("strong", { textContent: named(item, index) }),
         line([item.original_filename, audio].filter(Boolean).join(" · ")),
         line(holdings(item)),
         ...(item.note ? [line(`Note: ${item.note}`)] : []),
@@ -512,7 +513,7 @@ function renderFiles() {
       element("span", { className: "tag-muted", textContent: stateOf(item, backend) }),
       editForm,
     ]);
-  }));
+  }) : [emptyState("No recordings in this library yet.")]));
   emit("recordingschanged");
   showLibraries();
   // Only source files are processed: a library of tokens has nothing to set.
