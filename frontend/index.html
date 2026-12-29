@@ -178,8 +178,8 @@
 <div class="panel-kicker">IN THIS BROWSER</div>
 <div id="recordingLibraries" class="model-list"></div>
 </div>
-<div class="panel">
-<div class="panel-kicker" id="shownLibrary">ACTIVE COLLECTION</div>
+<div class="panel" id="activeCollectionCard">
+<div id="activeCollectionContent" hidden>
 <div class="job-metrics" id="libraryRecordings"></div>
 <fieldset id="processPlace" class="plain">
 <legend class="field-label">Processing</legend>
@@ -204,6 +204,7 @@
 </div>
 <label class="check-line"><input id="datasetAutoSplits" type="checkbox" checked> Assign train / validation / test splits by artist group</label>
 <textarea id="datasetManifestEditor" aria-label="Manifest of this library" hidden></textarea>
+</div>
 </div>
 </div>
 <div id="serverRecordings"></div>
@@ -236,7 +237,7 @@
 <div data-library="servers">
 <div class="panel library-actions-card">
 <div class="panel-kicker">SERVER ACTIONS</div>
-<p class="panel-description">Add and manage the backend servers used by Libraries, Recordings, Train and Generate.</p>
+
 <div class="button-row"><button id="addServer" class="btn-primary-custom" type="button">Add new Server</button></div>
 </div>
 <p id="serverListEmpty" class="panel-description">No server yet.</p>
