@@ -4,7 +4,7 @@ import { request } from "./http.js?v=dev";
 import { setCards } from "./places.js?v=dev";
 import { gpuCheck } from "./gpu-check.js?v=dev";
 import { addServer, byId, changeServer, chosenServer, list, nameOf, removeServer, setToken, tokenOf } from "./servers.js?v=dev";
-import { $, element, emptyState, emit, invalid, on, status } from "./ui.js?v=dev";
+import { $, element, emit, invalid, on, status } from "./ui.js?v=dev";
 
 // What a successful test of the server chosen for a step sets off.
 const CONNECTED = { train: "connected", generate: "generationconnected" };
