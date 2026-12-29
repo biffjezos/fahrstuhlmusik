@@ -633,8 +633,8 @@ async function read(job) {
         if (!inBrowser(backend) && sentFor(item, backend)) continue;
         // A file the server reads itself is not decoded here.
         if (backend === "original") {
-          readingNow = `Processing ${name} · extracting audio from ${formatOf(item) || "the file"}…`;
-          report(readingNow);
+          job.readingNow = `Processing ${name} · extracting audio from ${formatOf(item) || "the file"}…`;
+          if (library_ === job.library) { readingNow = job.readingNow; report(job.readingNow); }
           track(item, "Extracting audio…", undefined, undefined, job);
           const found = await sendable(item.sourceFile);
           // Removed or stopped meanwhile: nothing more is done with it.
@@ -653,10 +653,10 @@ async function read(job) {
         if (sent) {
           // Nothing left to do here.
         } else if (inBrowser(backend) && fft) {
-          await makeFrames(item, name, payload, facts, fft);
+          await makeFrames(item, name, payload, facts, fft, job);
         } else if (inBrowser(backend)) {
           tokenizer ||= browserTokenizer(backend);
-          await makeTokens(tokenizer, item, name, payload, facts, AbortSignal.any([stop.signal, current.abort.signal]));
+          await makeTokens(tokenizer, item, name, payload, facts, AbortSignal.any([stop.signal, job.current.abort.signal]), job);
         } else {
           await sendRecordings([{ id: item.item_id, name: item.original_filename, position: name, format: "raw audio", blob: payload, sha256 }],
             backend === "original" ? "container" : "decoded", job);
@@ -702,7 +702,7 @@ async function processOnServer(pending, backend, fft, job) {
   const doing = fft ? "Making frames on the server" : "Tokenizing on the server";
   const open = new Map();
   const version = fft ? null : await inputVersion();
-  const retried = (run) => self.untilReached(run, { stopped: () => stop.signal.aborted || job.abortController.signal.aborted, tell: report });
+  const retried = (run) => self.untilReached(run, { stopped: () => stop.signal.aborted || job.abortController.signal.aborted, tell: (message) => { job.readingNow = message; if (library_ === job.library) report(message); } });
   const ask = (path, options) => retried(() => request(path, { server: "process", ...options }));
   const settle = async (item, state) => {
     if (state.state === "done") {
@@ -748,12 +748,12 @@ async function processOnServer(pending, backend, fft, job) {
     const secondsOf = (facts) => (fft ? Math.ceil(facts.duration_ms / 1000) : tokenSteps(facts));
     while (open.size) {
       const [item] = [...open].find(([, known]) => known.state === "running") || [...open][0];
-      readingNow = `${doing} · ${sent.length - open.size + 1} of ${sent.length}: ${item.original_filename}…`;
+      job.readingNow = `${doing} · ${sent.length - open.size + 1} of ${sent.length}: ${item.original_filename}…`;
+      if (library_ === job.library) { readingNow = job.readingNow; report(job.readingNow); }
       for (const [waitingItem, known] of open) {
-        if (known.state === "running") track(waitingItem, `${doing} ${known.segments}/${secondsOf(waitingItem.sent)} s`, known.segments, secondsOf(waitingItem.sent));
-        else track(waitingItem, known.waiting ? `Waiting: ${known.waiting}` : "Queued on the server");
+        if (known.state === "running") track(waitingItem, `${doing} ${known.segments}/${secondsOf(waitingItem.sent)} s`, known.segments, secondsOf(waitingItem.sent), job);
+        else track(waitingItem, known.waiting ? `Waiting: ${known.waiting}` : "Queued on the server", undefined, undefined, job);
       }
-      report(readingNow);
       await new Promise((resolve) => setTimeout(resolve, 1000));
       for (const waitingItem of [...open.keys()]) {
         if (stop.signal.aborted || job.abortController.signal.aborted) throw stopped();
@@ -763,7 +763,7 @@ async function processOnServer(pending, backend, fft, job) {
       }
     }
   } catch (error) {
-    for (const item of open.keys()) track(item);
+    for (const item of open.keys()) track(item, undefined, undefined, undefined, job);
     if (!stop.signal.aborted) throw error;
     await Promise.all([...open.keys()].map((item) => request(url(item), { server: "process", method: "DELETE" })));
   }
@@ -1074,23 +1074,25 @@ async function send() {
   await persist();
 }
 
-async function makeFrames(item, name, payload, facts, fft) {
-  readingNow = `Processing ${name} · making frames…`;
-  report(readingNow);
-  track(item, "Making frames…");
+async function makeFrames(item, name, payload, facts, fft, job) {
+  job.readingNow = `Processing ${name} · making frames…`;
+  if (library_ === job.library) { readingNow = job.readingNow; report(job.readingNow); }
+  track(item, "Making frames…", undefined, undefined, job);
   item.frames = { ...item.frames, [fft]: await inBackground({ frames: payload, fft }) };
   item.pcm = facts;
   item.state = "ADDED";
 }
 
-async function makeTokens(tokenizer, item, name, payload, facts, signal) {
+async function makeTokens(tokenizer, item, name, payload, facts, signal, job) {
   const seconds = tokenSteps(facts);
-  readingNow = `Processing ${name} · tokenizing…`;
-  report(readingNow);
-  track(item, "Loading the tokenizer…");
+  job.readingNow = `Processing ${name} · tokenizing…`;
+  if (library_ === job.library) { readingNow = job.readingNow; report(job.readingNow); }
+  track(item, "Loading the tokenizer…", undefined, undefined, job);
   Object.assign(item, await tokenizer.tokens(payload, (second) => {
-    report(`Processing ${name} · tokenizing ${second}/${seconds} s…`);
-    track(item, `Tokenizing ${second}/${seconds} s`, second, seconds);
+    const message = `Processing ${name} · tokenizing ${second}/${seconds} s…`;
+    job.readingNow = message;
+    if (library_ === job.library) report(message);
+    track(item, `Tokenizing ${second}/${seconds} s`, second, seconds, job);
   }, signal), { pcm: facts });
   item.state = "ADDED";
 }
