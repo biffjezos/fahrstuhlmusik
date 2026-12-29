@@ -35,7 +35,6 @@
 .log { max-height: 24rem; overflow: auto; white-space: pre-wrap; }
 fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 .server-list { list-style: none; padding: 0; margin: 0 0 12px; }
-.server-entry { border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 12px; }
 .guide { max-width: 900px; }
 .progress-bar { width: 0; }
 .notification-host { position: fixed; top: 12px; right: 12px; z-index: 1090; display: grid; gap: 8px; max-width: 420px; }
@@ -110,7 +109,7 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 #serverRecordings .model-list,
 #serverManifests .model-list{max-height:360px;overflow-y:auto;padding-right:10px;scrollbar-gutter:stable}
 .server-cards{display:grid;gap:var(--page-content-gap);margin-top:var(--page-content-gap)}
-.server-entry,.new-card{margin:0;padding:22px}
+.new-card{margin:0;padding:22px}
 .server-entry .panel-heading-row{margin-bottom:16px}
 .server-entry .gpu-check{margin-top:14px}
 #serverListEmpty{padding:16px 20px;margin:0 0 16px}
@@ -130,7 +129,7 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
   .model-list{max-height:320px}
   .recording-process-actions{align-items:stretch}
   .recording-process-actions .button-row:last-child{margin-left:0}
-  .server-entry,.new-card{padding:17px}
+  .new-card{padding:17px}
 }
 
 /* Equal-height recording collections and file queues */
