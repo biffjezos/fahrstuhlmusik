@@ -140,3 +140,18 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 .settings-card .panel-heading-row>h3{font:600 19px var(--display);letter-spacing:-.7px;margin:0}
 .settings-card .panel-body[hidden]{display:none!important}
 .settings-card.is-collapsed .panel-heading-row{margin-bottom:0}
+
+
+/* One button language: filled actions, outlined supporting actions, and destructive outlines. */
+.btn-primary-custom,.btn-generate{background:var(--accent);color:#171a12;border:1px solid var(--accent);border-radius:6px;padding:10px 13px;text-decoration:none;font-weight:700;font-size:11px;display:inline-flex;gap:8px;align-items:center;justify-content:center;transition:background .16s,border-color .16s,color .16s}
+.btn-primary-custom:hover,.btn-generate:hover{background:#e5ff83;border-color:#e5ff83;color:#111}
+.btn-outline-custom,.btn-quiet,.btn-danger-quiet,.btn-delete-quiet{background:transparent;border:1px solid var(--accent);color:var(--accent);border-radius:6px;padding:10px 13px;font-size:11px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;transition:background .16s,border-color .16s,color .16s}
+.btn-outline-custom:hover,.btn-quiet:hover,.btn-danger-quiet:hover{background:var(--accent);border-color:var(--accent);color:#171a12}
+.btn-danger-quiet{border-color:var(--accent);color:var(--accent)}
+.btn-delete-quiet{border-color:#b65b48;color:#f09a83}
+.btn-delete-quiet:hover{background:#b65b48;border-color:#b65b48;color:#fff}
+button:disabled,.btn-primary-custom:disabled,.btn-outline-custom:disabled,.btn-quiet:disabled,.btn-danger-quiet:disabled,.btn-delete-quiet:disabled{background:#252923!important;border-color:#3b4038!important;color:#73796f!important;cursor:not-allowed;opacity:1}
+.library-switch [aria-pressed=true],.settings-context-switch [aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#171a12}
+.settings-context-switch{margin:0 0 14px}
+.panel-collapse-toggle{font-size:15px}
+.panel-collapse-toggle .bi{display:block;font-size:14px;line-height:1}
