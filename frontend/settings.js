@@ -48,7 +48,7 @@ function render() {
   const contexts = [];
   for (const trainer of window.Trainers.list) {
     for (const group of new Set(trainer.settings.map((setting) => setting.group))) {
-      const card = element("div", { className: "settings-card" }, [
+      const card = element("div", { className: "panel" }, [
         element("h3", { textContent: group }),
         element("div", { className: "form-grid" }, trainer.settings.filter((setting) => setting.group === group).map((setting) =>
           element("div", {}, [
@@ -79,7 +79,7 @@ function render() {
   $("settingsContextSwitch").replaceChildren(...buttons);
   for (const choice of buttons) choice.addEventListener("click", () => {
     const selected = choice.dataset.settingsTarget;
-    for (const card of document.querySelectorAll(".settings-card")) {
+    for (const card of document.querySelectorAll("[data-settings-context]")) {
       const body = card.querySelector(".panel-body");
       if (!body) continue;
       const expanded = card.dataset.settingsContext === selected;
