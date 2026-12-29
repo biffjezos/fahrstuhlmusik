@@ -177,8 +177,11 @@ button:disabled,.btn-primary-custom:disabled,.btn-outline-custom:disabled,.btn-q
 /* Primary actions first, supporting actions after, destructive actions at the far edge. */
 .button-row>.btn-primary-custom,.button-row>.btn-generate{order:0}
 .button-row>.btn-outline-custom,.button-row>.btn-quiet{order:1}
-.button-row>.btn-danger-quiet,.button-row>.btn-delete-quiet{order:2;margin-left:0}
-.row-actions .btn-delete-quiet,.row-actions .btn-danger-quiet{margin-left:0}
+.button-row>.btn-danger-quiet,.button-row>.btn-delete-quiet{order:2}
+.button-row>.btn-delete-quiet{margin-left:auto}
+.button-row>.btn-danger-quiet{margin-left:0}
+.row-actions .btn-delete-quiet{margin-left:auto}
+.row-actions .btn-danger-quiet{margin-left:0}
 .recording-process-actions .button-row{justify-content:flex-start}
 .collection-rights{margin:14px 0 0;padding-top:12px;border-top:1px solid var(--line)}
 .inline-form{max-width:520px;margin-top:16px;padding:14px;border:1px solid var(--line);border-radius:7px;background:var(--surface-2)}
@@ -221,7 +224,9 @@ button:disabled,.btn-primary-custom:disabled,.btn-outline-custom:disabled,.btn-q
 /* Apply the same action hierarchy inside model and recording row toolbars. */
 .row-actions>.btn-primary-custom,.row-actions>.btn-generate{order:0}
 .row-actions>.btn-outline-custom,.row-actions>.btn-quiet{order:1}
-.row-actions>.btn-danger-quiet,.row-actions>.btn-delete-quiet{order:2;margin-left:0}
+.row-actions>.btn-danger-quiet,.row-actions>.btn-delete-quiet{order:2}
+.row-actions>.btn-delete-quiet{margin-left:auto}
+.row-actions>.btn-danger-quiet{margin-left:0}
 
 
 /* Shared collection empty state: one component, one visual treatment. */
