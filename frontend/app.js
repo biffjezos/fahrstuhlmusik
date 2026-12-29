@@ -44,6 +44,15 @@ function showLibrary(name) {
   for (const choice of document.querySelectorAll("[data-show-library]")) {
     choice.setAttribute("aria-pressed", String(choice.dataset.showLibrary === name));
   }
+  const actionTitles = {
+    models: "NEW MODEL",
+    recordings: "COLLECTION (for recordings)",
+    manifests: "NEW TRAINING MANIFEST",
+    music: "NEW MUSIC",
+    servers: "NEW SERVER",
+  };
+  const actionHeading = document.querySelector(`[data-library="${name}"] > .panel .panel-kicker`);
+  if (actionHeading && actionTitles[name]) actionHeading.textContent = actionTitles[name];
 }
 for (const choice of document.querySelectorAll("[data-show-library]")) {
   choice.addEventListener("click", () => showLibrary(choice.dataset.showLibrary));
@@ -76,11 +85,13 @@ function enhancePanel(panel) {
   const toggle = document.createElement("button");
   toggle.type = "button";
   toggle.className = "panel-collapse-toggle";
-  toggle.setAttribute("aria-label", "Collapse card");
-  toggle.setAttribute("aria-expanded", "true");
-  toggle.innerHTML = '<i class="bi bi-chevron-down" aria-hidden="true"></i>';
+  toggle.setAttribute("aria-label", "Expand card");
+  toggle.setAttribute("aria-expanded", "false");
+  toggle.innerHTML = '<i class="bi bi-chevron-right" aria-hidden="true"></i>';
   const body = document.createElement("div");
   body.className = "panel-body";
+  body.hidden = true;
+  panel.classList.add("is-collapsed");
   for (const child of [...panel.children]) {
     if (child === heading) head.append(child);
     else body.append(child);

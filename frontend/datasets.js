@@ -225,8 +225,8 @@ function showLibraries() {
   if (content) content.hidden = !hasCollection;
   if (!hasCollection) emit("nocollections");
   const shownLibraries = libraries.filter((name) => name !== FIRST_LIBRARY || all.some((item) => libraryOf(item) === name));
-  const list = $("recordingLibraries");
-  if (list) list.replaceChildren(...(shownLibraries.length ? shownLibraries.map((name) => {
+  const librariesList = $("recordingLibraries");
+  if (librariesList) librariesList.replaceChildren(...(shownLibraries.length ? shownLibraries.map((name) => {
     const own = all.filter((item) => libraryOf(item) === name);
     const shown = name === library_;
     const act = (label, work, style) => {
