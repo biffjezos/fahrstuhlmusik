@@ -104,8 +104,8 @@ function enhancePanel(panel) {
   });
 }
 function enhancePanels(root = document) {
-  if (root.matches?.(".panel")) enhancePanel(root);
-  root.querySelectorAll?.(".panel").forEach(enhancePanel);
+  if (root.matches?.(".panel, .settings-card")) enhancePanel(root);
+  root.querySelectorAll?.(".panel, .settings-card").forEach(enhancePanel);
 }
 enhancePanels();
 new MutationObserver((records) => {
