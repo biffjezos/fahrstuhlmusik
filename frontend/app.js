@@ -81,16 +81,17 @@ function enhancePanel(panel) {
     node.matches(".panel-kicker, h3, h2, .panel-top"));
   if (!heading) return;
   panel.dataset.enhanced = "true";
+  panel.classList.add("card");
   const head = document.createElement("div");
-  head.className = "panel-heading-row";
+  head.className = "panel-heading-row card-header";
   const toggle = document.createElement("button");
   toggle.type = "button";
-  toggle.className = "panel-collapse-toggle";
+  toggle.className = "btn btn-outline-secondary panel-collapse-toggle";
   toggle.setAttribute("aria-label", "Expand card");
   toggle.setAttribute("aria-expanded", "false");
   toggle.innerHTML = '<i class="bi bi-chevron-right" aria-hidden="true"></i>';
   const body = document.createElement("div");
-  body.className = "panel-body";
+  body.className = "panel-body card-body";
   body.hidden = true;
   panel.classList.add("is-collapsed");
   for (const child of [...panel.children]) {

@@ -242,3 +242,42 @@ button:disabled,.btn-primary-custom:disabled,.btn-outline-custom:disabled,.btn-q
 .server-collection-card[open]>summary{margin-bottom:14px}
 .server-collection-card[open]>summary::after{content:"−"}
 .server-collection-card>.inline-status{margin-top:0}
+
+
+/* Bootstrap components provide the structure; Fahrstuhlmusik variables keep its visual language. */
+.card.panel{--bs-card-bg:var(--surface);--bs-card-border-color:var(--line);--bs-card-border-radius:10px;--bs-card-spacer-y:0;--bs-card-spacer-x:0;color:var(--text);padding:0;overflow:visible}
+.panel-heading-row.card-header{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:18px;margin:0 0 16px;padding:22px 22px 0;color:inherit;background:transparent;border:0}
+.panel-body.card-body{min-width:0;padding:0 22px 22px;color:inherit}
+.panel.is-collapsed .panel-heading-row.card-header{margin-bottom:0;padding-bottom:22px}
+.guide .card.panel{padding:0}
+.guide .card-header{padding:20px 22px 0;background:transparent;border:0}
+.guide .card-body{padding:14px 22px 22px}
+.guide .card-header .card-title{margin:0;color:var(--text);font-size:19px}
+.topbar.navbar{padding:0;min-height:70px}
+.topbar .navbar-brand{padding:0;margin:0;line-height:1.2}
+.sidebar.navbar{align-items:stretch}
+.check-line.form-check{padding-left:0;margin-bottom:0;gap:8px}
+.check-line.form-check .form-check-input{margin:0;float:none;flex:0 0 auto}
+.library-switch.nav,.settings-context-switch.nav{align-items:center}
+.library-switch .nav-link{cursor:pointer}
+.primary-menu.navbar{padding:14px 0}
+.primary-menu .nav-link{color:#aeb3a8;text-decoration:none;padding:7px 10px;border-radius:7px;font-size:13px}
+.primary-menu .nav-link:hover,.primary-menu .nav-link.active{color:var(--accent);background:#252a21}
+.side-nav .nav-link{color:#aeb3a8;text-decoration:none}
+.side-nav .nav-link:hover,.side-nav .nav-link.active{background:#252a21;color:var(--accent)}
+.panel-kicker.card-title{font:9px var(--mono);letter-spacing:1.1px;color:#8d9585;margin-bottom:0}
+.panel-description.card-text{font-size:11px;line-height:1.65;color:var(--muted)}
+.inline-status.form-text{font-size:11px;line-height:1.5;color:#8f9886}
+.inline-status.is-error,.inline-status.text-danger{color:#ff9b80!important}
+.field-error.invalid-feedback{font-size:12px}
+.notification.alert{margin:0;color:var(--text);border-radius:8px}
+.model-list.list-group{display:grid;gap:8px;border:0;background:transparent}
+.model-list .list-group-item{background:#20241e;border:1px solid #343b30;color:var(--text);border-radius:6px}
+.version-chip.badge{font:9px var(--mono);letter-spacing:1.1px;color:var(--accent);background:transparent;border:1px solid #49513b;padding:7px 10px;border-radius:4px}
+.tag-muted.badge,.live-pill.badge,.tag-experimental.badge,.pipeline-state.badge{font:10px var(--mono);letter-spacing:.5px}
+.form-check-input{background-color:#111410;border-color:#48503f}
+.form-check-input:checked{background-color:var(--accent);border-color:var(--accent)}
+.form-check-input:focus{border-color:var(--accent);box-shadow:0 0 0 .25rem #d7f36a30}
+.form-range{accent-color:var(--accent)}
+.server-cards.d-grid{gap:var(--page-content-gap)}
+@media(max-width:760px){.panel-heading-row.card-header{padding:17px 17px 0}.panel-body.card-body{padding:0 17px 17px}.panel.is-collapsed .panel-heading-row.card-header{padding-bottom:17px}.guide .card-header{padding:17px 17px 0}.guide .card-body{padding:14px 17px 17px}.topbar.navbar{min-height:54px}}

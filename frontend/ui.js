@@ -2,15 +2,84 @@
 // saved by themselves.
 export const $ = (id) => document.getElementById(id);
 
+const BOOTSTRAP_CLASS_MAP = {
+  panel: ["card"],
+  "panel-kicker": ["card-title", "text-uppercase"],
+  "panel-description": ["card-text", "text-body-secondary"],
+  "field-label": ["form-label"],
+  "inline-status": ["form-text"],
+  "button-row": ["d-flex", "flex-wrap", "gap-2"],
+  "row-actions": ["d-flex", "gap-2"],
+  "btn-primary-custom": ["btn", "btn-primary"],
+  "btn-outline-custom": ["btn", "btn-outline-secondary"],
+  "btn-danger-quiet": ["btn", "btn-outline-danger"],
+  "btn-delete-quiet": ["btn", "btn-outline-danger"],
+  "btn-quiet": ["btn", "btn-secondary"],
+  "text-link": ["link-secondary"],
+  "model-list": ["list-group"],
+  "model-row": ["list-group-item", "d-flex", "flex-wrap"],
+  "file-list": ["list-group"],
+  "small-muted": ["small", "text-body-secondary"],
+  "empty-state": ["small", "text-body-secondary"],
+  "field-error": ["invalid-feedback", "d-block", "text-danger"],
+  notification: ["alert", "alert-danger", "d-flex", "align-items-center", "gap-2"],
+  "library-context-button": ["nav-link"],
+  "settings-context-button": ["nav-link"],
+  "live-pill": ["badge"],
+  "tag-muted": ["badge"],
+  "tag-experimental": ["badge"],
+  "pipeline-state": ["badge"],
+  "manifest-entry-title": ["fw-semibold"],
+  "pipeline-panel": ["card"],
+  "pipeline-step": ["list-group-item"],
+  "pipeline-index": ["badge", "text-bg-secondary"],
+  "dataset-file-row": ["list-group-item"],
+  "rights-note": ["alert", "alert-info"],
+  "pipeline-warning": ["alert", "alert-warning"],
+  "dataset-progress-overlay": ["alert", "alert-info"],
+  "connection-strip": ["alert", "d-flex", "align-items-center"],
+  "app-footer": ["small", "text-body-secondary"],
+  "recording-edit-field": ["form-label"],
+  "server-list": ["list-unstyled"],
+  "server-cards": ["d-grid", "gap-3"],
+  "custom-progress": ["progress"],
+  "chart-readout": ["small", "text-body-secondary"],
+  "chart-legend": ["small", "text-body-secondary"],
+  "link-status": ["btn", "btn-link"],
+  "link-details": ["card", "shadow"],
+};
+function applyBootstrapClasses(node) {
+  const tokens = new Set(node.classList);
+  const add = (...classes) => classes.forEach((name) => {
+    if (!tokens.has(name)) { node.classList.add(name); tokens.add(name); }
+  });
+  for (const [source, classes] of Object.entries(BOOTSTRAP_CLASS_MAP)) if (tokens.has(source)) add(...classes);
+  if (node.tagName === "BUTTON" && !tokens.has("btn") && !tokens.has("nav-link")) add("btn", "btn-secondary");
+  if (node.tagName === "INPUT") {
+    if (node.type === "checkbox" || node.type === "radio") add("form-check-input");
+    else if (!["file", "hidden", "submit", "button", "reset", "image"].includes(node.type)) add("form-control");
+    if (node.type === "range") {
+      node.classList.remove("form-control"); tokens.delete("form-control"); add("form-range");
+    }
+  }
+  if (node.tagName === "SELECT") add("form-select");
+  if (node.tagName === "TEXTAREA") add("form-control");
+  if (node.tagName === "SMALL") add("small", "text-body-secondary");
+  if (node.tagName === "STRONG") add("fw-semibold");
+  if (/^H[2-6]$/.test(node.tagName)) add("card-title");
+  if (tokens.has("check-line")) node.querySelectorAll('input[type="checkbox"], input[type="radio"]').forEach((input) => input.classList.add("form-check-input"));
+}
+
 export function element(tag, properties = {}, children = []) {
   const node = Object.assign(document.createElement(tag), properties);
   if (tag === "button" && properties.textContent) {
     const label = properties.textContent.trim();
-    if (label === "Delete" || label === "Remove") node.className = "btn-delete-quiet";
-    else if (/^(Save|Export|Download|Stop|Cancel)/i.test(label)) node.className = "btn-outline-custom";
-    else if (/^(Load|New |Add |Generate|Train$|Process$|Copy to |Send to )/i.test(label)) node.className = "btn-primary-custom";
+    if (label === "Delete" || label === "Remove") node.classList.add("btn-delete-quiet");
+    else if (/^(Save|Export|Download|Stop|Cancel)/i.test(label)) node.classList.add("btn-outline-custom");
+    else if (/^(Load|New |Add |Generate|Train$|Process$|Copy to |Send to )/i.test(label)) node.classList.add("btn-primary-custom");
   }
   node.append(...children);
+  applyBootstrapClasses(node);
   return node;
 }
 
@@ -37,6 +106,7 @@ export function status(id, message, bad = false) {
   if (!node) return;
   node.textContent = message;
   node.classList.toggle("is-error", bad);
+  node.classList.toggle("text-danger", bad);
 }
 
 // For failures that have no status line of their own.
