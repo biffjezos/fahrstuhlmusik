@@ -238,7 +238,7 @@ function showLibraries() {
       element("div", { className: "row-actions" }, [
         open,
         act("Save to file", async () => { await openLibrary(name); await saveLibrary(); }, "btn-outline-custom"),
-        ...(name === FIRST_LIBRARY ? [] : [act("Delete", async () => { await openLibrary(name); await deleteLibrary(); }, "btn-danger-quiet")]),
+        ...(name === FIRST_LIBRARY ? [] : [act("Delete", async () => { await openLibrary(name); await deleteLibrary(); }, "btn-delete-quiet")]),
       ]),
     ]);
   }));
