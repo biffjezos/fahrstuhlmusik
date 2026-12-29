@@ -92,8 +92,8 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 .panel.is-collapsed .panel-heading-row{margin-bottom:0}
 .model-list{max-height:360px;overflow-y:auto;overflow-x:hidden;padding-right:10px;scrollbar-gutter:stable;overscroll-behavior:contain}
 /* Hide the intentionally empty status row above the browser model list. */
-.panel:has(>#localModelStatus) #localModelStatus:empty{display:none}
-.panel:has(>#localModelStatus) #localModelList{margin-top:0}
+.panel:has(#localModelStatus) #localModelStatus:empty{display:none}
+.panel:has(#localModelStatus) #localModelList{margin-top:0}
 .file-list{max-height:320px;overflow-y:auto;overflow-x:hidden;padding-right:10px;scrollbar-gutter:stable}
 .model-row{display:flex;flex-direction:column;align-items:stretch;gap:10px}
 .model-row>div:first-child{min-width:0;overflow-wrap:anywhere}
