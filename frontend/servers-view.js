@@ -85,7 +85,8 @@ function addRow(server) {
 
   name.input.addEventListener("change", () => {
     changeServer(id, { name: name.input.value.trim() });
-    node.querySelector(".panel-kicker").textContent = `SERVER · ${nameOf(byId(id)).toUpperCase()}`;
+    const heading = node.querySelector(".panel-kicker");
+    if (heading) heading.textContent = `SERVER · ${nameOf(byId(id)).toUpperCase()}`;
     changed();
   });
   url.input.addEventListener("change", () => {
