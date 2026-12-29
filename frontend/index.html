@@ -89,6 +89,7 @@
 
 <section data-view="generate" data-title="Generate" class="section-block">
 <div class="panel">
+<div class="panel-kicker">GENERATION SETTINGS</div>
 <div data-place="generate"></div>
 <div class="form-grid">
 <div><label class="field-label" for="generateModel">Model</label><select id="generateModel" class="form-select dark-input"><option value="">Select a model</option></select></div>
@@ -239,11 +240,12 @@
 <p class="panel-description">Add and manage the backend servers used by Libraries, Recordings, Train and Generate.</p>
 <div class="button-row"><button id="addServer" class="btn-primary-custom" type="button">Add new Server</button></div>
 </div>
-<p id="serverListEmpty" class="panel panel-description">No server yet.</p>
+<p id="serverListEmpty" class="panel-description">No server yet.</p>
 <div id="serverList" class="server-cards" aria-live="polite"></div>
 </div>
 <div data-library="music">
 <div class="panel">
+<div class="panel-kicker">MUSIC ACTIONS</div>
 <div class="button-row"><a class="btn-primary-custom" href="#generate">New music ↗</a><button id="loadSong" class="btn-outline-custom" type="button">Load from file</button></div>
 <input type="file" id="loadSongFile" accept="audio/*" aria-label="Audio file to load" hidden>
 <div id="musicStatus" class="inline-status" role="status"></div>
