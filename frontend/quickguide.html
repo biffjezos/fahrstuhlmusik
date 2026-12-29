@@ -11,11 +11,12 @@
 <body>
 
 <main class="container py-5 guide">
-<nav class="primary-menu navbar nav nav-pills" aria-label="Main navigation"><a href="./index.html" class="nav-link">Dashboard</a><a href="./index.html" class="nav-link">Libraries</a><span class="menu-divider" role="separator"></span><a href="./index.html" class="nav-link">Train</a><a href="./index.html" class="nav-link">Generate</a><span class="menu-divider" role="separator"></span><a href="./index.html" class="nav-link">Settings</a><a class="nav-link active" href="./quickguide.html">Quickguide</a></nav>
-  <div class="eyebrow mt-4 text-uppercase">FAHRSTUHLMUSIK / HELP</div>
+<nav class="primary-menu" aria-label="Main navigation"><a href="./index.html#dashboard">Dashboard</a><a href="./index.html#models">Libraries</a><a href="./index.html#settings">Settings</a><span class="menu-divider" role="separator"></span><a href="./index.html#train">Train</a><a href="./index.html#generate">Generate</a><span class="menu-divider" role="separator"></span><a class="active" href="./quickguide.html">Quickguide</a></nav>
+  <div class="eyebrow mt-4">FAHRSTUHLMUSIK / HELP</div>
   <h1 class="display-5 mt-2">Training quickguide</h1>
   <p class="lead">From a folder of recordings to a trained model. This guide covers training only, not music generation.</p>
-  <div class="panel mt-4 card"><div class="card-header bg-transparent border-0"><h2 class="card-title mb-0">1. Deploy the GPU backend on Vast.ai</h2></div><div class="card-body">
+  <div class="panel mt-4">
+    <h2>1. Deploy the GPU backend on Vast.ai</h2>
     <ol>
       <li>Build and publish the backend image from <code>backend/Dockerfile</code>. Use the tag from the successful image-build workflow.</li>
       <li>Create a Vast.ai template using that image and attach persistent storage mounted at <code>/app/data</code>.</li>
@@ -24,11 +25,13 @@
       <li>Start the instance and copy the temporary HTTPS URL printed by the Cloudflare tunnel.</li>
     </ol>
     <p>Required settings: <code>PORT=8080</code>, <code>DATA_DIR=/app/data</code>, <code>API_TOKEN</code> (at least 32 characters; the server does not start without it), <code>ALLOWED_ORIGINS</code>, <code>CLOUDFLARE_TUNNEL=quick</code>. Map no port: the server is reached through the tunnel only.</p>
-  </div></div>
-  <div class="panel mt-3 card"><div class="card-header bg-transparent border-0"><h2 class="card-title mb-0">2. Connect the app</h2></div><div class="card-body">
+  </div>
+  <div class="panel mt-3">
+    <h2>2. Connect the app</h2>
     <ol><li>Open the deployed frontend and go to <strong>Settings</strong>.</li><li>Press <strong>Add server</strong> and enter its address (Cloudflare or SSH forward) and API token. The app saves them and tests the connection by itself.</li><li>If it fails, the message says why. Check the URL, the token, the allowed origin and the instance logs.</li></ol>
-  </div></div>
-  <div class="panel mt-3 card"><div class="card-header bg-transparent border-0"><h2 class="card-title mb-0">3. Train</h2></div><div class="card-body">
+  </div>
+  <div class="panel mt-3">
+    <h2>3. Train</h2>
     <ol>
       <li>Under <strong>Libraries → Recordings</strong>, add your files (MP3, AAC, M4A, WAV, FLAC, OGG, MP4 or M4V) and confirm you have permission to train on them. The browser processes and keeps them; no server is needed, and a video is not uploaded, only its audio.</li>
       <li>Under <strong>Libraries → Models</strong>, name the model, set its size and press <strong>New model</strong>.</li>
@@ -38,11 +41,12 @@
       <li>Closing the page does not stop training. With <strong>Stop if no connection for N minutes</strong> above 0, the server stops the job once it heard nothing from the page for that long; <strong>Resume training</strong> goes on.</li>
       <li>When the job is <strong>completed</strong>, press <strong>Download trained model</strong>.</li>
     </ol>
-    <p class="small-muted small text-body-secondary">The dataset needs at least three independent artist or audio groups. Filenames like <code>Artist - Track.ext</code> are read for the artist. Use <strong>Edit</strong> on each recording to update its artist, title, album, genre and rights information. These details are saved automatically and carried into the training manifest.</p>
-  </div></div>
-  <div class="panel mt-3 card"><div class="card-header bg-transparent border-0"><h2 class="card-title mb-0">Important limitations</h2></div><div class="card-body">
+    <p class="small-muted">The dataset needs at least three independent artist or audio groups. Filenames like <code>Artist - Track.ext</code> are read for the artist. Under <strong>Advanced</strong> on Recordings you can edit the manifest: provenance, rights, artist IDs and splits.</p>
+  </div>
+  <div class="panel mt-3">
+    <h2>Important limitations</h2>
     <p>Transformer training runs on the GPU and has not been run on a real card yet. A successful build does not prove that training works on a Vast.ai GPU. Start with a short GPU smoke run before committing to a long experiment. This guide does not cover music generation.</p>
-  </div></div>
+  </div>
 </main>
 </body>
 </html>

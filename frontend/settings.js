@@ -1,6 +1,6 @@
 // The selected trainer's settings and the address of the model library. Each is
 // saved as soon as its field loses focus.
-import { $, element, emit, invalid, on, status } from "./ui.js?v=dev";
+import { $, element, emit, invalid, status } from "./ui.js?v=dev";
 
 const DEFAULTS = window.Trainers.defaults();
 
@@ -45,10 +45,9 @@ function input(setting) {
 // One card per group of a trainer's settings, built from its entry.
 function render() {
   const cards = [];
-  const contexts = [];
   for (const trainer of window.Trainers.list) {
     for (const group of new Set(trainer.settings.map((setting) => setting.group))) {
-      const card = element("div", { className: "panel" }, [
+      const card = element("div", { className: "settings-card" }, [
         element("h3", { textContent: group }),
         element("div", { className: "form-grid" }, trainer.settings.filter((setting) => setting.group === group).map((setting) =>
           element("div", {}, [
@@ -56,45 +55,12 @@ function render() {
             input(setting),
           ]))),
       ]);
-      const context = trainer.id + "-" + contexts.length;
-      card.dataset.settingsContext = context;
       card.dataset.trainer = trainer.id;
       card.hidden = trainer !== window.Trainers.selected();
-      contexts.push({ id: context, label: group, trainer: trainer.id });
       cards.push(card);
     }
   }
   $("trainerSettings").replaceChildren(...cards);
-  const buttons = contexts.map(({ id, label, trainer }) => {
-    const icons = { "Model": "cpu", "Transformer": "cpu", "Training": "sliders", "Generation": "soundwave", "Audio": "music-note", "Processing": "gear", "Published models": "cloud-arrow-down" };
-    const icon = icons[label] || "sliders";
-    const choice = element("button", { type: "button", className: "btn-outline-custom settings-context-button", innerHTML: `<i class="bi bi-${icon}" aria-hidden="true"></i><span class="context-label">${label}</span>`, title: label, "aria-label": label });
-    choice.dataset.settingsTarget = id;
-    choice.hidden = trainer !== window.Trainers.selected().id;
-    return choice;
-  });
-  const publishedChoice = element("button", { type: "button", className: "btn-outline-custom settings-context-button", innerHTML: '<i class="bi bi-cloud-arrow-down" aria-hidden="true"></i><span class="context-label">Published models</span>', title: "Published models", "aria-label": "Published models" });
-  publishedChoice.dataset.settingsTarget = "published-models";
-  buttons.push(publishedChoice);
-  $("settingsContextSwitch").replaceChildren(...buttons);
-  for (const choice of buttons) choice.addEventListener("click", () => {
-    const selected = choice.dataset.settingsTarget;
-    for (const card of document.querySelectorAll("[data-settings-context]")) {
-      const body = card.querySelector(".panel-body");
-      if (!body) continue;
-      const expanded = card.dataset.settingsContext === selected;
-      body.hidden = !expanded;
-      card.classList.toggle("is-collapsed", !expanded);
-      const toggle = card.querySelector(".panel-collapse-toggle");
-      if (toggle) {
-        toggle.setAttribute("aria-expanded", String(expanded));
-        toggle.setAttribute("aria-label", expanded ? "Collapse card" : "Expand card");
-        toggle.innerHTML = expanded ? '<i class="bi bi-chevron-down" aria-hidden="true"></i>' : '<i class="bi bi-chevron-right" aria-hidden="true"></i>';
-      }
-    }
-    for (const button of buttons) button.setAttribute("aria-pressed", String(button === choice));
-  });
-  emit("settingscontextsrendered");
 }
 
 $("resetSettings").addEventListener("click", () => {
@@ -102,8 +68,6 @@ $("resetSettings").addEventListener("click", () => {
   render();
   status("settingsStatus", "Default settings restored.");
 });
-
-on("trainerchange", render);
 
 render();
 

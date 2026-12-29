@@ -1,7 +1,7 @@
 // Generated music: the songs kept in this browser and those on each server.
 import { blobRequest, connectedTo, request, save } from "./http.js?v=dev";
 import { list, nameOf } from "./servers.js?v=dev";
-import { $, button, element, emptyState, on, status } from "./ui.js?v=dev";
+import { $, button, element, on, status } from "./ui.js?v=dev";
 
 const DATABASE = "fahrstuhlmusik-songs";
 const STORE = "songs";
@@ -43,24 +43,19 @@ function play(player, blob) {
 }
 
 function copyToGenerate(name, blob) {
-  const panel = $("copiedSong");
-  if (panel) panel.hidden = false;
-  const label = $("copiedSongName");
-  if (label) label.textContent = name;
+  $("copiedSong").hidden = false;
+  $("copiedSongName").textContent = name;
   play($("copiedSongPlayer"), blob);
-  window.dispatchEvent(new CustomEvent("navigateview", { detail: { view: "generate" } }));
+  location.hash = "#generate";
 }
 
-function row(title, bytes, buildActions) {
-  const player = element("audio", { className: "audio-player w-100", controls: true, hidden: true });
-  const actions = buildActions((blob) => play(player, blob));
+function row(title, bytes, actions) {
   return element("div", { className: "button-row model-row" }, [
     element("div", {}, [
       element("strong", { textContent: title }),
       element("div", { className: "small-muted", textContent: megabytes(bytes) }),
     ]),
     element("div", { className: "row-actions" }, actions),
-    player,
   ]);
 }
 
@@ -79,8 +74,8 @@ async function showLocal() {
   });
   songs.sort((a, b) => b.added - a.added);
   for (const song of songs) song.blob ||= new Blob([song.bytes], { type: song.type });
-  $("localSongs").replaceChildren(...songs.map(({ name, blob }) => row(name, blob.size, (playInRow) => [
-    button("Play", () => playInRow(blob)),
+  $("localSongs").replaceChildren(...songs.map(({ name, blob }) => row(name, blob.size, [
+    button("Play", () => play($("musicPlayer"), blob)),
     button("Copy to Generate", () => copyToGenerate(name, blob)),
     button("Save to file", () => save(blob, name), "btn-outline-custom"),
     button("Delete", attempt(say, async () => {
@@ -89,7 +84,7 @@ async function showLocal() {
       await showLocal();
     }), "btn-danger-quiet"),
   ])));
-  if (!songs.length) $("localSongs").replaceChildren(emptyState("No music kept here yet."));
+  if (!songs.length) $("localSongs").replaceChildren(element("div", { className: "small-muted", textContent: "No music kept here yet." }));
 }
 
 // Only the newest listing is shown.
@@ -108,7 +103,7 @@ async function showServers() {
     ]);
     return { server, id, node, found };
   });
-  $("serverSongs").replaceChildren(...(panels.length ? panels.map((panel) => panel.node) : [emptyState("No connected server has music to show yet.")]));
+  $("serverSongs").replaceChildren(...panels.map((panel) => panel.node));
   await Promise.all(panels.map(async ({ server, id, found }) => {
     const tell = (message, bad) => status(id, message, bad);
     const path = (name) => `/songs/${encodeURIComponent(name)}`;
@@ -121,8 +116,8 @@ async function showServers() {
     try {
       const songs = await request("/songs", { server: server.id });
       if (question !== asked) return;
-      found.replaceChildren(...songs.map(({ name, bytes }) => row(name, bytes, (playInRow) => [
-        button("Play", attempt(tell, async () => playInRow(await fetched(name)))),
+      found.replaceChildren(...songs.map(({ name, bytes }) => row(name, bytes, [
+        button("Play", attempt(tell, async () => play($("musicPlayer"), await fetched(name)))),
         button("Copy to browser", attempt(tell, async () => {
           await keepSong(name, await fetched(name));
           tell(`${name} is in this browser.`);
@@ -140,6 +135,17 @@ async function showServers() {
     }
   }));
 }
+
+$("loadSong").addEventListener("click", () => $("loadSongFile").click());
+$("loadSongFile").addEventListener("change", async (event) => {
+  const [file] = event.target.files;
+  event.target.value = "";
+  if (!file) return;
+  await attempt(say, async () => {
+    await keepSong(file.name, file);
+    say(`Loaded ${file.name}.`);
+  })();
+});
 
 function show() {
   if ($("serverSongs").closest("[data-view]").hidden) return;
