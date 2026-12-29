@@ -221,10 +221,12 @@ const sizeOf = (item) => [item.sourceFile, item.tokens, ...Object.values(item.fr
 function showLibraries() {
   const all = [...items, ...shelved];
   const hasCollection = libraries.some((name) => name !== FIRST_LIBRARY) || all.length > 0;
-  $("activeCollectionContent").hidden = !hasCollection;
+  const content = $("activeCollectionContent");
+  if (content) content.hidden = !hasCollection;
   if (!hasCollection) emit("nocollections");
   const shownLibraries = libraries.filter((name) => name !== FIRST_LIBRARY || all.some((item) => libraryOf(item) === name));
-  $("recordingLibraries").replaceChildren(...(shownLibraries.length ? shownLibraries.map((name) => {
+  const list = $("recordingLibraries");
+  if (list) list.replaceChildren(...(shownLibraries.length ? shownLibraries.map((name) => {
     const own = all.filter((item) => libraryOf(item) === name);
     const shown = name === library_;
     const act = (label, work, style) => {
@@ -246,7 +248,8 @@ function showLibraries() {
       ]),
     ]);
   }) : [emptyState("No recording libraries kept here yet.")]));
-  $("shownLibrary").textContent = library_ === FIRST_LIBRARY ? "ACTIVE COLLECTION" : `ACTIVE COLLECTION: ${library_.toUpperCase()}`;
+  const shown = $("shownLibrary");
+  if (shown) shown.textContent = library_ === FIRST_LIBRARY ? "ACTIVE COLLECTION" : `ACTIVE COLLECTION: ${library_.toUpperCase()}`;
 }
 
 // Work on the recordings belongs to the library it started in.

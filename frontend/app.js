@@ -1,6 +1,6 @@
 // The single page: views, the server connection and the dashboard. Each view's
 // behaviour lives in its own module.
-import { $, emit, notify, on } from "./ui.js?v=dev";
+import { $, emit, on } from "./ui.js?v=dev";
 import "./settings.js?v=dev";
 import "./places.js?v=dev";
 import { startServers } from "./servers-view.js?v=dev";
@@ -14,9 +14,6 @@ import "./generate.js?v=dev";
 import "./link.js?v=dev";
 import { duration, tiles } from "./metrics.js?v=dev";
 import { activeBackend } from "./places.js?v=dev";
-
-window.addEventListener("error", (event) => notify(event.error?.message || event.message || "Unexpected error."));
-window.addEventListener("unhandledrejection", (event) => notify(event.reason?.message || String(event.reason)));
 
 const views = [...document.querySelectorAll("[data-view]")];
 
