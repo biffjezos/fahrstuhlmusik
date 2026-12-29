@@ -17,7 +17,7 @@ export function duration(seconds) {
 // One tile per value that is known.
 export function tiles(host, values) {
   host.replaceChildren(...values.filter(([, value]) => value !== null && value !== undefined && value !== "").map(([label, value]) =>
-    element("div", { className: "col-6 col-lg-3" }, [element("small", { textContent: label }), element("strong", { textContent: String(value) })])));
+    element("div", {}, [element("small", { textContent: label }), element("strong", { textContent: String(value) })])));
 }
 
 // What the cards at work are doing now; empty if the server cannot tell.

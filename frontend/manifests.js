@@ -27,12 +27,12 @@ function toTrain(value) {
 }
 
 function row(title, detail, actions) {
-  return element("div", { className: "col-12 row g-2 align-items-center model-row" }, [
-    element("div", { className: "col-12 col-lg-4" }, [
+  return element("div", { className: "button-row model-row" }, [
+    element("div", {}, [
       element("strong", { textContent: title }),
       element("div", { className: "small-muted", textContent: detail }),
     ]),
-    element("div", { className: "col-12 col-lg-8 row-actions d-flex flex-wrap gap-2" }, actions),
+    element("div", { className: "row-actions" }, actions),
   ]);
 }
 
@@ -50,14 +50,14 @@ function edit(name, manifest) {
   const addField = (label, value, update, type = "text") => {
     const input = element("input", { type, className: "form-control dark-input", value: value ?? "" });
     input.addEventListener("change", () => update(input.value));
-    controls.push(element("div", { className: "col-12 col-md-6" }, [
+    controls.push(element("div", {}, [
       element("label", { className: "field-label", textContent: label }),
       input,
     ]));
   };
   addField("Description", editingManifest.description || name, (value) => { editingManifest.description = value; });
   editingManifest.items.forEach((item, index) => {
-    const heading = element("div", { className: "col-12 manifest-entry-title", textContent: item.metadata?.title || item.metadata?.filename || `Recording ${index + 1}` });
+    const heading = element("div", { className: "manifest-entry-title", textContent: item.metadata?.title || item.metadata?.filename || `Recording ${index + 1}` });
     controls.push(heading);
     const split = element("select", { className: "form-select dark-input" }, [
       new Option("Train", "train"), new Option("Validation", "validation"), new Option("Test", "test"),
@@ -112,8 +112,8 @@ async function showServers() {
   const panels = connected().map((server) => {
     const id = `manifestsOn-${server.id}`;
     const line = element("div", { id, className: "inline-status", role: "status", textContent: "Asking the server…" });
-    const found = element("div", { className: "model-list row g-2" });
-    const node = element("div", { className: "col-12 panel mt-3" }, [
+    const found = element("div", { className: "model-list" });
+    const node = element("div", { className: "panel mt-3" }, [
       element("div", { className: "panel-kicker", textContent: `ON ${nameOf(server).toUpperCase()}` }),
       line,
       found,
@@ -175,7 +175,7 @@ function tick(text, set, key, changed = () => {}) {
     else set.add(key);
     changed();
   });
-  return element("label", { className: "check-line col-12" }, [box, ` ${text}`]);
+  return element("label", { className: "check-line" }, [box, ` ${text}`]);
 }
 
 const ticked = () => libraries.filter((entry) => !leftLibraries.has(entry.library));

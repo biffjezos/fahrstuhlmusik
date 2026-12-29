@@ -12,9 +12,16 @@ const CONNECTED = { train: "connected", generate: "generationconnected" };
 // Each entry's row and the outcome of its last test.
 const rows = new Map();
 
+function showDashboard() {
+  const server = chosenServer("train");
+  const row = server && rows.get(server.id);
+  $("dashboardBackend").textContent = !row ? "Not connected" : row.capabilities ? "Connected" : "Not connected";
+}
+
 // The list or a choice changed.
 function changed() {
   $("serverListEmpty").hidden = list().length > 0;
+  showDashboard();
   emit("serverschanged");
 }
 
@@ -46,19 +53,21 @@ async function test(id) {
     row.capabilities = capabilities;
     show(`Connected. Server build ${health.build}.`);
     setCards(id, capabilities.backends);
-      announce(id);
+    showDashboard();
+    announce(id);
   } catch (error) {
     if (attempt !== row.attempt) return;
     const reason = error instanceof TypeError
       ? `the server cannot be reached (${error.message}). Check the address, that it is running and its allowed origin.`
       : error.message;
     show(`Not connected: ${reason}`, true);
-    }
+    showDashboard();
+  }
 }
 
 function field(label, type, value, id, extra = {}) {
   const input = element("input", { type, className: "form-control dark-input", value, id: `${label.replace(/ .*/, "").toLowerCase()}-${id}`, ...extra });
-  return { input, node: element("div", { className: "col-12 col-md-4" }, [element("label", { className: "field-label", htmlFor: input.id, textContent: label }), input]) };
+  return { input, node: element("div", {}, [element("label", { className: "field-label", htmlFor: input.id, textContent: label }), input]) };
 }
 
 function addRow(server) {
@@ -72,9 +81,9 @@ function addRow(server) {
   const remove = element("button", { type: "button", className: "btn-danger-quiet", textContent: "Remove" });
   const line = element("div", { className: "inline-status", id: `server-status-${id}` });
   line.setAttribute("role", "status");
-  const node = element("div", { className: "col-12 panel server-entry" }, [
+  const node = element("div", { className: "panel server-entry" }, [
     element("div", { className: "panel-kicker", textContent: `SERVER · ${nameOf(server).toUpperCase()}` }),
-    element("div", { className: "row g-3 form-grid" }, [name.node, url.node, token.node]),
+    element("div", { className: "form-grid" }, [name.node, url.node, token.node]),
     line,
     element("div", { className: "button-row" }, [again, remove]),
     gpuCheck(id),
@@ -117,6 +126,7 @@ function addRow(server) {
 // Another server chosen for a step is as good as a newly connected one.
 on("placeschanged", (step) => {
   const server = chosenServer(step);
+  showDashboard();
   emit("serverschanged");
   if (server && rows.has(server.id)) announce(server.id);
 });

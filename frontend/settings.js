@@ -47,10 +47,10 @@ function render() {
   const cards = [];
   for (const trainer of window.Trainers.list) {
     for (const group of new Set(trainer.settings.map((setting) => setting.group))) {
-      const card = element("div", { className: "col-12 settings-card" }, [
+      const card = element("div", { className: "settings-card" }, [
         element("h3", { textContent: group }),
-        element("div", { className: "row g-3 form-grid" }, trainer.settings.filter((setting) => setting.group === group).map((setting) =>
-          element("div", { className: "col-12 col-md-6" }, [
+        element("div", { className: "form-grid" }, trainer.settings.filter((setting) => setting.group === group).map((setting) =>
+          element("div", {}, [
             element("label", { className: "field-label", htmlFor: setting.key, textContent: setting.label }),
             input(setting),
           ]))),
