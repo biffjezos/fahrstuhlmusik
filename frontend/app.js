@@ -75,6 +75,8 @@ on("datasetschanged", ({ library, total, processed, seconds, size, artists }) =>
 
 
 function enhancePanel(panel) {
+  // Server recording cards are always shown expanded; do not add a collapse toggle.
+  if (panel.closest("#serverRecordings")) return;
   if (panel.dataset.enhanced === "true") return;
   const heading = [...panel.children].find((node) =>
     node.matches(".panel-kicker, h3, h2, .panel-top"));
