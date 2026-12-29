@@ -94,7 +94,7 @@
 </section>
 
 <section data-view="generate" data-title="Generate" class="section-block">
-<div class="button-row library-switch" role="group" aria-label="Generation cards"><button type="button" class="btn-outline-custom library-context-button" data-card-target="generate-settings" aria-pressed="true" title="Generation settings" aria-label="Generation settings"><i class="bi bi-sliders" aria-hidden="true"></i><span class="context-label">Generation settings</span></button><button type="button" class="btn-outline-custom library-context-button" data-card-target="generate-output" aria-pressed="false" title="Generated output" aria-label="Generated output"><i class="bi bi-soundwave" aria-hidden="true"></i><span class="context-label">Generated output</span></button></div>
+<div class="button-row library-switch" role="group" aria-label="Generation cards"><button type="button" class="btn-outline-custom library-context-button" data-card-target="generate-settings" aria-pressed="true" title="Generation settings" aria-label="Generation settings"><i class="bi bi-sliders" aria-hidden="true"></i><span class="context-label">Generation settings</span></button><button type="button" class="btn-outline-custom library-context-button" data-card-target="generate-output" aria-pressed="false" title="Jobs" aria-label="Jobs"><i class="bi bi-activity" aria-hidden="true"></i><span class="context-label">Jobs</span></button></div>
 <div class="panel" data-first-card="generate-settings">
 <div class="panel-kicker">GENERATION SETTINGS</div>
 <div data-place="generate"></div>
@@ -114,7 +114,8 @@
 <div id="generateFit" class="inline-status" role="status"></div>
 </div>
 <div class="panel" data-first-card="generate-output" hidden>
-<div class="panel-kicker">GENERATED OUTPUT</div>
+<div class="panel-kicker">JOBS</div>
+<div id="generateJobsActive" hidden>
 <div data-trainer="transformer">
 <div id="transformerGenerateStatus" class="inline-status" role="status"></div>
 <div class="job-metrics" id="transformerGenerateMetrics"></div>
@@ -125,6 +126,7 @@
 <audio id="player" class="audio-player" controls></audio>
 </div>
 <div id="copiedSong" hidden><p id="copiedSongName" class="panel-description"></p><audio id="copiedSongPlayer" class="audio-player" controls></audio></div>
+</div>
 </div>
 </section>
 
@@ -256,8 +258,7 @@
 <div data-library="music">
 <div class="panel">
 <div class="panel-kicker">MUSIC ACTIONS</div>
-<div class="button-row"><a class="btn-primary-custom" href="#generate">New music ↗</a><button id="loadSong" class="btn-primary-custom" type="button">Load from file</button></div>
-<input type="file" id="loadSongFile" accept="audio/*" aria-label="Audio file to load" hidden>
+<div class="button-row"><a class="btn-primary-custom" href="#generate">New music ↗</a></div>
 <div id="musicStatus" class="inline-status" role="status"></div>
 <audio id="musicPlayer" class="audio-player" controls hidden></audio>
 </div>
