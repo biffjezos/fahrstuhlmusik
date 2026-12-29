@@ -111,8 +111,8 @@ function row(model) {
       element("div", { className: "small-muted", textContent: details(model) }),
     ]),
     element("div", { className: "row-actions" }, [
+      action("Copy to Train", fillTrain, "btn-primary-custom"),
       action("Export", exportModel, "btn-outline-custom"),
-      action("Copy to Train", fillTrain),
       action("Duplicate", duplicateModel),
       ...others().map((server) => action(`Send to ${nameOf(server)}`, () => sendModel(model, server))),
       action("Delete", deleteModel, "btn-danger-quiet"),
