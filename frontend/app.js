@@ -13,6 +13,7 @@ import "./train.js?v=dev";
 import "./generate.js?v=dev";
 import "./link.js?v=dev";
 import { duration, tiles } from "./metrics.js?v=dev";
+import { activeBackend } from "./places.js?v=dev";
 
 window.addEventListener("error", (event) => notify(event.error?.message || event.message || "Unexpected error."));
 window.addEventListener("unhandledrejection", (event) => notify(event.reason?.message || String(event.reason)));
@@ -51,12 +52,6 @@ for (const choice of document.querySelectorAll("[data-show-library]")) {
 }
 showLibrary(localStorage.getItem("library") || "models");
 
-on("modelsloaded", (models) => {
-  const trainer = window.Trainers.selected().id;
-  const own = models.filter((model) => model.type === trainer);
-  $("dashboardModelCount").textContent = String(own.length);
-  $("dashboardModel").textContent = own[0]?.model_id || "No model yet";
-});
 on("datasetschanged", ({ library, total, processed, seconds, size, artists }) => {
   const figures = [
     ["RECORDINGS", total],
@@ -65,9 +60,7 @@ on("datasetschanged", ({ library, total, processed, seconds, size, artists }) =>
     ["FILE SIZE", size],
     ["ARTISTS", artists],
   ];
-  tiles($("dashboardRecordings"), total ? figures : []);
   tiles($("libraryRecordings"), figures);
-  $("dashboardDatasetCount").textContent = total ? `${processed} of ${total} processed` : "0";
   $("trainRecordings").textContent = `Library “${library}”: ${total ? `${processed} of ${total} recording(s) processed.` : "no recordings yet."}`;
 });
 
@@ -113,6 +106,17 @@ new MutationObserver((records) => {
     if (node.nodeType === Node.ELEMENT_NODE) enhancePanels(node);
   }
 }).observe(document.querySelector(".main-content"), { childList: true, subtree: true });
+
+function showActiveBackends() {
+  $("dashboardTrainingBackend").textContent = activeBackend("train");
+  $("dashboardGenerationBackend").textContent = activeBackend("generate");
+}
+on("placeschanged", showActiveBackends);
+on("cardschanged", showActiveBackends);
+on("serverschanged", showActiveBackends);
+on("trainerchange", showActiveBackends);
+on("herechanged", showActiveBackends);
+showActiveBackends();
 
 showView();
 startServers();
