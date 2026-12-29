@@ -12,16 +12,9 @@ const CONNECTED = { train: "connected", generate: "generationconnected" };
 // Each entry's row and the outcome of its last test.
 const rows = new Map();
 
-function showDashboard() {
-  const server = chosenServer("train");
-  const row = server && rows.get(server.id);
-  $("dashboardBackend").textContent = !row ? "Not connected" : row.capabilities ? "Connected" : "Not connected";
-}
-
 // The list or a choice changed.
 function changed() {
   $("serverListEmpty").hidden = list().length > 0;
-  showDashboard();
   emit("serverschanged");
 }
 
@@ -53,16 +46,14 @@ async function test(id) {
     row.capabilities = capabilities;
     show(`Connected. Server build ${health.build}.`);
     setCards(id, capabilities.backends);
-    showDashboard();
-    announce(id);
+      announce(id);
   } catch (error) {
     if (attempt !== row.attempt) return;
     const reason = error instanceof TypeError
       ? `the server cannot be reached (${error.message}). Check the address, that it is running and its allowed origin.`
       : error.message;
     show(`Not connected: ${reason}`, true);
-    showDashboard();
-  }
+    }
 }
 
 function field(label, type, value, id, extra = {}) {
@@ -126,7 +117,6 @@ function addRow(server) {
 // Another server chosen for a step is as good as a newly connected one.
 on("placeschanged", (step) => {
   const server = chosenServer(step);
-  showDashboard();
   emit("serverschanged");
   if (server && rows.has(server.id)) announce(server.id);
 });
