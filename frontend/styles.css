@@ -100,7 +100,7 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 .model-row .row-actions{display:flex;flex-wrap:wrap;justify-content:flex-start;gap:8px;margin-right:10px;padding-right:8px}
 .model-row .row-actions>*{flex:0 0 auto}
 .dataset-file-row{padding-right:12px}
-.library-actions-card .button-row{margin-top:14px}
+.library-actions-card .button-row{margin-top:0}
 .library-list-card .check-line{margin-top:16px}
 .recording-process-actions{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:16px;margin-top:18px}
 .recording-process-actions .button-row{margin:0}
