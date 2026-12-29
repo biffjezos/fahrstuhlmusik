@@ -23,7 +23,7 @@ function checked(manifest) {
 function toTrain(value) {
   localStorage.setItem(TRAIN, value);
   showTrainData();
-  location.hash = "#train";
+  window.dispatchEvent(new CustomEvent("navigateview", { detail: { view: "train" } }));
 }
 
 function row(title, detail, actions) {
