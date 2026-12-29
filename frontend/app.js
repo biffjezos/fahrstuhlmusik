@@ -46,7 +46,7 @@ function showLibrary(name) {
   }
   const actionTitles = {
     models: "NEW MODEL",
-    recordings: "COLLECTION (for recordings)",
+    recordings: "NEW COLLECTION",
     manifests: "NEW TRAINING MANIFEST",
     music: "NEW MUSIC",
     servers: "NEW SERVER",
