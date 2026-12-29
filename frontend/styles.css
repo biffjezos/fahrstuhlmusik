@@ -158,3 +158,61 @@ button:disabled,.btn-primary-custom:disabled,.btn-outline-custom:disabled,.btn-q
 
 .library-switch [aria-pressed=false],.settings-context-switch button:not([aria-pressed=true]){border-color:#50564b;color:#9a9f94}
 .library-switch [aria-pressed=false]:hover,.settings-context-switch button:not([aria-pressed=true]):hover{background:var(--accent);border-color:var(--accent);color:#171a12}
+
+
+/* Dashboard: one full-width summary of the actual training and generation choices. */
+.active-backends-card{width:100%;margin:0 0 16px}
+.active-backend-lines{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.active-backend-lines>div{display:grid;gap:7px;min-width:0}
+.active-backend-lines strong{font:500 10px var(--mono);letter-spacing:1px;color:var(--muted)}
+.active-backend-lines span{font-size:15px;font-weight:600;overflow-wrap:anywhere}
+@media(max-width:600px){.active-backend-lines{grid-template-columns:1fr;gap:14px}}
+
+/* Stable page heading and toolbar rhythm, including views without actions. */
+.page-title{font-family:var(--display);font-size:30px;font-weight:300;letter-spacing:-1.3px;line-height:1.2}
+.section-block{padding-top:24px}
+.section-block>.button-row:first-child{min-height:40px;margin-top:0;margin-bottom:16px}
+.section-block>.panel:first-child{margin-top:0}
+
+/* Primary actions first, supporting actions after, destructive actions at the far edge. */
+.button-row>.btn-primary-custom,.button-row>.btn-generate{order:0}
+.button-row>.btn-outline-custom,.button-row>.btn-quiet{order:1}
+.button-row>.btn-danger-quiet,.button-row>.btn-delete-quiet{order:2;margin-left:auto}
+.row-actions .btn-delete-quiet,.row-actions .btn-danger-quiet{margin-left:auto}
+.recording-process-actions .button-row{justify-content:flex-start}
+.collection-rights{margin:14px 0 0;padding-top:12px;border-top:1px solid var(--line)}
+.inline-form{max-width:520px;margin-top:16px;padding:14px;border:1px solid var(--line);border-radius:7px;background:var(--surface-2)}
+.inline-form .button-row{margin-top:10px}
+
+/* Recording rows grow with their content up to the existing scrolling limit. */
+#datasetFileList{height:auto;max-height:320px;overflow-y:auto;overflow-x:hidden}
+.dataset-file-row{grid-template-columns:minmax(0,1fr) 150px;align-items:start;gap:10px 12px}
+.recording-file-description{min-width:0;overflow:hidden}
+.recording-file-description>strong,.recording-file-description>.small-muted{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.recording-row-actions{display:flex;flex-wrap:wrap;justify-content:flex-start;gap:8px;margin:10px 0 0}
+.recording-row-actions>*{flex:0 0 auto}
+.recording-edit-form{grid-column:1/-1;min-width:0;padding:14px;border:1px solid var(--line);border-radius:7px;background:var(--surface-2)}
+.recording-edit-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.recording-edit-field{display:grid;gap:5px;min-width:0;color:var(--muted);font:10px var(--mono);letter-spacing:.5px}
+.recording-edit-form .button-row{margin-top:12px}
+.dataset-file-row .tag-muted{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:600px){
+  .dataset-file-row{grid-template-columns:minmax(0,1fr) 92px;gap:8px}
+  .dataset-file-row .tag-muted{width:92px;max-width:92px}
+  .recording-edit-grid{grid-template-columns:1fr}
+  .recording-row-actions{gap:6px}
+  .recording-row-actions button{padding:8px 9px}
+  .dataset-file-row .recording-file-description>strong,.dataset-file-row .recording-file-description>.small-muted{max-width:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+}
+
+/* Compact, icon-only Settings contexts on phones; the full labels remain accessible. */
+@media(max-width:600px){
+  .settings-context-switch,.library-switch{display:flex;flex-wrap:nowrap;gap:5px;overflow:hidden}
+  .settings-context-switch .settings-context-button,.library-switch .library-context-button{flex:1 1 0;min-width:0;padding:9px 3px}
+  .settings-context-button .context-label,.library-context-button .context-label{display:none}
+  .settings-context-button .bi,.library-context-button .bi{font-size:17px}
+}
+
+/* The first card begins at the same vertical position whether a toolbar exists or not. */
+.section-block:not(:has(>.button-row:first-child))::before{content:"";display:block;height:40px;margin-bottom:16px}
+.dataset-file-row>.recording-edit-form{grid-column:1/-1!important;grid-row:auto!important}
