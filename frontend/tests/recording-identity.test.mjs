@@ -161,3 +161,26 @@ test("each processing job starts with an independent read lifecycle", () => {
   assert.equal(typeof a.reading.then, "function");
   assert.equal(typeof b.reading.then, "function");
 });
+
+
+test("each processing job owns independent current-recording and progress state", () => {
+  const make = (id, library) => createProcessingJob({
+    id, library, recordings: [{ item_id: "same-id" }],
+    backend: backend("server", "https://server.example"),
+  });
+  const a = make("state-a", "A");
+  const b = make("state-b", "B");
+  a.current = { id: "same-id", abort: new AbortController() };
+  a.currentRecordingId = "same-id";
+  a.readingNow = "Tokenizing";
+  a.progress.set("same-id", { text: "Tokenizing", done: 2, total: 4 });
+
+  assert.equal(b.current, null);
+  assert.equal(b.currentRecordingId, null);
+  assert.equal(b.readingNow, "");
+  assert.equal(b.progress.has("same-id"), false);
+  assert.equal(a.current.abort.signal.aborted, false);
+  a.current.abort.abort();
+  assert.equal(a.current.abort.signal.aborted, true);
+  assert.equal(b.current, null);
+});
