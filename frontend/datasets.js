@@ -9,18 +9,10 @@ import { getSettings } from "./settings.js?v=dev";
 import { $, button, element, emit, on, status } from "./ui.js?v=dev";
 import { decodeRecording, inBackground, sendable } from "./recording-decode.js?v=dev";
 import { backendOf, chosen as computeChosen } from "./places.js?v=dev";
+import { FIRST_LIBRARY, itemKey, libraryOf, stateKey } from "./recording-identity.js?v=dev";
 
 const DATABASE = "fahrstuhlmusik-dataset-workspace";
 const STORE = "workspace";
-// The library that is there from the start, and the one that takes recordings
-// kept by an earlier build.
-const FIRST_LIBRARY = "Default";
-const libraryOf = (item) => item.library || FIRST_LIBRARY;
-// Each recording has a record of its own, so that one change writes one. A
-// library's records are its own: two may hold a recording of the same id.
-const itemKey = (item) => `item:${item.library ? `${item.library}\u0000` : ""}${item.item_id}`;
-// Each library has its own dataset settings.
-const stateKey = (name) => (name === FIRST_LIBRARY ? "current" : `current:${name}`);
 
 // The places that make tokens in this browser.
 const inBrowser = (backend) => backend === "cpu" || backend === "webgpu";

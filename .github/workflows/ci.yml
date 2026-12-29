@@ -32,6 +32,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+      - name: Test recording library identity and persistence keys
+        run: node --test frontend/tests/*.test.mjs
       - name: No hand-written versions
         run: |
           if grep -ohE '\?v=[A-Za-z0-9-]*|BUILD · [^<]*' frontend/*.html frontend/*.js | grep -vxE '\?v=dev|BUILD · dev'; then exit 1; fi
