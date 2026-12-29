@@ -96,3 +96,35 @@ export class ProcessingJobRegistry {
     return this.#jobs.delete(id);
   }
 }
+
+
+// Durable metadata is deliberately an allow-list. In particular, backend URLs,
+// access tokens, Blobs, and source files never leave the live job context.
+export function persistedJob(job) {
+  return {
+    id: job.id,
+    library: job.library,
+    recordingIds: [...job.recordingIds],
+    settings: structuredClone(job.settings),
+    status: job.status,
+    currentRecordingId: job.currentRecordingId,
+    progress: [...job.progress.entries()].map(([id, value]) => [id, { ...value }]),
+    createdAt: job.createdAt,
+    updatedAt: Date.now(),
+  };
+}
+
+// A page reload ends the in-memory work. Restore it as interrupted, never as
+// running, and require an explicit retry by the user.
+export function restorePersistedJob(record) {
+  if (!record || typeof record.id !== "string" || typeof record.library !== "string" ||
+      !Array.isArray(record.recordingIds) || !record.recordingIds.every((id) => typeof id === "string")) {
+    throw new TypeError("Invalid persisted processing job.");
+  }
+  return {
+    ...record,
+    status: ["completed", "failed", "cancelled"].includes(record.status) ? record.status : "interrupted",
+    currentRecordingId: null,
+    progress: new Map(Array.isArray(record.progress) ? record.progress : []),
+  };
+}
