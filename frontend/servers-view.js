@@ -59,7 +59,7 @@ async function test(id) {
 
 function field(label, type, value, id, extra = {}) {
   const input = element("input", { type, className: "form-control dark-input", value, id: `${label.replace(/ .*/, "").toLowerCase()}-${id}`, ...extra });
-  return { input, node: element("div", {}, [element("label", { className: "field-label", htmlFor: input.id, textContent: label }), input]) };
+  return { input, node: element("div", { className: "col-12 col-md-4" }, [element("label", { className: "field-label form-label", htmlFor: input.id, textContent: label }), input]) };
 }
 
 function addRow(server) {
@@ -73,13 +73,14 @@ function addRow(server) {
   const remove = element("button", { type: "button", className: "btn-danger-quiet", textContent: "Remove" });
   const line = element("div", { className: "inline-status", id: `server-status-${id}` });
   line.setAttribute("role", "status");
-  const node = element("div", { className: "panel server-entry" }, [
-    element("div", { className: "panel-kicker", textContent: `SERVER · ${nameOf(server).toUpperCase()}` }),
-    element("div", { className: "form-grid" }, [name.node, url.node, token.node]),
+  const card = element("div", { className: "panel server-entry card" }, [
+    element("div", { className: "panel-kicker card-title text-uppercase", textContent: `SERVER · ${nameOf(server).toUpperCase()}` }),
+    element("div", { className: "row g-3" }, [name.node, url.node, token.node]),
     line,
     element("div", { className: "button-row" }, [again, remove]),
     gpuCheck(id),
   ]);
+  const node = element("div", { className: "col-12" }, [card]);
   rows.set(id, { node, status: line.id, attempt: 0, capabilities: null });
   $("serverList").append(node);
 
@@ -135,7 +136,7 @@ $("addServer").addEventListener("click", () => {
 export function startServers() {
   for (const server of list()) addRow(server);
   const empty = $("serverListEmpty");
-  if (empty && !list().length) empty.replaceChildren(emptyState("No server yet."));
+  if (empty && !list().length) empty.textContent = "No server yet.";
   changed();
   for (const id of rows.keys()) test(id);
 }

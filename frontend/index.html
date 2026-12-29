@@ -250,11 +250,10 @@
 <div data-library="servers">
 <div class="panel library-actions-card new-card card">
 <div class="panel-kicker card-title text-uppercase">NEW SERVER</div>
-
 <div class="button-row d-flex flex-wrap gap-2"><button id="addServer" class="btn-primary-custom btn btn-primary" type="button">Add new Server</button></div>
 </div>
-<div class="panel mt-3 card"><div class="panel-kicker card-title text-uppercase">IN THIS BROWSER</div><div class="panel-description card-text text-body-secondary">Server addresses and connection settings are saved in this browser.</div></div>
-<div class="panel mt-3 card"><div class="panel-kicker card-title text-uppercase">ON THE SERVERS</div><div id="serverListEmpty" role="status"><div class="empty-state text-body-secondary small">No server yet.</div></div><div id="serverList" class="server-cards" aria-live="polite"></div></div>
+<div id="serverListEmpty" class="empty-state text-body-secondary small" role="status">No server yet.</div>
+<div id="serverList" class="row g-3" aria-live="polite"></div>
 </div>
 <div data-library="music">
 <div class="panel new-card card">
