@@ -17,8 +17,7 @@ import { activeBackend } from "./places.js?v=dev";
 
 const views = [...document.querySelectorAll("[data-view]")];
 
-function showView() {
-  let name = location.hash.slice(1);
+function showView(name = "dashboard") {
   // The recordings are one of the libraries.
   if (name === "recordings") {
     showLibrary(name);
@@ -27,7 +26,7 @@ function showView() {
   const view = views.find((node) => node.dataset.view === name) || views[0];
   for (const node of views) node.hidden = node !== view;
   for (const link of document.querySelectorAll(".side-nav a")) {
-    link.classList.toggle("active", link.hash === `#${view.dataset.view}`);
+    link.classList.toggle("active", link.dataset.viewLink === view.dataset.view);
   }
   const pageTitle = $("pageTitle");
   if (pageTitle) pageTitle.textContent = view.dataset.title;
@@ -35,7 +34,18 @@ function showView() {
   emit("viewshown", view.dataset.view);
 }
 
-window.addEventListener("hashchange", showView);
+window.addEventListener("navigateview", (event) => {
+  const name = event.detail?.view || "dashboard";
+  if (name === "libraries" && event.detail?.library) showLibrary(event.detail.library);
+  showView(name);
+});
+for (const link of document.querySelectorAll("[data-view-link]")) {
+  link.addEventListener("click", (event) => {
+    event.preventDefault();
+    if (link.dataset.libraryTarget) showLibrary(link.dataset.libraryTarget);
+    showView(link.dataset.viewLink);
+  });
+}
 
 // Which of the libraries is shown; the choice is kept.
 function showLibrary(name) {
@@ -150,5 +160,5 @@ for (const button of document.querySelectorAll("[data-card-target]")) {
   });
 }
 
-showView();
+showView("dashboard");
 startServers();
