@@ -47,41 +47,40 @@
 
 
 <section data-view="train" data-title="Train" class="section-block">
-<div class="section-heading"><p>Name the model and press Train. <a class="text-link" href="#models">New models are made in Libraries ↗</a></p></div>
-<div class="panel">
+<div class="panel train-settings-card">
+<div class="panel-kicker">TRAINING SETUP</div>
 <label class="field-label" for="trainData">Training data</label><select id="trainData" class="form-select dark-input"></select>
 <p class="panel-description"><span id="trainRecordings">No recordings yet.</span> <a class="text-link" href="#recordings">Recordings ↗</a></p>
 <div id="trainDataStatus" class="inline-status" role="status"></div>
+<div data-trainer="transformer">
+<label class="field-label" for="transformerModelId">Model name</label><input type="text" id="transformerModelId" class="form-control dark-input" maxlength="95" pattern="[A-Za-z0-9_\-]{1,95}" required data-save>
 </div>
-<div class="panel" data-trainer="transformer">
-<div class="form-grid">
-<div><label class="field-label" for="transformerModelId">Model name</label><input type="text" id="transformerModelId" class="form-control dark-input" maxlength="95" pattern="[A-Za-z0-9_\-]{1,95}" required data-save></div>
-<div><label class="field-label" for="transformerLearningRate">Learning rate</label><input id="transformerLearningRate" class="form-control dark-input" required type="number" min="0.0000001" max="0.01" step="any" value="0.0001" data-save></div>
-<div><label class="field-label" for="downloadEvery">Download every Nth checkpoint (0 = off)</label><input id="downloadEvery" class="form-control dark-input" required type="number" min="0" max="1000" value="0" data-save></div>
-</div>
-</div>
-<div class="panel" data-trainer="spectral">
+<div data-trainer="spectral">
 <label class="field-label" for="spectralModelId">Model name (an existing model is trained further)</label>
 <input type="text" id="spectralModelId" class="form-control dark-input" maxlength="95" pattern="[A-Za-z0-9_\-]{1,95}" required data-save>
 </div>
-<div class="panel">
-<div class="form-grid">
+<div data-place="train"></div>
+<p id="machineStatus" class="panel-description"></p>
+<div class="form-grid train-parameter-grid">
 <div><label class="field-label" for="transformerEpochs">Epochs</label><input id="transformerEpochs" class="form-control dark-input" required type="number" min="1" max="100" value="1" data-save></div>
+<div data-trainer="transformer"><label class="field-label" for="transformerLearningRate">Learning rate</label><input id="transformerLearningRate" class="form-control dark-input" required type="number" min="0.0000001" max="0.01" step="any" value="0.0001" data-save></div>
 <div><label class="field-label" for="checkpointEvery">Save a checkpoint every N steps</label><input id="checkpointEvery" class="form-control dark-input" required type="number" min="1" max="100000" value="200" data-save></div>
+<div data-trainer="transformer"><label class="field-label" for="downloadEvery">Download every Nth checkpoint (0 = off)</label><input id="downloadEvery" class="form-control dark-input" required type="number" min="0" max="1000" value="0" data-save></div>
 <div><label class="field-label" for="idleStopMinutes">Stop if no connection for N minutes (0 = keep training)</label><input id="idleStopMinutes" class="form-control dark-input" required type="number" min="0" max="4294967295" step="1" value="0" data-save></div>
 </div>
-<div data-place="train"></div>
 <div class="inline-status" data-cardhint="train"></div>
-<p id="machineStatus" class="panel-description"></p>
-<div class="button-row">
-<button id="startTraining" class="btn-primary-custom" type="button">Train ↗</button>
-<button id="cancelTraining" class="btn-danger-quiet" type="button" hidden>Stop training</button>
-<button id="resumeTraining" class="btn-outline-custom" type="button" hidden>Resume training</button>
-<button id="downloadModel" class="btn-outline-custom" type="button" hidden>Download trained model</button>
-<button id="downloadCheckpoint" class="btn-outline-custom" type="button" hidden>Download latest checkpoint</button>
-</div>
 <div id="transformerSize" class="inline-status" role="status" data-trainer="transformer"></div>
 <div id="transformerFit" class="inline-status" role="status" data-trainer="transformer"></div>
+</div>
+<div class="panel train-run-card">
+<div class="panel-kicker">TRAINING RUN</div>
+<div class="button-row train-run-actions">
+<button id="startTraining" class="btn-primary-custom" type="button">Train</button>
+<button id="cancelTraining" class="btn-danger-quiet" type="button" hidden>Stop</button>
+<button id="resumeTraining" class="btn-outline-custom" type="button" hidden>Resume training</button>
+<button id="downloadCheckpoint" class="btn-outline-custom" type="button" hidden>Download latest checkpoint</button>
+<button id="downloadModel" class="btn-outline-custom" type="button" hidden>Download trained model</button>
+</div>
 <div id="transformerStatus" class="inline-status" role="status"></div>
 <div class="job-metrics" id="transformerJobMetrics"></div>
 <div class="chart" id="lossChart"></div>
