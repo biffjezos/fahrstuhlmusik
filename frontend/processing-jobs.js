@@ -62,6 +62,8 @@ export function createProcessingJob({ id = globalThis.crypto?.randomUUID?.(), li
     abortController: new AbortController(),
     status: "queued",
     currentRecordingId: null,
+    current: null,
+    readingNow: "",
     progress: new Map(),
     uploadState: { resume: null, halted: false, dropped: new Set() },
     reading: Promise.resolve(),
