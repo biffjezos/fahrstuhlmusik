@@ -844,11 +844,15 @@ $("datasetAudioFiles").addEventListener("change", async (event) => {
 });
 
 function readPending(job) {
-  reading = reading.then(() => read(job)).catch((error) => {
-    report(stop.signal.aborted ? "Stopped. What is done is kept." : `Processing ended: ${error.message}`, !stop.signal.aborted);
+  // The job owns its read lifecycle; `reading` remains only a compatibility
+  // handle for page-level operations that must wait for the active run.
+  job.reading = Promise.resolve().then(() => read(job)).catch((error) => {
+    const wasStopped = stop.signal.aborted || job.abortController.signal.aborted;
+    report(wasStopped ? "Stopped. What is done is kept." : `Processing ended: ${error.message}`, !wasStopped);
     return error;
   });
-  return reading;
+  reading = job.reading;
+  return job.reading;
 }
 
 // The person asks for everything unprocessed or failed to be processed.
