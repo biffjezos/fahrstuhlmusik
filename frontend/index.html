@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#10110f">
 <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=dev">
 <title>Fahrstuhlmusik — Music generation</title>
-<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css" rel="stylesheet" crossorigin="anonymous">
 <link href="./styles.css?v=dev" rel="stylesheet">
 </head>
 <body>
@@ -121,7 +121,7 @@
 </section>
 
 <section data-view="models" data-title="Libraries" class="section-block">
-<div class="button-row library-switch"><button type="button" class="btn-outline-custom" data-show-library="models">Models</button><button type="button" class="btn-outline-custom" data-show-library="recordings">Recordings</button><button type="button" class="btn-outline-custom" data-show-library="manifests">Training Manifests</button><button type="button" class="btn-outline-custom" data-show-library="music">Generated Music</button></div>
+<div class="button-row library-switch"><button type="button" class="btn-outline-custom" data-show-library="models">Models</button><button type="button" class="btn-outline-custom" data-show-library="recordings">Recordings</button><button type="button" class="btn-outline-custom" data-show-library="manifests">Training Manifests</button><button type="button" class="btn-outline-custom" data-show-library="music">Generated Music</button><button type="button" class="btn-outline-custom" data-show-library="servers">Servers</button></div>
 <div data-library="models">
 <div class="panel">
 <div class="panel-kicker">NEW MODEL</div>
@@ -168,13 +168,16 @@
 </div>
 </div>
 <div data-library="recordings">
-<div class="panel">
-<div class="panel-kicker">IN THIS BROWSER</div>
+<div class="panel library-actions-card">
+<div class="panel-kicker">LIBRARY ACTIONS</div>
 <div class="button-row"><button id="newLibrary" class="btn-outline-custom" type="button">New library</button><button id="loadLibrary" class="btn-outline-custom" type="button">Load from file</button></div>
-<div id="recordingLibraries" class="model-list"></div>
-<p class="panel-description">Train uses the library shown here. A library file keeps the recordings' tokens and descriptions, not their audio.</p>
 <input type="file" id="loadLibraryFile" accept=".hmlib" aria-label="Library file to load" hidden>
 <div id="recordingLibraryStatus" class="inline-status" role="status"></div>
+</div>
+<div class="panel library-list-card">
+<div class="panel-kicker">IN THIS BROWSER</div>
+<div id="recordingLibraries" class="model-list"></div>
+
 </div>
 <div class="panel mt-3">
 <div class="panel-kicker" id="shownLibrary">LIBRARY</div>
@@ -185,8 +188,8 @@
 <label class="field-label" for="processDecode">Decoding</label>
 <select id="processDecode" class="form-select dark-input"><option value="">Select</option><option value="browser">In this browser: a server gets only the audio or the result</option><option value="server">On that server: uploads your original files (of a video only its audio track)</option></select>
 </fieldset>
-<div id="datasetAdapter" class="inline-status" hidden></div>
-<div class="button-row"><button id="addAudioFiles" class="btn-outline-custom" type="button">Add audio or video files</button></div>
+
+<div class="recording-process-actions"><div class="button-row"><button id="addAudioFiles" class="btn-outline-custom" type="button">Add audio or video file</button></div></div>
 <input id="datasetAudioFiles" hidden aria-label="Audio or video files to add" type="file" accept=".mp3,.aac,.m4a,.wav,.flac,.ogg,.mp4,.m4v,.mp4v,audio/*,video/mp4,video/x-m4v" multiple>
 <div class="button-row"><button id="processRecordings" class="btn-primary-custom" type="button">Process</button><button id="stopProcessing" class="btn-danger-quiet" type="button" hidden>Stop</button></div>
 <div id="datasetStatus" class="inline-status" role="status">No recordings yet.</div>
@@ -206,25 +209,37 @@
 <div id="serverRecordings"></div>
 </div>
 <div data-library="manifests">
-<div class="panel">
-<div class="panel-kicker">NEW MANIFEST</div>
+<div class="panel library-actions-card">
+<div class="panel-kicker">MANIFEST ACTIONS</div>
+<div class="button-row"><button id="newManifest" class="btn-primary-custom" type="button">New Manifest</button><button id="loadManifest" class="btn-outline-custom" type="button">Load from file</button></div>
+<input type="file" id="loadManifestFile" accept=".json,application/json" aria-label="Manifest file to load" hidden>
+<div id="manifestStatus" class="inline-status" role="status"></div>
+</div>
+<div class="panel library-list-card">
+<div class="panel-kicker">IN THIS BROWSER</div>
+<div id="localManifests" class="model-list"></div>
+<div id="manifestEdit" hidden>
+<div id="manifestFields" class="manifest-fields"></div>
+<div class="button-row"><button id="saveManifest" class="btn-primary-custom" type="button">Save changes</button><button id="closeManifest" class="btn-quiet" type="button">Close</button></div>
+</div>
+</div>
+<div class="panel manifest-create-card">
+<div class="panel-kicker">CREATE MANIFEST</div>
 <label class="field-label" for="manifestName">Name</label><input type="text" id="manifestName" class="form-control dark-input" maxlength="95">
 <fieldset class="plain"><legend class="field-label">Recording libraries</legend><div id="manifestSources"></div></fieldset>
 <div id="manifestPick" class="file-list"></div>
 <label class="check-line"><input id="manifestRights" type="checkbox"> I have the rights or permission to train on these recordings.</label>
-<div class="button-row"><button id="newManifest" class="btn-primary-custom" type="button">New manifest</button><button id="loadManifest" class="btn-outline-custom" type="button">Load from file</button></div>
-<input type="file" id="loadManifestFile" accept=".json,application/json" aria-label="Manifest file to load" hidden>
-<div id="manifestStatus" class="inline-status" role="status"></div>
-</div>
-<div class="panel mt-3">
-<div class="panel-kicker">IN THIS BROWSER</div>
-<div id="localManifests" class="model-list"></div>
-<div id="manifestEdit" hidden>
-<label class="field-label" for="manifestText">Manifest</label><textarea id="manifestText" class="form-control dark-input" rows="14" spellcheck="false"></textarea>
-<div class="button-row"><button id="saveManifest" class="btn-primary-custom" type="button">Save changes</button><button id="closeManifest" class="btn-quiet" type="button">Close</button></div>
-</div>
 </div>
 <div id="serverManifests"></div>
+</div>
+<div data-library="servers">
+<div class="panel library-actions-card">
+<div class="panel-kicker">SERVER ACTIONS</div>
+<p class="panel-description">Add and manage the backend servers used by Libraries, Recordings, Train and Generate.</p>
+<div class="button-row"><button id="addServer" class="btn-primary-custom" type="button">Add new Server</button></div>
+</div>
+<p id="serverListEmpty" class="panel panel-description">No server yet.</p>
+<div id="serverList" class="server-cards" aria-live="polite"></div>
 </div>
 <div data-library="music">
 <div class="panel">
@@ -242,13 +257,8 @@
 </section>
 
 <section data-view="settings" data-title="Settings" class="section-block">
-<div class="section-heading"><p>Saved as soon as a field loses focus.</p></div>
-<div class="settings-card"><h3>Servers</h3>
-<p class="panel-description">Add every server you use. A token is kept until this tab is closed.</p>
-<p id="serverListEmpty" class="panel-description">No server yet.</p>
-<ul id="serverList" class="server-list"></ul>
-<div class="button-row"><button id="addServer" class="btn-outline-custom" type="button">Add server</button></div>
-</div>
+
+
 <div id="trainerSettings"></div>
 <div class="settings-actions" data-trainer="spectral"><button id="resetSettings" class="btn-outline-custom" type="button">Restore defaults</button></div>
 <div id="settingsStatus" class="inline-status" role="status"></div>
