@@ -51,13 +51,16 @@ function copyToGenerate(name, blob) {
   window.dispatchEvent(new CustomEvent("navigateview", { detail: { view: "generate" } }));
 }
 
-function row(title, bytes, actions) {
+function row(title, bytes, buildActions) {
+  const player = element("audio", { className: "audio-player w-100", controls: true, hidden: true });
+  const actions = buildActions((blob) => play(player, blob));
   return element("div", { className: "button-row model-row" }, [
     element("div", {}, [
       element("strong", { textContent: title }),
       element("div", { className: "small-muted", textContent: megabytes(bytes) }),
     ]),
     element("div", { className: "row-actions" }, actions),
+    player,
   ]);
 }
 
@@ -76,8 +79,8 @@ async function showLocal() {
   });
   songs.sort((a, b) => b.added - a.added);
   for (const song of songs) song.blob ||= new Blob([song.bytes], { type: song.type });
-  $("localSongs").replaceChildren(...songs.map(({ name, blob }) => row(name, blob.size, [
-    button("Play", () => play($("musicPlayer"), blob)),
+  $("localSongs").replaceChildren(...songs.map(({ name, blob }) => row(name, blob.size, (playInRow) => [
+    button("Play", () => playInRow(blob)),
     button("Copy to Generate", () => copyToGenerate(name, blob)),
     button("Save to file", () => save(blob, name), "btn-outline-custom"),
     button("Delete", attempt(say, async () => {
@@ -118,8 +121,8 @@ async function showServers() {
     try {
       const songs = await request("/songs", { server: server.id });
       if (question !== asked) return;
-      found.replaceChildren(...songs.map(({ name, bytes }) => row(name, bytes, [
-        button("Play", attempt(tell, async () => play($("musicPlayer"), await fetched(name)))),
+      found.replaceChildren(...songs.map(({ name, bytes }) => row(name, bytes, (playInRow) => [
+        button("Play", attempt(tell, async () => playInRow(await fetched(name)))),
         button("Copy to browser", attempt(tell, async () => {
           await keepSong(name, await fetched(name));
           tell(`${name} is in this browser.`);
