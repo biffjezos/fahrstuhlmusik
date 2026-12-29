@@ -13,15 +13,15 @@
 <body>
 <div class="app-shell">
 <aside class="sidebar">
-<a class="brand" href="#dashboard"><span class="brand-mark">f<span>m</span></span><span>fahrstuhl<span class="brand-light">musik</span></span></a>
+<a class="brand" href="./" data-view-link="dashboard"><span class="brand-mark">f<span>m</span></span><span>fahrstuhl<span class="brand-light">musik</span></span></a>
 <nav class="side-nav primary-side-nav" aria-label="Main navigation">
-<a href="#dashboard">Dashboard</a>
-<a href="#libraries">Libraries</a>
+<a href="./" data-view-link="dashboard">Dashboard</a>
+<a href="./" data-view-link="libraries">Libraries</a>
 <div class="nav-divider" role="separator"></div>
-<a href="#train">Train</a>
-<a href="#generate">Generate</a>
+<a href="./" data-view-link="train">Train</a>
+<a href="./" data-view-link="generate">Generate</a>
 <div class="nav-divider" role="separator"></div>
-<a href="#settings">Settings</a>
+<a href="./" data-view-link="settings">Settings</a>
 <a href="./quickguide.html">Quickguide</a>
 </nav>
 <div class="sidebar-foot"><button type="button" id="linkStatus" class="link-status" popovertarget="linkDetails" data-link="red" title="Not connected"><span class="status-orb" aria-hidden="true"></span><span><strong id="linkLabel">Not connected</strong><small>Server status</small></span></button><div id="linkDetails" class="link-details" popover></div></div>
@@ -46,7 +46,7 @@
 </div>
 <div class="panel" data-first-card="dashboard-actions" hidden>
 <div class="panel-kicker">QUICK ACTIONS</div>
-<div class="button-row"><a class="btn-primary-custom" href="#train">Train a model ↗</a><a class="btn-outline-custom" href="#generate">Generate music ↗</a></div>
+<div class="button-row"><a class="btn-primary-custom" href="./" data-view-link="train">Train a model ↗</a><a class="btn-outline-custom" href="./" data-view-link="generate">Generate music ↗</a></div>
 </div>
 </section>
 
@@ -59,7 +59,7 @@
 <label class="field-label" for="transformerModelId">Model name</label><input type="text" id="transformerModelId" class="form-control dark-input" maxlength="95" pattern="[A-Za-z0-9_\-]{1,95}" required data-save>
 </div>
 <label class="field-label" for="trainData">Training data</label><select id="trainData" class="form-select dark-input"></select>
-<p class="panel-description"><span id="trainRecordings">No recordings yet.</span> <a class="text-link" href="#recordings">Recordings ↗</a></p>
+<p class="panel-description"><span id="trainRecordings">No recordings yet.</span> <a class="text-link" href="./" data-view-link="libraries" data-library-target="recordings">Recordings ↗</a></p>
 <div id="trainDataStatus" class="inline-status" role="status"></div>
 <div data-trainer="spectral">
 <label class="field-label" for="spectralModelId">Model name (an existing model is trained further)</label>
@@ -258,7 +258,7 @@
 <div data-library="music">
 <div class="panel new-card">
 <div class="panel-kicker">NEW MUSIC</div>
-<div class="button-row"><a class="btn-primary-custom" href="#generate">New music ↗</a></div>
+<div class="button-row"><a class="btn-primary-custom" href="./" data-view-link="generate">New music ↗</a></div>
 <div id="musicStatus" class="inline-status" role="status"></div>
 <audio id="musicPlayer" class="audio-player" controls hidden></audio>
 </div>
