@@ -605,14 +605,16 @@ function renderManifest() {
 // Take each waiting recording all the way to its result at `backend`: tokens
 // made here, or the audio on the server. One at a time, and no decoded audio is
 // kept.
-async function read(backend) {
+async function read(job) {
   await loaded;
-  const pending = waitingAt(backend);
+  const backend = job.backend.mode;
+  const fft = job.window;
+  const pending = job.liveRecordings;
   const context = new AudioContext();
   let tokenizer = null;
   try {
     for (const [index, item] of pending.entries()) {
-      if (stop.signal.aborted) break;
+      if (stop.signal.aborted || job.abortController.signal.aborted) break;
       if (!items.includes(item)) continue;
       current = { id: item.item_id, abort: new AbortController() };
       const name = `${index + 1} of ${pending.length}: ${item.original_filename}`;
@@ -627,10 +629,10 @@ async function read(backend) {
           track(item, "Extracting audio…");
           const found = await sendable(item.sourceFile);
           // Removed or stopped meanwhile: nothing more is done with it.
-          if (!items.includes(item) || stop.signal.aborted) continue;
+          if (!items.includes(item) || stop.signal.aborted || job.abortController.signal.aborted) continue;
           if (found) {
             const sha256 = await inBackground({ digest: found.blob });
-            if (!items.includes(item) || stop.signal.aborted) continue;
+            if (!items.includes(item) || stop.signal.aborted || job.abortController.signal.aborted) continue;
             // Sent at once, not after the others have been looked at.
             await sendRecordings([{ id: item.item_id, name: item.original_filename, position: name, format: `${found.copied ? "AAC" : formatOf(item)} audio`.trim(), blob: found.blob, sha256 }], "file");
           }
@@ -638,11 +640,11 @@ async function read(backend) {
         }
         const { payload, sha256, facts } = sent ? {} : await decode(context, item, name);
         // Removed or stopped while it was decoded: nothing more is done with it.
-        if (!items.includes(item) || stop.signal.aborted) continue;
+        if (!items.includes(item) || stop.signal.aborted || job.abortController.signal.aborted) continue;
         if (sent) {
           // Nothing left to do here.
-        } else if (inBrowser(backend) && window_()) {
-          await makeFrames(item, name, payload, facts, window_());
+        } else if (inBrowser(backend) && fft) {
+          await makeFrames(item, name, payload, facts, fft);
         } else if (inBrowser(backend)) {
           tokenizer ||= browserTokenizer(backend);
           await makeTokens(tokenizer, item, name, payload, facts, AbortSignal.any([stop.signal, current.abort.signal]));
@@ -667,7 +669,7 @@ async function read(backend) {
       await persistItem(item);
       renderFiles();
     }
-    if (!inBrowser(backend) && !stop.signal.aborted) await processOnServer(pending, backend, window_());
+    if (!inBrowser(backend) && !stop.signal.aborted && !job.abortController.signal.aborted) await processOnServer(pending, backend, fft, job);
   } finally {
     tokenizer?.close();
     current = null;
@@ -679,17 +681,17 @@ async function read(backend) {
 
 // The server makes the tokens, or for a window `fft` the frames, of what was sent: all are queued at once, so that
 // it goes on with them when this page is closed, and then watched.
-async function processOnServer(pending, backend, fft) {
+async function processOnServer(pending, backend, fft, job) {
   const sent = pending.filter((item) => items.includes(item) && !item.error && sentFor(item, backend));
   if (!sent.length) return;
   // Frames are computed on the processor; tokens on the training device.
-  const device = fft ? null : computeChosen("process");
+  const device = fft ? null : job.device;
   if (!fft && !device) throw new Error("Choose the backend that tokenizes under Backend.");
   const url = (item) => `/audio/${item.sent.audio_sha256}/${fft ? `frames/${fft}` : "tokens"}`;
   const doing = fft ? "Making frames on the server" : "Tokenizing on the server";
   const open = new Map();
   const version = fft ? null : await inputVersion();
-  const retried = (run) => self.untilReached(run, { stopped: () => stop.signal.aborted, tell: report });
+  const retried = (run) => self.untilReached(run, { stopped: () => stop.signal.aborted || job.abortController.signal.aborted, tell: report });
   const ask = (path, options) => retried(() => request(path, { server: "process", ...options }));
   const settle = async (item, state) => {
     if (state.state === "done") {
@@ -720,7 +722,7 @@ async function processOnServer(pending, backend, fft) {
   };
   try {
     for (const [index, item] of sent.entries()) {
-      checkStop();
+      if (stop.signal.aborted || job.abortController.signal.aborted) throw stopped();
       // With several cards chosen they take the recordings in turn.
       const asked = fft ? { method: "POST" } : { method: "POST", json: { backend: device.backend, card: device.cards[index % device.cards.length] } };
       await settle(item, await ask(url(item), asked).catch(async (error) => {
@@ -743,7 +745,7 @@ async function processOnServer(pending, backend, fft) {
       report(readingNow);
       await new Promise((resolve) => setTimeout(resolve, 1000));
       for (const waitingItem of [...open.keys()]) {
-        checkStop();
+        if (stop.signal.aborted || job.abortController.signal.aborted) throw stopped();
         // Removed meanwhile: deleting its audio ended its tokenizing.
         if (!items.includes(waitingItem)) open.delete(waitingItem);
         else await settle(waitingItem, await ask(url(waitingItem)));
@@ -840,8 +842,8 @@ $("datasetAudioFiles").addEventListener("change", async (event) => {
   if (!runAsked) report(`${items.length} recording(s) listed. Press Process.${already}`);
 });
 
-function readPending(backend) {
-  reading = reading.then(() => read(backend)).catch((error) => {
+function readPending(job) {
+  reading = reading.then(() => read(job)).catch((error) => {
     report(stop.signal.aborted ? "Stopped. What is done is kept." : `Processing ended: ${error.message}`, !stop.signal.aborted);
     return error;
   });
@@ -866,7 +868,12 @@ async function processRecordings() {
     backend: { id: backend, url: connectedTo("process") || "browser", mode: backend },
     settings: getSettings(),
   })) : null;
-  if (activeJob) activeJob.status = "running";
+  if (activeJob) {
+    activeJob.liveRecordings = inputs;
+    activeJob.window = window_();
+    activeJob.device = activeJob.window ? null : computeChosen("process");
+    activeJob.status = "running";
+  }
   runAsked = true;
   if (activeJob) await persist();
   emit("busy", { source: "upload", running: true });
@@ -875,7 +882,7 @@ async function processRecordings() {
     await deleteDiscarded();
     for (const item of items.filter((entry) => entry.error)) await forget(item);
     renderFiles();
-    const ended = await readPending(backend);
+    const ended = await readPending(activeJob);
     await assignSplits();
     renderFiles();
     await persist();
