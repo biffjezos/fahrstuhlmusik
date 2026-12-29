@@ -217,3 +217,9 @@ button:disabled,.btn-primary-custom:disabled,.btn-outline-custom:disabled,.btn-q
 /* The first card begins at the same vertical position whether a toolbar exists or not. */
 .section-block:not(:has(>.button-row:first-child))::before{content:"";display:block;height:40px;margin-bottom:16px}
 .dataset-file-row>.recording-edit-form{grid-column:1/-1!important;grid-row:auto!important}
+
+
+/* Apply the same action hierarchy inside model and recording row toolbars. */
+.row-actions>.btn-primary-custom,.row-actions>.btn-generate{order:0}
+.row-actions>.btn-outline-custom,.row-actions>.btn-quiet{order:1}
+.row-actions>.btn-danger-quiet,.row-actions>.btn-delete-quiet{order:2;margin-left:auto}
