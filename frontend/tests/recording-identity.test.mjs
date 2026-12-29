@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { FIRST_LIBRARY, itemKey, libraryOf, stateKey } from "../recording-identity.js";
+import { createProcessingJob, ProcessingJobRegistry, persistedJob, restorePersistedJob } from "../processing-jobs.js";
 
 test("legacy recordings remain addressable in the Default library", () => {
   const item = { item_id: "same-recording" };
@@ -22,9 +23,6 @@ test("each library has independent dataset settings", () => {
   assert.notEqual(stateKey("A"), stateKey("B"));
 });
 
-import test from "node:test";
-import assert from "node:assert/strict";
-import { createProcessingJob, ProcessingJobRegistry } from "../processing-jobs.js";
 
 const backend = (id, url) => ({ id, url, token: `secret-${id}` });
 
@@ -99,4 +97,34 @@ test("job creation rejects duplicate IDs within one library snapshot", () => {
     recordings: [{ item_id: "same" }, { item_id: "same" }],
     backend: backend("server-a", "https://a.example"),
   }), /same recording ID twice/);
+});
+
+
+test("persisted job records exclude backend credentials and live file inputs", () => {
+  const job = createProcessingJob({
+    id: "persist-me",
+    library: "Library A",
+    recordings: [{ item_id: "track-1", sourceFile: new Blob(["audio"]) }],
+    backend: { id: "server-a", url: "https://a.example", token: "never-store-this" },
+    settings: { fftSize: 2048 },
+  });
+  job.status = "running";
+  job.progress.set("track-1", { text: "Decoding", done: 2, total: 4 });
+  const record = persistedJob(job);
+  const serialized = JSON.stringify(record);
+  assert.equal(serialized.includes("never-store-this"), false);
+  assert.equal(serialized.includes("https://a.example"), false);
+  assert.equal("sourceFile" in record, false);
+  assert.deepEqual(record.recordingIds, ["track-1"]);
+  assert.equal(record.status, "running");
+});
+
+test("restored active jobs are marked interrupted, not running", () => {
+  const restored = restorePersistedJob({
+    id: "recover-me", library: "Library A", recordingIds: ["track-1"],
+    status: "running", progress: [["track-1", { text: "Decoding", done: 2, total: 4 }]],
+  });
+  assert.equal(restored.status, "interrupted");
+  assert.equal(restored.currentRecordingId, null);
+  assert.equal(restored.progress.get("track-1").done, 2);
 });
