@@ -80,6 +80,11 @@ const loaded = init();
 let stop = new AbortController();
 const stopped = () => new Error("Stopped. What is done is kept.");
 const checkStop = () => { if (stop.signal.aborted || activeJob?.abortController.signal.aborted) throw stopped(); };
+const jobStopped = (job) => job.abortController.signal.aborted || job.current?.abort.signal.aborted;
+const reportJob = (job, message, bad = false) => {
+  job.readingNow = message;
+  if (library_ === job.library) { readingNow = message; report(message, bad); }
+};
 // A run the person started, from the first decode to the last upload.
 let runAsked = false;
 // Recordings are read one after the other, in the order they were chosen.
@@ -623,7 +628,7 @@ async function read(job) {
   let tokenizer = null;
   try {
     for (const [index, item] of pending.entries()) {
-      if (stop.signal.aborted || job.abortController.signal.aborted) break;
+      if (jobStopped(job)) break;
       if (!items.includes(item)) continue;
       job.current = current = { id: item.item_id, abort: new AbortController(), jobId: job.id };
       const name = `${index + 1} of ${pending.length}: ${item.original_filename}`;
@@ -638,7 +643,7 @@ async function read(job) {
           track(item, "Extracting audio…", undefined, undefined, job);
           const found = await sendable(item.sourceFile);
           // Removed or stopped meanwhile: nothing more is done with it.
-          if (!items.includes(item) || stop.signal.aborted || job.abortController.signal.aborted) continue;
+          if (!items.includes(item) || jobStopped(job)) continue;
           if (found) {
             const sha256 = await inBackground({ digest: found.blob });
             if (!items.includes(item) || stop.signal.aborted || job.abortController.signal.aborted) continue;
@@ -656,7 +661,7 @@ async function read(job) {
           await makeFrames(item, name, payload, facts, fft, job);
         } else if (inBrowser(backend)) {
           tokenizer ||= browserTokenizer(backend);
-          await makeTokens(tokenizer, item, name, payload, facts, AbortSignal.any([stop.signal, job.current.abort.signal]), job);
+          await makeTokens(tokenizer, item, name, payload, facts, AbortSignal.any([job.abortController.signal, job.current.abort.signal]), job);
         } else {
           await sendRecordings([{ id: item.item_id, name: item.original_filename, position: name, format: "raw audio", blob: payload, sha256 }],
             backend === "original" ? "container" : "decoded", job);
@@ -666,7 +671,7 @@ async function read(job) {
         tokenizer?.close();
         tokenizer = null;
         // Stopped or removed: nothing is wrong with the recording.
-        if (stop.signal.aborted || job.abortController.signal.aborted || !items.includes(item)) continue;
+        if (jobStopped(job) || !items.includes(item)) continue;
         // The server or the connection failing is not this file's fault.
         if (error.server) throw error;
         await fail(item, error.message || "no reason given");
@@ -678,7 +683,7 @@ async function read(job) {
       await persistItem(item);
       renderFiles();
     }
-    if (!inBrowser(backend) && !stop.signal.aborted && !job.abortController.signal.aborted) await processOnServer(pending, backend, fft, job);
+    if (!inBrowser(backend) && !jobStopped(job)) await processOnServer(pending, backend, fft, job);
   } finally {
     tokenizer?.close();
     job.current = null;
@@ -702,7 +707,7 @@ async function processOnServer(pending, backend, fft, job) {
   const doing = fft ? "Making frames on the server" : "Tokenizing on the server";
   const open = new Map();
   const version = fft ? null : await inputVersion();
-  const retried = (run) => self.untilReached(run, { stopped: () => stop.signal.aborted || job.abortController.signal.aborted, tell: (message) => { job.readingNow = message; if (library_ === job.library) report(message); } });
+  const retried = (run) => self.untilReached(run, { stopped: () => jobStopped(job), tell: (message) => reportJob(job, message) });
   const ask = (path, options) => retried(() => request(path, { server: "process", ...options }));
   const settle = async (item, state) => {
     if (state.state === "done") {
@@ -733,7 +738,7 @@ async function processOnServer(pending, backend, fft, job) {
   };
   try {
     for (const [index, item] of sent.entries()) {
-      if (stop.signal.aborted || job.abortController.signal.aborted) throw stopped();
+      if (jobStopped(job)) throw stopped();
       // With several cards chosen they take the recordings in turn.
       const asked = fft ? { method: "POST" } : { method: "POST", json: { backend: device.backend, card: device.cards[index % device.cards.length] } };
       await settle(item, await ask(url(item), asked).catch(async (error) => {
@@ -764,7 +769,7 @@ async function processOnServer(pending, backend, fft, job) {
     }
   } catch (error) {
     for (const item of open.keys()) track(item, undefined, undefined, undefined, job);
-    if (!stop.signal.aborted) throw error;
+    if (!jobStopped(job)) throw error;
     await Promise.all([...open.keys()].map((item) => request(url(item), { server: "process", method: "DELETE" })));
   }
 }
@@ -857,7 +862,7 @@ function readPending(job) {
   // The job owns its read lifecycle; `reading` remains only a compatibility
   // handle for page-level operations that must wait for the active run.
   job.reading = Promise.resolve().then(() => read(job)).catch((error) => {
-    const wasStopped = stop.signal.aborted || job.abortController.signal.aborted;
+    const wasStopped = jobStopped(job);
     report(wasStopped ? "Stopped. What is done is kept." : `Processing ended: ${error.message}`, !wasStopped);
     return error;
   });
@@ -927,7 +932,7 @@ async function processRecordings() {
 async function uploadEvent(event, from, base, job) {
   const item = [...items, ...shelved].find((entry) =>
     libraryOf(entry) === job.library && entry.item_id === event.id);
-  if (event.message) report(event.message);
+  if (event.message) reportJob(job, event.message);
   if (event.progress) {
     const { id, done, total } = event.progress;
     const sending = [...items, ...shelved].find((entry) =>
@@ -998,7 +1003,7 @@ async function sendRecordings(recordings, from, context) {
   uploadState.halted = false;
   uploadState.dropped.clear();
   const uploadHalt = {
-    stopped: () => uploadState.halted || context.abortController.signal.aborted || stop.signal.aborted,
+    stopped: () => uploadState.halted || context.abortController.signal.aborted,
     dropped: (id) => uploadState.dropped.has(id),
   };
   // Noted before it is sent, so that it can be deleted however this ends.
@@ -1014,7 +1019,7 @@ async function sendRecordings(recordings, from, context) {
     else await self.uploadRecordings(uploadJob, heard, uploadHalt);
   } catch (error) {
     // The upload does not go through request(); the status light hears it here.
-    if (stop.signal.aborted || context.abortController.signal.aborted) throw stopped();
+    if (context.abortController.signal.aborted) throw stopped();
     emit("serverfailure", { server, error: Object.assign(error, { status: error.status || 500 }) });
     throw Object.assign(error, { server: true });
   } finally {
