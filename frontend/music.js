@@ -48,7 +48,7 @@ function copyToGenerate(name, blob) {
   const label = $("copiedSongName");
   if (label) label.textContent = name;
   play($("copiedSongPlayer"), blob);
-  location.hash = "#generate";
+  window.dispatchEvent(new CustomEvent("navigateview", { detail: { view: "generate" } }));
 }
 
 function row(title, bytes, actions) {
