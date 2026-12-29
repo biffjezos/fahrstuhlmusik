@@ -28,6 +28,10 @@ export function button(text, onClick, className = "btn-primary-custom") {
   return node;
 }
 
+export function emptyState(message) {
+  return element("div", { className: "empty-state", role: "status", textContent: message });
+}
+
 export function status(id, message, bad = false) {
   const node = $(id);
   if (!node) return;
