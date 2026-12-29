@@ -229,3 +229,12 @@ button:disabled,.btn-primary-custom:disabled,.btn-outline-custom:disabled,.btn-q
 .server-empty-card{margin:0 0 var(--page-content-gap);padding:20px}
 .server-empty-card .panel-kicker{margin-bottom:14px}
 .empty-state+.empty-state{margin-top:8px}
+
+
+/* Server collections use the same expandable card treatment on every library page. */
+.server-collection-card>summary{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0}
+.server-collection-card>summary::-webkit-details-marker{display:none}
+.server-collection-card>summary::after{content:"+";color:var(--accent);font:14px var(--mono)}
+.server-collection-card[open]>summary{margin-bottom:14px}
+.server-collection-card[open]>summary::after{content:"−"}
+.server-collection-card>.inline-status{margin-top:0}
