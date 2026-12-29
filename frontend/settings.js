@@ -94,6 +94,7 @@ function render() {
     }
     for (const button of buttons) button.setAttribute("aria-pressed", String(button === choice));
   });
+  emit("settingscontextsrendered");
 }
 
 $("resetSettings").addEventListener("click", () => {
