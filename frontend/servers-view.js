@@ -77,7 +77,7 @@ function addRow(server) {
   url.input.dataset.serverField = "url";
   token.input.dataset.serverField = "token";
   const again = element("button", { type: "button", className: "btn-outline-custom", textContent: "Test connection" });
-  const remove = element("button", { type: "button", className: "btn-danger-quiet", textContent: "Remove" });
+  const remove = element("button", { type: "button", className: "btn-delete-quiet", textContent: "Remove" });
   const line = element("div", { className: "inline-status", id: `server-status-${id}` });
   line.setAttribute("role", "status");
   const node = element("div", { className: "panel server-entry" }, [
