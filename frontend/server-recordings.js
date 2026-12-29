@@ -27,7 +27,7 @@ function row(server, recording, say) {
     } catch (error) {
       say(error.message, true);
     }
-  }, "btn-danger-quiet");
+  }, "btn-delete-quiet");
   return element("div", { className: "button-row model-row" }, [
     element("div", {}, [
       element("strong", { textContent: name }),
