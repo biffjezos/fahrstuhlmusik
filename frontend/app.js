@@ -15,9 +15,6 @@ import "./link.js?v=dev";
 import { duration, tiles } from "./metrics.js?v=dev";
 import { activeBackend } from "./places.js?v=dev";
 
-window.addEventListener("error", (event) => notify(event.error?.message || event.message || "Unexpected error."));
-window.addEventListener("unhandledrejection", (event) => notify(event.reason?.message || String(event.reason)));
-
 const views = [...document.querySelectorAll("[data-view]")];
 
 function showView() {
