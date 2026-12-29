@@ -21,7 +21,7 @@ function showView(name = "dashboard") {
   // The recordings are one of the libraries.
   if (name === "recordings") {
     showLibrary(name);
-    name = "models";
+    name = "libraries";
   }
   const view = views.find((node) => node.dataset.view === name) || views[0];
   for (const node of views) node.hidden = node !== view;
