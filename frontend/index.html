@@ -36,14 +36,18 @@
 <div id="notificationHost" class="notification-host"></div>
 
 <section data-view="dashboard" data-title="Dashboard" class="section-block">
-<div class="panel active-backends-card">
+<div class="button-row library-switch" role="group" aria-label="Dashboard contexts"><button type="button" class="btn-outline-custom library-context-button" data-card-target="dashboard-backends" aria-pressed="true" title="Active backends" aria-label="Active backends"><i class="bi bi-hdd-network" aria-hidden="true"></i><span class="context-label">Active backends</span></button><button type="button" class="btn-outline-custom library-context-button" data-card-target="dashboard-actions" aria-pressed="false" title="Quick actions" aria-label="Quick actions"><i class="bi bi-lightning" aria-hidden="true"></i><span class="context-label">Quick actions</span></button></div>
+<div class="panel active-backends-card" data-first-card="dashboard-backends">
 <div class="panel-kicker">ACTIVE BACKENDS</div>
 <div class="active-backend-lines">
 <div><strong>TRAINING</strong><span id="dashboardTrainingBackend">Not configured</span></div>
 <div><strong>GENERATION</strong><span id="dashboardGenerationBackend">Not configured</span></div>
 </div>
 </div>
+<div class="panel" data-first-card="dashboard-actions" hidden>
+<div class="panel-kicker">QUICK ACTIONS</div>
 <div class="button-row"><a class="btn-primary-custom" href="#train">Train a model ↗</a><a class="btn-outline-custom" href="#generate">Generate music ↗</a></div>
+</div>
 </section>
 
 
