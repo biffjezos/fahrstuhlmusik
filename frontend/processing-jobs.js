@@ -64,6 +64,7 @@ export function createProcessingJob({ id = globalThis.crypto?.randomUUID?.(), li
     currentRecordingId: null,
     progress: new Map(),
     uploadState: { resume: null, halted: false, dropped: new Set() },
+    reading: Promise.resolve(),
     createdAt: Date.now(),
   };
 }
