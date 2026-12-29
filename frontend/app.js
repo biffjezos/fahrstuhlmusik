@@ -1,6 +1,6 @@
 // The single page: views, the server connection and the dashboard. Each view's
 // behaviour lives in its own module.
-import { $, emit, notify, on } from "./ui.js?v=dev";
+import { $, emit, on } from "./ui.js?v=dev";
 import "./settings.js?v=dev";
 import "./places.js?v=dev";
 import { startServers } from "./servers-view.js?v=dev";
