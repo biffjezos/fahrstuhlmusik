@@ -52,7 +52,7 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 .chart-key { display: inline-block; width: 12px; height: 3px; margin-right: 6px; vertical-align: middle; }
 .chart-readout { color: var(--muted); font-size: 12px; min-height: 18px; }
 .row-actions { display: flex; gap: 8px; }
-.link-status{display:flex;gap:10px;align-items:center;background:none;border:0;padding:4px 0;color:var(--text);text-align:left;cursor:pointer}
+.link-status{display:flex;gap:10px;align-items:center;background:none;border:0;padding:4px 0;color:var(--text);text-align:left;cursor:default}
 .link-status[data-link=red] .status-orb{background:#e5604a;box-shadow:0 0 12px #e5604a99}
 .link-status[data-link=yellow] .status-orb{background:#e8c14a;box-shadow:0 0 12px #e8c14a99}
 .link-status[data-link=green] .status-orb{background:#7fd35a;box-shadow:0 0 12px #7fd35a99}

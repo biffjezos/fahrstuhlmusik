@@ -2,7 +2,7 @@
 // whether anything went wrong lately. A click or tap says why.
 import { connection } from "./http.js?v=dev";
 import { byId, chosenServer, nameOf, STEPS } from "./servers.js?v=dev";
-import { $, element, on } from "./ui.js?v=dev";
+import { $, on } from "./ui.js?v=dev";
 
 const PING_EVERY = 10000;
 const PING_LIMIT = 8000;
@@ -64,18 +64,6 @@ function show() {
   }
   const label = $("linkLabel");
   if (label) label.textContent = LABELS[colour];
-  const details = $("linkDetails");
-  if (!details) return;
-  details.replaceChildren(...judged.map(([server, , why]) => {
-    const state = links[server];
-    const lines = [why];
-    if (typeof state?.ping === "number" && !state.misses) lines.push(`Ping ${Math.round(state.ping)} ms.`);
-    if (state?.problem) lines.push(`Last error, ${new Date(state.problem.at).toLocaleTimeString()}: ${state.problem.message}`);
-    return element("div", {}, [
-      element("strong", { textContent: named(server) }),
-      ...lines.map((line) => element("div", { textContent: line })),
-    ]);
-  }));
 }
 
 async function ping(server) {

@@ -59,7 +59,11 @@ for (const choice of document.querySelectorAll("[data-show-library]")) {
   choice.addEventListener("click", () => showLibrary(choice.dataset.showLibrary));
 }
 showLibrary(localStorage.getItem("library") || "models");
-on("nocollections", () => showLibrary("recordings"));
+on("nocollections", () => {
+  const libraries = views.find((node) => node.dataset.view === "libraries");
+  const models = document.querySelector('[data-library="models"]');
+  if (!libraries?.hidden && !models?.hidden) showLibrary("recordings");
+});
 
 on("datasetschanged", ({ library, total, processed, seconds, size, artists }) => {
   const figures = [
