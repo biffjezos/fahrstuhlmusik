@@ -342,15 +342,19 @@ function showControls() {
 }
 
 // The upload may be running in the service worker.
-function stopUpload() {
-  halted = true;
-  navigator.serviceWorker?.controller?.postMessage({ type: "STOP", jobId: activeJob?.id });
+function stopUpload(job = activeJob) {
+  if (!job) return;
+  job.uploadState ||= { resume: null, halted: false, dropped: new Set() };
+  job.uploadState.halted = true;
+  navigator.serviceWorker?.controller?.postMessage({ type: "STOP", jobId: job.id });
 }
 
 // A removed recording is left out of an upload that runs.
-function dropUpload(id) {
-  dropped.add(id);
-  navigator.serviceWorker?.controller?.postMessage({ type: "DROP", jobId: activeJob?.id, id });
+function dropUpload(id, job = activeJob) {
+  if (!job) return;
+  job.uploadState ||= { resume: null, halted: false, dropped: new Set() };
+  job.uploadState.dropped.add(id);
+  navigator.serviceWorker?.controller?.postMessage({ type: "DROP", jobId: job.id, id });
 }
 
 function stopWork() {
@@ -909,8 +913,9 @@ async function processRecordings() {
 }
 
 // What the upload says while it runs; `from` is what was sent.
-async function uploadEvent(event, from, base) {
-  const item = items.find((entry) => entry.item_id === event.id);
+async function uploadEvent(event, from, base, job) {
+  const item = [...items, ...shelved].find((entry) =>
+    libraryOf(entry) === job.library && entry.item_id === event.id);
   if (event.message) report(event.message);
   if (event.progress) {
     const { id, done, total } = event.progress;
@@ -918,7 +923,7 @@ async function uploadEvent(event, from, base) {
     if (sending) track(sending, `Uploading ${formatBytes(done)} of ${formatBytes(total)}`, done, total);
   }
   if (event.resume) {
-    resume = { base, ...event.resume };
+    job.uploadState.resume = { base, ...event.resume };
     persist();
   }
   if (!item) return;
@@ -926,7 +931,7 @@ async function uploadEvent(event, from, base) {
   if (event.facts) {
     item.sent = { base, from, ...declared(event.facts) };
     item.state = "ADDED";
-    resume = null;
+    job.uploadState.resume = null;
     await persistItem(item);
   } else if (event.failed) {
     await fail(item, event.failed);
@@ -970,12 +975,21 @@ function inWorker(active, job, tell) {
 // service worker, which goes on when the page is left, or to the upload run here.
 async function sendRecordings(recordings, from) {
   const { base, token, id: server } = connection("process");
-  const job = { jobId: activeJob?.id || crypto.randomUUID(), backend: base, token, recordings, resume: resume?.base === base ? resume : null };
+  const owner = activeJob;
+  const uploadState = owner ? (owner.uploadState ||= { resume: null, halted: false, dropped: new Set() }) :
+    { resume: null, halted: false, dropped: new Set() };
+  const job = { jobId: owner?.id || crypto.randomUUID(), backend: base, token, recordings,
+    resume: uploadState.resume?.base === base ? uploadState.resume : null };
   const events = [];
-  const heard = (event) => events.push(uploadEvent(event, from, base));
+  const heard = (event) => events.push(uploadEvent(event, from, base, owner || { library: library_ }));
   const active = await worker && (await navigator.serviceWorker.ready).active;
   checkStop();
-  halted = false;
+  uploadState.halted = false;
+  uploadState.dropped.clear();
+  const uploadHalt = {
+    stopped: () => uploadState.halted || !!owner?.abortController.signal.aborted || stop.signal.aborted,
+    dropped: (id) => uploadState.dropped.has(id),
+  };
   // Noted before it is sent, so that it can be deleted however this ends.
   for (const { id, sha256 } of recordings) {
     const item = items.find((entry) => entry.item_id === id);
@@ -985,7 +999,7 @@ async function sendRecordings(recordings, from) {
   }
   try {
     if (active) await inWorker(active, job, heard);
-    else await self.uploadRecordings(job, heard, halt);
+    else await self.uploadRecordings(job, heard, uploadHalt);
   } catch (error) {
     // The upload does not go through request(); the status light hears it here.
     if (stop.signal.aborted) throw stopped();
