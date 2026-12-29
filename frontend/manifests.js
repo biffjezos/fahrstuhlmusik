@@ -216,7 +216,7 @@ async function showTrainData() {
   const options = [
     new Option("The recording library shown under Recordings", ""),
     ...savedManifests().map(({ name }) => new Option(`Manifest: ${name}`, `saved:${name}`)),
-    ...remote.map((entry) => new Option(`On the server: ${entry.dataset_id} (${entry.item_count})`, `server:${entry.dataset_id}`)),
+    ...remote.map((entry) => new Option(`On the server: ${entry.description || "Training manifest"} (${entry.item_count})`, `server:${entry.dataset_id}`)),
   ];
   // A choice that cannot be seen now stays chosen: it is not replaced silently.
   if (picked && !options.some((option) => option.value === picked)) options.push(new Option(`${picked.replace(/^\w+:/, "")} (not found)`, picked));
@@ -257,6 +257,7 @@ $("loadManifestFile").addEventListener("change", async (event) => {
   try {
     const manifest = checked(JSON.parse(await file.text()));
     const name = file.name.replace(/\.json$/i, "");
+    manifest.description = name;
     if (savedManifests().some((entry) => entry.name === name) && !confirm(`Replace the manifest “${name}” in this browser?`)) return;
     keepManifest(name, manifest);
     say(`Loaded “${name}”.`);
