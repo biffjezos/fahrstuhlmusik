@@ -15,7 +15,6 @@ const rows = new Map();
 function showDashboard() {
   const server = chosenServer("train");
   const row = server && rows.get(server.id);
-  $("dashboardBackend").textContent = !row ? "Not connected" : row.capabilities ? "Connected" : "Not connected";
 }
 
 // The list or a choice changed.
