@@ -10,6 +10,7 @@ import { $, button, element, emit, on, status } from "./ui.js?v=dev";
 import { decodeRecording, inBackground, sendable } from "./recording-decode.js?v=dev";
 import { backendOf, chosen as computeChosen } from "./places.js?v=dev";
 import { FIRST_LIBRARY, itemKey, libraryOf, stateKey } from "./recording-identity.js?v=dev";
+import { createProcessingJob, ProcessingJobRegistry } from "./processing-jobs.js?v=dev";
 
 const DATABASE = "fahrstuhlmusik-dataset-workspace";
 const STORE = "workspace";
@@ -55,6 +56,8 @@ function chosen() {
 }
 // The recording being processed, so that removing it ends its work.
 let current = null;
+const processingJobs = new ProcessingJobRegistry();
+let activeJob = null;
 // What is being done with a recording and how far it is, for its row.
 const progress = new Map();
 
@@ -78,7 +81,7 @@ const loaded = init();
 // The person stopped the work: nothing goes on until they ask for it.
 let stop = new AbortController();
 const stopped = () => new Error("Stopped. What is done is kept.");
-const checkStop = () => { if (stop.signal.aborted) throw stopped(); };
+const checkStop = () => { if (stop.signal.aborted || activeJob?.abortController.signal.aborted) throw stopped(); };
 // A run the person started, from the first decode to the last upload.
 let runAsked = false;
 // Recordings are read one after the other, in the order they were chosen.
@@ -344,6 +347,7 @@ function dropUpload(id) {
 }
 
 function stopWork() {
+  if (activeJob) processingJobs.cancel(activeJob.id);
   stop.abort();
   stopUpload();
   if (runAsked) report("Stopping…");
@@ -415,8 +419,14 @@ function showProgress(row, id) {
 
 // Say what is being done with a recording; `done` of `total` where it is known.
 function track(item, text, done, total) {
-  if (text) progress.set(item.item_id, { text, done, total });
+  const value = text ? { text, done, total } : null;
+  if (value) progress.set(item.item_id, value);
   else progress.delete(item.item_id);
+  if (activeJob && activeJob.library === libraryOf(item) && activeJob.recordingIds.includes(item.item_id)) {
+    if (value) activeJob.progress.set(item.item_id, { ...value, updatedAt: Date.now() });
+    else activeJob.progress.delete(item.item_id);
+    activeJob.currentRecordingId = value ? item.item_id : null;
+  }
   const row = rows.get(item.item_id);
   if (row) showProgress(row, item.item_id);
 }
@@ -842,6 +852,14 @@ async function processRecordings() {
     if (!$("datasetRightsConfirmed").checked) return report("Confirm that you have permission to train on these recordings: processing on the server sends them to it.", true);
   }
   goOn();
+  const inputs = waitingAt(backend);
+  activeJob = inputs.length ? processingJobs.add(createProcessingJob({
+    library: library_,
+    recordings: inputs,
+    backend: { id: backend, url: connectedTo("process") || "browser", mode: backend },
+    settings: getSettings(),
+  })) : null;
+  if (activeJob) activeJob.status = "running";
   runAsked = true;
   emit("busy", { source: "upload", running: true });
   showControls();
@@ -859,9 +877,13 @@ async function processRecordings() {
     const rest = `${failed.length ? `. Failed: ${failed.join(", ")}` : ""}${stop.signal.aborted && done + failed.length < usable().length ? ". Stopped" : ""}`;
     report(`${done} of ${usable().length} recording(s) processed${rest}.`, !!failed.length);
   } catch (error) {
+    if (activeJob) activeJob.status = activeJob.abortController.signal.aborted || stop.signal.aborted ? "cancelled" : "failed";
     // Process never ends without saying why.
     report(`Processing ended: ${error.message}`, true);
   } finally {
+    if (activeJob && activeJob.status === "running") activeJob.status = stop.signal.aborted ? "cancelled" : "completed";
+    if (activeJob) processingJobs.remove(activeJob.id);
+    activeJob = null;
     emit("busy", { source: "upload", running: false });
     runAsked = false;
     showControls();
