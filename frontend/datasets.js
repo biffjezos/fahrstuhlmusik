@@ -55,7 +55,6 @@ function chosen() {
   return { server: "original", browser: "server" }[decodeAt()] || "";
 }
 // The recording being processed, so that removing it ends its work.
-let current = null;
 const processingJobs = new ProcessingJobRegistry();
 let activeJob = null;
 let recoveredJobs = [];
@@ -401,7 +400,6 @@ function removeItem(id) {
     dropUpload(id, job);
     if (job.current?.id === id) job.current.abort.abort();
   }
-  if (current?.id === id) current.abort.abort();
   const gone = items.filter((item) => item.item_id === id);
   items = items.filter((item) => item.item_id !== id);
   discard(gone);
@@ -630,7 +628,7 @@ async function read(job) {
     for (const [index, item] of pending.entries()) {
       if (jobStopped(job)) break;
       if (!items.includes(item)) continue;
-      job.current = current = { id: item.item_id, abort: new AbortController(), jobId: job.id };
+      job.current = { id: item.item_id, abort: new AbortController() };
       const name = `${index + 1} of ${pending.length}: ${item.original_filename}`;
       try {
         let sent = false;
@@ -688,7 +686,6 @@ async function read(job) {
     tokenizer?.close();
     job.current = null;
     job.readingNow = "";
-    if (current?.jobId === job.id) current = null;
     if (library_ === job.library) readingNow = "";
     await context.close();
     renderFiles();
