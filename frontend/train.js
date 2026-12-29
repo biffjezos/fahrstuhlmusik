@@ -19,6 +19,14 @@ const ACTIVE = ["queued", "preparing", "running", "paused", "validating", "check
 const RESUMABLE = ["interrupted", "failed", "cancelled"];
 const trainer = () => window.Trainers.selected().id;
 const nameField = () => (trainer() === "spectral" ? "spectralModelId" : "transformerModelId");
+const trainingAction = document.createElement("button");
+trainingAction.id = "trainingAction";
+trainingAction.className = "btn-primary-custom";
+trainingAction.type = "button";
+trainingAction.textContent = "TRAIN";
+$("startTraining").replaceWith(trainingAction);
+$("cancelTraining").remove();
+$("resumeTraining").remove();
 // The settings a running job takes; the learning rate is the Transformer's.
 const liveFields = (type) => ["transformerEpochs", "checkpointEvery", "idleStopMinutes", ...(type === "transformer" ? ["transformerLearningRate"] : [])];
 // The dimensions of a new model, by the names the server takes.
@@ -60,21 +68,13 @@ function valid(ids) {
 
 function showButtons(checkpoint) {
   const cannotTrain = !where("train") || choiceMissing("train");
-  const running = starting || !!unconfirmed || ACTIVE.includes(state);
-  const canResume = !running && RESUMABLE.includes(state) && where("train") !== BROWSER;
+  const running = starting || !!unconfirmed || (ACTIVE.includes(state) && state !== "paused");
+  const resumable = state === "paused" || RESUMABLE.includes(state);
   const hasCheckpoint = !!(checkpoint ?? latest?.checkpoint_step);
   const canDownloadModel = !running && state === "completed" && !!latest?.model_version;
-  $("startTraining").disabled = running || cannotTrain;
-  // Keep every action visible; unavailable actions use the shared disabled treatment.
-  const cancel = $("cancelTraining");
-  cancel.hidden = false;
-  cancel.disabled = !running;
-  // Server jobs can resume from their latest checkpoint; browser jobs cannot.
-  const browserTraining = where("train") === BROWSER;
-  cancel.textContent = browserTraining ? "Stop" : "Pause";
-  cancel.className = browserTraining ? "btn-danger-quiet" : "btn-outline-custom";
-  $("resumeTraining").hidden = false;
-  $("resumeTraining").disabled = !canResume || cannotTrain;
+  trainingAction.textContent = running ? "PAUSE" : resumable ? "RESUME" : "TRAIN";
+  trainingAction.className = running || resumable ? "btn-outline-custom" : "btn-primary-custom";
+  trainingAction.disabled = cannotTrain;
   $("downloadCheckpoint").hidden = false;
   $("downloadCheckpoint").disabled = !hasCheckpoint;
   $("downloadModel").hidden = false;
@@ -328,9 +328,10 @@ async function beginHere(type, modelId) {
   emit("busy", { source: "training", running: true });
   showButtons();
   $("lossChart").replaceChildren();
+  let ending;
   try {
     update({});
-    const ending = await trainHere({
+    ending = await trainHere({
       type, name: modelId, describe: newModel, tell: report,
       epochs: values.settings.epochs, learningRate: values.settings.learning_rate, checkpointEvery: values.settings.checkpoint_every,
       stopped: () => givenUp,
@@ -348,12 +349,47 @@ async function beginHere(type, modelId) {
     update({ state: "failed" });
     throw error;
   } finally {
-    state = null;
+    state = ending === "cancelled" ? "paused" : null;
     emit("busy", { source: "training", running: false });
+    showButtons();
   }
 }
 
-$("startTraining").addEventListener("click", () => {
+trainingAction.addEventListener("click", () => {
+  const running = starting || !!unconfirmed || (ACTIVE.includes(state) && state !== "paused");
+  if (running) {
+    if (starting) {
+      givenUp = true;
+      stopHere();
+      return report("Pausing…");
+    }
+    if (unconfirmed) {
+      unconfirmed.stop = true;
+      report("Pausing…");
+      return follow();
+    }
+    return attempt(async () => {
+      await request(jobPath(), { method: "POST" });
+      report("Pausing…");
+      await follow();
+    });
+  }
+
+  if (state === "paused" || RESUMABLE.includes(state)) {
+    if (where("train") === BROWSER) {
+      const type = trainer();
+      if (!valid([nameField(), ...liveFields(type)])) return report("Correct the marked values first.", true);
+      return starter(() => beginHere(type, $(nameField()).value.trim()));
+    }
+    const saved = job();
+    if (!saved) return report("There is no training job to resume.", true);
+    if (!valid(liveFields(saved.trainer))) return report("Correct the marked values first.", true);
+    return starter(async () => {
+      report("Resuming…");
+      await begin(saved.trainer, saved.modelId, saved.datasetId, true);
+    });
+  }
+
   const type = trainer();
   const fields = [nameField(), ...liveFields(type)];
   if (!valid(fields)) return report("Correct the marked values first.", true);
@@ -372,15 +408,6 @@ $("startTraining").addEventListener("click", () => {
   });
 });
 
-$("resumeTraining").addEventListener("click", () => {
-  const { trainer: type, modelId, datasetId } = job();
-  if (!valid(liveFields(type))) return report("Correct the marked values first.", true);
-  return starter(async () => {
-    report("Resuming…");
-    await begin(type, modelId, datasetId, true);
-  });
-});
-
 async function attempt(action) {
   try {
     await action();
@@ -388,22 +415,6 @@ async function attempt(action) {
     report(error.message, true);
   }
 }
-
-$("cancelTraining").addEventListener("click", () => attempt(async () => {
-  if (starting) {
-    givenUp = true;
-    stopHere();
-    return report("Stopping…");
-  }
-  if (unconfirmed) {
-    unconfirmed.stop = true;
-    report("Stopping…");
-    return follow();
-  }
-  await request(jobPath(), { method: "POST" });
-  report("Stopping…");
-  await follow();
-}));
 
 $("downloadModel").addEventListener("click", () => attempt(async () => {
   const { modelId, jobId } = job();
