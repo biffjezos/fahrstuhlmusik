@@ -226,28 +226,37 @@ function showLibraries() {
   if (!hasCollection) emit("nocollections");
   const shownLibraries = libraries.filter((name) => name !== FIRST_LIBRARY || all.some((item) => libraryOf(item) === name));
   const librariesList = $("recordingLibraries");
-  if (librariesList) librariesList.replaceChildren(...(shownLibraries.length ? shownLibraries.map((name) => {
-    const own = all.filter((item) => libraryOf(item) === name);
-    const shown = name === library_;
-    const act = (label, work, style) => {
-      const node = button(label, () => work().catch((error) => libraryReport(error.message, true)), style);
-      node.disabled = atWork();
-      return node;
-    };
-    const open = act(shown ? "Shown below" : "Open", () => openLibrary(name));
-    if (shown) open.disabled = true;
-    return element("div", { className: "button-row model-row" }, [
-      element("div", {}, [
-        element("strong", { textContent: name === FIRST_LIBRARY ? "My recordings" : name }),
-        element("div", { className: "small-muted", textContent: `${own.length} recording(s) · ${formatBytes(own.reduce((sum, item) => sum + sizeOf(item), 0))}` }),
-      ]),
-      element("div", { className: "row-actions" }, [
-        open,
-        act("Save to file", async () => { await openLibrary(name); await saveLibrary(); }, "btn-outline-custom"),
-        ...(name === FIRST_LIBRARY ? [] : [act("Delete", async () => { await openLibrary(name); await deleteLibrary(); }, "btn-danger-quiet")]),
-      ]),
-    ]);
-  }) : [emptyState("No recording libraries kept here yet.")]));
+  const activeCard = $("activeCollectionCard");
+  if (librariesList) {
+    const entries = shownLibraries.map((name) => {
+      const own = all.filter((item) => libraryOf(item) === name);
+      const shown = name === library_;
+      const act = (label, work, style) => {
+        const node = button(label, () => work().catch((error) => libraryReport(error.message, true)), style);
+        node.disabled = atWork();
+        return node;
+      };
+      const open = act(shown ? "Shown below" : "Open", () => openLibrary(name));
+      if (shown) open.disabled = true;
+      const entry = element("div", { className: "list-group-item d-flex flex-column gap-2" }, [
+        element("div", { className: "d-flex flex-wrap align-items-start justify-content-between gap-3" }, [
+          element("div", {}, [
+            element("strong", { textContent: name === FIRST_LIBRARY ? "My recordings" : name }),
+            element("div", { className: "small-muted", textContent: `${own.length} recording(s) · ${formatBytes(own.reduce((sum, item) => sum + sizeOf(item), 0))}` }),
+          ]),
+          element("div", { className: "row-actions d-flex flex-wrap gap-2" }, [
+            open,
+            act("Save to file", async () => { await openLibrary(name); await saveLibrary(); }, "btn-outline-custom"),
+            ...(name === FIRST_LIBRARY ? [] : [act("Delete", async () => { await openLibrary(name); await deleteLibrary(); }, "btn-danger-quiet")]),
+          ]),
+        ]),
+      ]);
+      if (shown && activeCard) entry.append(activeCard);
+      return entry;
+    });
+    librariesList.replaceChildren(...(entries.length ? entries : [emptyState("No recording libraries kept here yet.")]));
+    if (activeCard && !shownLibraries.includes(library_)) librariesList.append(activeCard);
+  }
   const shown = $("shownLibrary");
   if (shown) shown.textContent = library_ === FIRST_LIBRARY ? "ACTIVE COLLECTION" : `ACTIVE COLLECTION: ${library_.toUpperCase()}`;
 }
