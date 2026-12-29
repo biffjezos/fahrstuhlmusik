@@ -67,7 +67,7 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 /* Consistent page rhythm and reusable collection cards */
 .section-block{padding-top:24px}
 .section-block>.section-heading{margin-bottom:20px}
-.library-switch{margin:0 0 18px}
+.library-switch,
 .section-block>.panel,
 .section-block>[data-library]> .panel,
 .section-block>[data-library]>#serverRecordings>.panel,
@@ -76,8 +76,8 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 .section-block .settings-card{margin:0 0 var(--page-content-gap)}
 [data-library]> .panel+.panel,
 #serverRecordings>.panel+.panel,
-#serverManifests>.panel+.panel{margin-top:16px}
-.section-block>.row{margin-bottom:16px!important}
+#serverManifests>.panel+.panel{margin-top:var(--page-content-gap)}
+.section-block>.row{margin-bottom:var(--page-content-gap)!important}
 .panel{min-width:0}
 .panel-heading-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:18px;margin-bottom:16px}
 .panel-heading-row>.panel-kicker,
@@ -175,7 +175,7 @@ button:disabled,.btn-primary-custom:disabled,.btn-outline-custom:disabled,.btn-q
 /* Stable page heading and toolbar rhythm, including views without actions. */
 .page-title{font-family:var(--display);font-size:30px;font-weight:300;letter-spacing:-1.3px;line-height:1.2}
 .section-block{padding-top:24px}
-.section-block>.button-row:first-child{min-height:40px;margin-top:0;margin-bottom:16px}
+.section-block>.button-row:first-child{min-height:40px;margin-top:0;margin-bottom:var(--page-content-gap)}
 .section-block>.panel:first-child{margin-top:0}
 
 /* Primary actions first, supporting actions after, destructive actions at the far edge. */
@@ -218,7 +218,7 @@ button:disabled,.btn-primary-custom:disabled,.btn-outline-custom:disabled,.btn-q
 }
 
 /* The first card begins at the same vertical position whether a toolbar exists or not. */
-.section-block:not(:has(>.button-row:first-child))::before{content:"";display:block;height:40px;margin-bottom:16px}
+.section-block:not(:has(>.button-row:first-child))::before{content:"";display:block;height:40px;margin-bottom:var(--page-content-gap)}
 .dataset-file-row>.recording-edit-form{grid-column:1/-1!important;grid-row:auto!important}
 
 
