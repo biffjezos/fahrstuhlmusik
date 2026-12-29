@@ -40,16 +40,46 @@ const download = (manifest, name) => save(new Blob([JSON.stringify(manifest, nul
   `${name.replace(/[^a-zA-Z0-9_-]+/g, "-")}.json`);
 
 let edited = "";
+let editingManifest = null;
 
 function edit(name, manifest) {
   edited = name;
-  $("manifestText").value = JSON.stringify(manifest, null, 2);
+  editingManifest = structuredClone(manifest);
+  const fields = $("manifestFields");
+  const controls = [];
+  const addField = (label, value, update, type = "text") => {
+    const input = element("input", { type, className: "form-control dark-input", value: value ?? "" });
+    input.addEventListener("change", () => update(input.value));
+    controls.push(element("div", {}, [
+      element("label", { className: "field-label", textContent: label }),
+      input,
+    ]));
+  };
+  addField("Description", editingManifest.description || name, (value) => { editingManifest.description = value; });
+  editingManifest.items.forEach((item, index) => {
+    const heading = element("div", { className: "manifest-entry-title", textContent: item.metadata?.title || item.metadata?.filename || `Recording ${index + 1}` });
+    controls.push(heading);
+    const split = element("select", { className: "form-select dark-input" }, [
+      new Option("Train", "train"), new Option("Validation", "validation"), new Option("Test", "test"),
+    ]);
+    split.value = item.split || "train";
+    split.addEventListener("change", () => { item.split = split.value; });
+    controls.push(element("div", {}, [element("label", { className: "field-label", textContent: "Split" }), split]));
+    addField("Rights / license basis", item.rights_basis || "", (value) => { item.rights_basis = value; });
+    for (const key of ["artist", "title", "album", "genre"]) {
+      if (item.metadata && Object.prototype.hasOwnProperty.call(item.metadata, key)) {
+        addField(key[0].toUpperCase() + key.slice(1), item.metadata[key], (value) => { item.metadata[key] = value; });
+      }
+    }
+  });
+  fields.replaceChildren(...controls);
   $("manifestEdit").hidden = false;
-  $("manifestText").focus();
+  fields.querySelector("input")?.focus();
 }
 
 function closeEdit() {
   edited = "";
+  editingManifest = null;
   $("manifestEdit").hidden = true;
 }
 
@@ -106,8 +136,8 @@ async function showServers() {
       const all = await request("/datasets", { server: server.id });
       if (question !== asked) return;
       found.replaceChildren(...all.map((entry) => row(
-        entry.dataset_id,
-        `${described(entry.item_count, entry.duration_ms)} · ${entry.description}`,
+        entry.description || entry.dataset_id,
+        `${described(entry.item_count, entry.duration_ms)} · ${entry.description || "Training manifest"}`,
         [
           // Train uses the manifests of its own server.
           ...(chosenServer("train")?.id === server.id ? [button("Copy to Train", () => toTrain(`server:${entry.dataset_id}`))] : []),
@@ -210,6 +240,7 @@ $("newManifest").addEventListener("click", async () => {
     if (!chosen.length) throw new Error("Choose at least one processed recording.");
     if (!$("manifestRights").checked) throw new Error("Confirm that you have permission to train on these recordings.");
     const manifest = await manifestOf(chosen);
+    manifest.description = name;
     keepManifest(name, manifest);
     $("manifestName").value = "";
     say(`Created “${name}” with ${manifest.items.length} recording(s).`);
@@ -236,7 +267,8 @@ $("loadManifestFile").addEventListener("change", async (event) => {
 
 $("saveManifest").addEventListener("click", () => {
   try {
-    keepManifest(edited, checked(JSON.parse($("manifestText").value)));
+    if (!editingManifest) throw new Error("No manifest is open for editing.");
+    keepManifest(edited, checked(editingManifest));
     say(`Saved “${edited}”.`);
     closeEdit();
   } catch (error) {
