@@ -139,11 +139,7 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 #serverRecordings .model-row{padding-right:10px}
 #recordingLibraries .model-row{padding-right:10px}
 
-.panel[data-settings-context] .panel-heading-row{margin-bottom:16px}
-.panel[data-settings-context] .panel-heading-row>h2,
-.panel[data-settings-context] .panel-heading-row>h3{font:600 19px var(--display);letter-spacing:-.7px;margin:0}
-.panel[data-settings-context] .panel-body[hidden]{display:none!important}
-.panel[data-settings-context].is-collapsed .panel-heading-row{margin-bottom:0}
+
 
 
 /* One button language: filled actions, outlined supporting actions, and destructive outlines. */
@@ -156,7 +152,7 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 .btn-delete-quiet:hover{background:#b65b48;border-color:#b65b48;color:#fff}
 button:disabled,.btn-primary-custom:disabled,.btn-outline-custom:disabled,.btn-quiet:disabled,.btn-danger-quiet:disabled,.btn-delete-quiet:disabled{background:#252923!important;border-color:#3b4038!important;color:#73796f!important;cursor:not-allowed;opacity:1}
 .library-switch [aria-pressed=true],.settings-context-switch [aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#171a12}
-.settings-context-switch{margin:0 0 var(--page-content-gap)}
+
 .panel-collapse-toggle{font-size:15px}
 .panel-collapse-toggle .bi{display:block;font-size:14px;line-height:1}
 
