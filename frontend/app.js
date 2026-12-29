@@ -71,5 +71,48 @@ on("datasetschanged", ({ library, total, processed, seconds, size, artists }) =>
   $("trainRecordings").textContent = `Library “${library}”: ${total ? `${processed} of ${total} recording(s) processed.` : "no recordings yet."}`;
 });
 
+
+function enhancePanel(panel) {
+  if (panel.dataset.enhanced === "true") return;
+  const heading = [...panel.children].find((node) =>
+    node.matches(".panel-kicker, h3, h2, .panel-top"));
+  if (!heading) return;
+  panel.dataset.enhanced = "true";
+  const head = document.createElement("div");
+  head.className = "panel-heading-row";
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "panel-collapse-toggle";
+  toggle.setAttribute("aria-label", "Collapse card");
+  toggle.setAttribute("aria-expanded", "true");
+  toggle.textContent = "⌄";
+  const body = document.createElement("div");
+  body.className = "panel-body";
+  for (const child of [...panel.children]) {
+    if (child === heading) head.append(child);
+    else body.append(child);
+  }
+  head.append(toggle);
+  panel.append(head, body);
+  toggle.addEventListener("click", () => {
+    const collapsed = !body.hidden;
+    body.hidden = collapsed;
+    toggle.textContent = collapsed ? "›" : "⌄";
+    toggle.setAttribute("aria-expanded", String(!collapsed));
+    toggle.setAttribute("aria-label", collapsed ? "Expand card" : "Collapse card");
+    panel.classList.toggle("is-collapsed", collapsed);
+  });
+}
+function enhancePanels(root = document) {
+  if (root.matches?.(".panel")) enhancePanel(root);
+  root.querySelectorAll?.(".panel").forEach(enhancePanel);
+}
+enhancePanels();
+new MutationObserver((records) => {
+  for (const record of records) for (const node of record.addedNodes) {
+    if (node.nodeType === Node.ELEMENT_NODE) enhancePanels(node);
+  }
+}).observe(document.querySelector(".main-content"), { childList: true, subtree: true });
+
 showView();
 startServers();
