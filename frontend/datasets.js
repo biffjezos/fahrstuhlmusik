@@ -6,7 +6,7 @@ import { connection, request, connectedTo, save } from "./http.js?v=dev";
 import { BROWSER, list, where } from "./servers.js?v=dev";
 import { readLibrary, writeLibrary } from "./recording-library.js?v=dev";
 import { getSettings } from "./settings.js?v=dev";
-import { $, button, element, emptyState, emit, on, status } from "./ui.js?v=dev";
+import { $, button, element, emit, on, status } from "./ui.js?v=dev";
 import { decodeRecording, inBackground, sendable } from "./recording-decode.js?v=dev";
 import { backendOf, chosen as computeChosen } from "./places.js?v=dev";
 
@@ -85,7 +85,7 @@ const halt = { stopped: () => halted, dropped: (id) => dropped.has(id) };
 const loaded = init();
 // The person stopped the work: nothing goes on until they ask for it.
 let stop = new AbortController();
-const stopped = () => new Error("Paused. Completed work is kept; press Process to continue.");
+const stopped = () => new Error("Stopped. What is done is kept.");
 const checkStop = () => { if (stop.signal.aborted) throw stopped(); };
 // A run the person started, from the first decode to the last upload.
 let runAsked = false;
@@ -220,45 +220,29 @@ const sizeOf = (item) => [item.sourceFile, item.tokens, ...Object.values(item.fr
 // Every library as a row, each with what can be done with it.
 function showLibraries() {
   const all = [...items, ...shelved];
-  const hasCollection = libraries.some((name) => name !== FIRST_LIBRARY) || all.length > 0;
-  const content = $("activeCollectionContent");
-  if (content) content.hidden = !hasCollection;
-  if (!hasCollection) emit("nocollections");
-  const shownLibraries = libraries.filter((name) => name !== FIRST_LIBRARY || all.some((item) => libraryOf(item) === name));
-  const librariesList = $("recordingLibraries");
-  const activeCard = $("activeCollectionCard");
-  if (librariesList) {
-    const entries = shownLibraries.map((name) => {
-      const own = all.filter((item) => libraryOf(item) === name);
-      const shown = name === library_;
-      const act = (label, work, style) => {
-        const node = button(label, () => work().catch((error) => libraryReport(error.message, true)), style);
-        node.disabled = atWork();
-        return node;
-      };
-      const open = act(shown ? "Shown below" : "Open", () => openLibrary(name));
-      if (shown) open.disabled = true;
-      const entry = element("div", { className: "list-group-item d-flex flex-column gap-2" }, [
-        element("div", { className: "d-flex flex-wrap align-items-start justify-content-between gap-3" }, [
-          element("div", {}, [
-            element("strong", { textContent: name === FIRST_LIBRARY ? "My recordings" : name }),
-            element("div", { className: "small-muted", textContent: `${own.length} recording(s) · ${formatBytes(own.reduce((sum, item) => sum + sizeOf(item), 0))}` }),
-          ]),
-          element("div", { className: "row-actions d-flex flex-wrap gap-2" }, [
-            open,
-            act("Save to file", async () => { await openLibrary(name); await saveLibrary(); }, "btn-outline-custom"),
-            ...(name === FIRST_LIBRARY ? [] : [act("Delete", async () => { await openLibrary(name); await deleteLibrary(); }, "btn-danger-quiet")]),
-          ]),
-        ]),
-      ]);
-      if (shown && activeCard) entry.append(activeCard);
-      return entry;
-    });
-    librariesList.replaceChildren(...(entries.length ? entries : [emptyState("No recording libraries kept here yet.")]));
-    if (activeCard && !shownLibraries.includes(library_)) librariesList.append(activeCard);
-  }
-  const shown = $("shownLibrary");
-  if (shown) shown.textContent = library_ === FIRST_LIBRARY ? "ACTIVE COLLECTION" : `ACTIVE COLLECTION: ${library_.toUpperCase()}`;
+  $("recordingLibraries").replaceChildren(...libraries.map((name) => {
+    const own = all.filter((item) => libraryOf(item) === name);
+    const shown = name === library_;
+    const act = (label, work, style) => {
+      const node = button(label, () => work().catch((error) => libraryReport(error.message, true)), style);
+      node.disabled = atWork();
+      return node;
+    };
+    const open = act(shown ? "Shown below" : "Open", () => openLibrary(name));
+    if (shown) open.disabled = true;
+    return element("div", { className: "button-row model-row" }, [
+      element("div", {}, [
+        element("strong", { textContent: name }),
+        element("div", { className: "small-muted", textContent: `${own.length} recording(s) · ${formatBytes(own.reduce((sum, item) => sum + sizeOf(item), 0))}` }),
+      ]),
+      element("div", { className: "row-actions" }, [
+        open,
+        act("Save to file", async () => { await openLibrary(name); await saveLibrary(); }, "btn-outline-custom"),
+        ...(name === FIRST_LIBRARY ? [] : [act("Delete", async () => { await openLibrary(name); await deleteLibrary(); }, "btn-danger-quiet")]),
+      ]),
+    ]);
+  }));
+  $("shownLibrary").textContent = `LIBRARY: ${library_.toUpperCase()}`;
 }
 
 // Work on the recordings belongs to the library it started in.
@@ -269,7 +253,7 @@ async function openLibrary(name) {
   await restored;
   await reading;
   if (name === library_) return;
-  if (atWork()) throw new Error("Wait until the recordings are done with, or press Pause.");
+  if (atWork()) throw new Error("Wait until the recordings are done with, or press Stop.");
   await persist();
   const all = [...items, ...shelved];
   if (!libraries.includes(name)) libraries.push(name);
@@ -286,12 +270,10 @@ async function openLibrary(name) {
 }
 
 async function newLibrary() {
-  const name = $("newLibraryName").value.trim();
-  if (!name) throw new Error("Enter a name for the library.");
+  const name = prompt("Name of the new library:")?.trim();
+  if (!name) return;
   if (libraries.includes(name)) throw new Error(`There is a library “${name}” already.`);
   await openLibrary(name);
-  $("newLibraryName").value = "";
-  $("newLibraryForm").hidden = true;
 }
 
 async function deleteLibrary() {
@@ -353,8 +335,6 @@ function showControls() {
   $("processPlace").disabled = busy;
   $("newLibrary").disabled = busy;
   showLibraries();
-  $("stopProcessing").textContent = "Pause";
-  $("stopProcessing").className = "btn-outline-custom";
   $("stopProcessing").hidden = !busy;
   $("stopProcessing").disabled = stop.signal.aborted;
 }
@@ -450,8 +430,8 @@ function track(item, text, done, total) {
 }
 
 // The names a person knows a recording by.
-const named = (item, index = 0) => [item.metadata?.artist_name, item.metadata?.track_name].filter(Boolean).join(" - ")
-  || item.original_filename || item.metadata?.title || item.metadata?.filename || `Recording ${index + 1}`;
+const named = (item) => [item.metadata?.artist_name, item.metadata?.track_name].filter(Boolean).join(" - ")
+  || item.original_filename;
 
 // What is held of a recording here, each with its size.
 function holdings(item) {
@@ -463,71 +443,49 @@ function holdings(item) {
 }
 
 // Artist and title go into the manifest and the library file.
-function editRecording(item, host) {
-  if (!host.hidden) { host.hidden = true; host.replaceChildren(); return; }
-  host.hidden = false;
-  const fields = [
-    ["Artist", "artist_name"], ["Title", "track_name"], ["Album", "album"],
-    ["Genre", "genre"], ["Year", "year"], ["Composer", "composer"],
-    ["Provenance", "provenance"], ["Split", "split"], ["Rights / license basis", "rights_basis"],
-  ];
-  const controls = fields.map(([label, key]) => {
-    const value = key === "rights_basis" ? (item.rights_basis || rightsBasis(item))
-      : key === "provenance" ? provenance(item) : key === "split" ? (item.split || "train") : (item.metadata?.[key] || "");
-    const input = key === "split"
-      ? element("select", { className: "form-select dark-input", "aria-label": label }, [new Option("Train", "train"), new Option("Validation", "validation"), new Option("Test", "test")])
-      : element("input", { className: "form-control dark-input", value, type: "text", "aria-label": label });
-    input.value = value;
-    input.addEventListener("change", async () => {
-      if (key === "rights_basis") item.rights_basis = input.value.trim();
-      else if (key === "provenance") item.provenance = input.value.trim();
-      else if (key === "split") item.split = input.value;
-      else item.metadata = { ...item.metadata, [key]: input.value.trim() };
-      if (key === "artist_name") item.metadata.artist_id = input.value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "unknown-artist";
-      await persistItem(item);
-      changed();
-      if ($("datasetManifestEditor").value) renderManifest();
-      host.closest(".dataset-file-row")?.querySelector(".recording-file-description>strong")?.replaceChildren(document.createTextNode(named(item)));
-      await persist();
-    });
-    return element("label", { className: "recording-edit-field", textContent: label }, [input]);
-  });
-  const close = button("Close", () => { host.hidden = true; host.replaceChildren(); }, "btn-outline-custom");
-  host.replaceChildren(element("div", { className: "recording-edit-grid" }, controls), element("div", { className: "button-row" }, [close]));
+async function rename(item) {
+  const artist = prompt("Artist:", item.metadata?.artist_name || "");
+  if (artist === null) return;
+  const title = prompt("Track name:", item.metadata?.track_name || item.original_filename);
+  if (title === null) return;
+  const slug = artist.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  item.metadata = { ...item.metadata, artist_name: artist.trim(), track_name: title.trim(), artist_id: slug || "unknown-artist" };
+  await persistItem(item);
+  changed();
+  if ($("datasetManifestEditor").value) renderManifest();
+  renderFiles();
+  await persist();
 }
+
 function renderFiles() {
   const backend = chosen();
   rows.clear();
-  $("datasetFileList").replaceChildren(...(items.length ? items.map((item, index) => {
+  $("datasetFileList").replaceChildren(...items.map((item) => {
     const facts = item.pcm || item.sent;
     const audio = facts
       ? `${(facts.duration_ms / 1000).toFixed(1)} s · ${facts.sample_rate} Hz · ${facts.channels} ch`
       : "";
-    const remove = button("Remove", () => removeItem(item.item_id), "btn-delete-quiet");
-    const editForm = element("div", { className: "recording-edit-form", hidden: true });
-    const edit = button("Edit", () => editRecording(item, editForm), "btn-outline-custom");
+    const remove = button("Remove", () => removeItem(item.item_id));
+    const edit = button("Edit", () => rename(item));
     remove.disabled = edit.disabled = uploading;
     const line = (text) => element("div", { className: "small-muted", textContent: text });
     const row = { step: line(""), bar: element("progress", { className: "row-progress" }) };
     rows.set(item.item_id, row);
     showProgress(row, item.item_id);
-    const actions = element("div", { className: "row-actions recording-row-actions" }, [edit, remove]);
-    if (item.error) actions.append(button("Retry", () => retry(item)));
     return element("div", { className: "dataset-file-row" }, [
-      element("div", { className: "recording-file-description" }, [
-        element("strong", { textContent: named(item, index) }),
+      element("div", {}, [
+        element("strong", { textContent: named(item) }),
         line([item.original_filename, audio].filter(Boolean).join(" · ")),
         line(holdings(item)),
         ...(item.note ? [line(`Note: ${item.note}`)] : []),
-        ...(item.error ? [line(`Failed: ${item.error}`)] : []),
+        ...(item.error ? [line(`Failed: ${item.error}`), button("Retry", () => retry(item))] : []),
         row.step,
         row.bar,
-        actions,
       ]),
       element("span", { className: "tag-muted", textContent: stateOf(item, backend) }),
-      editForm,
+      element("div", { className: "row-actions" }, [edit, remove]),
     ]);
-  }) : [emptyState("No recordings in this library yet.")]));
+  }));
   emit("recordingschanged");
   showLibraries();
   // Only source files are processed: a library of tokens has nothing to set.
@@ -1481,9 +1439,7 @@ async function loadLibrary(file) {
 }
 
 const libraryFailed = (error) => libraryReport(error.message, true);
-$("newLibrary").addEventListener("click", () => { $("newLibraryForm").hidden = false; $("newLibraryName").focus(); });
-$("createLibrary").addEventListener("click", () => newLibrary().catch(libraryFailed));
-$("cancelNewLibrary").addEventListener("click", () => { $("newLibraryForm").hidden = true; $("newLibraryName").value = ""; });
+$("newLibrary").addEventListener("click", () => newLibrary().catch(libraryFailed));
 $("loadLibrary").addEventListener("click", () => $("loadLibraryFile").click());
 $("loadLibraryFile").addEventListener("change", (event) => {
   const [file] = event.target.files;

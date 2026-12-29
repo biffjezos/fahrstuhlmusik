@@ -63,7 +63,7 @@ function fillTrain(model) {
   }
   change("trainerChoice", model.type);
   for (const [id, value] of values) change(id, value);
-  window.dispatchEvent(new CustomEvent("navigateview", { detail: { view: "train" } }));
+  location.hash = "#train";
 }
 
 async function duplicateModel(model) {
@@ -111,8 +111,8 @@ function row(model) {
       element("div", { className: "small-muted", textContent: details(model) }),
     ]),
     element("div", { className: "row-actions" }, [
-      action("Copy to Train", fillTrain, "btn-primary-custom"),
       action("Export", exportModel, "btn-outline-custom"),
+      action("Copy to Train", fillTrain),
       action("Duplicate", duplicateModel),
       ...others().map((server) => action(`Send to ${nameOf(server)}`, () => sendModel(model, server))),
       action("Delete", deleteModel, "btn-danger-quiet"),
@@ -140,10 +140,8 @@ async function refresh() {
 // The settings of a new model are folded away until New model opens them; the
 // button then saves, and they fold away again once the model is made.
 function fold(open) {
-  const settings = $("newModelSettings");
-  const action = $("newModel");
-  if (settings) settings.hidden = !open;
-  if (action) action.textContent = open ? "Save" : "New model";
+  $("newModelSettings").hidden = !open;
+  $("newModel").textContent = open ? "Save" : "New model";
 }
 
 // An untrained model, made on the listed server with the fastest it has; in
