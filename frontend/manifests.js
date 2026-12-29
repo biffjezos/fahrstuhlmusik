@@ -253,6 +253,7 @@ $("createManifest").addEventListener("click", async () => {
     keepManifest(name, manifest);
     $("manifestName").value = "";
     say(`Created “${name}” with ${manifest.items.length} recording(s).`);
+    $("manifestCreateForm").hidden = true;
   } catch (error) {
     say(error.message, true);
   }
