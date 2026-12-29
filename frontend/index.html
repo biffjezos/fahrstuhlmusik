@@ -179,7 +179,7 @@
 </div>
 <div data-library="recordings">
 <div class="panel library-actions-card">
-<div class="panel-kicker">LIBRARY ACTIONS</div>
+<div class="panel-kicker">NEW LIBRARY</div>
 <div class="button-row"><button id="newLibrary" class="btn-primary-custom" type="button">New Library</button><button id="loadLibrary" class="btn-primary-custom" type="button">Load from file</button></div>
 <div id="newLibraryForm" class="inline-form" hidden><label class="field-label" for="newLibraryName">Library name</label><input id="newLibraryName" type="text" class="form-control dark-input" maxlength="95"><div class="button-row"><button id="createLibrary" class="btn-primary-custom" type="button">Create</button><button id="cancelNewLibrary" class="btn-outline-custom" type="button">Cancel</button></div></div>
 <input type="file" id="loadLibraryFile" accept=".hmlib" aria-label="Library file to load" hidden>
@@ -189,6 +189,7 @@
 <div class="panel-kicker">IN THIS BROWSER</div>
 <div id="recordingLibraries" class="model-list"></div>
 </div>
+<div id="serverRecordings"></div>
 <div class="panel" id="activeCollectionCard">
 <div class="panel-kicker">ACTIVE COLLECTION</div>
 <div id="activeCollectionContent" hidden>
@@ -219,11 +220,10 @@
 </div>
 </div>
 </div>
-<div id="serverRecordings"></div>
 </div>
 <div data-library="manifests">
 <div class="panel library-actions-card">
-<div class="panel-kicker">MANIFEST ACTIONS</div>
+<div class="panel-kicker">NEW MANIFEST</div>
 <div class="button-row"><button id="newManifest" class="btn-primary-custom" type="button">New</button><button id="loadManifest" class="btn-primary-custom" type="button">Load from file</button></div>
 <input type="file" id="loadManifestFile" accept=".json,application/json" aria-label="Manifest file to load" hidden>
 <div id="manifestStatus" class="inline-status" role="status"></div>
@@ -236,6 +236,7 @@
 <div class="button-row"><button id="saveManifest" class="btn-outline-custom" type="button">Save changes</button><button id="closeManifest" class="btn-quiet" type="button">Close</button></div>
 </div>
 </div>
+<div id="serverManifests"></div>
 <div class="panel manifest-create-card" id="manifestCreateForm" hidden>
 <div class="panel-kicker">NEW MANIFEST</div>
 <label class="field-label" for="manifestName">Name</label><input type="text" id="manifestName" class="form-control dark-input" maxlength="95">
@@ -244,7 +245,6 @@
 <label class="check-line"><input id="manifestRights" type="checkbox"> I have the rights or permission to train on these recordings.</label>
 <div class="button-row"><button id="createManifest" class="btn-primary-custom" type="button">Create Manifest</button><button id="cancelManifest" class="btn-outline-custom" type="button">Cancel</button></div>
 </div>
-<div id="serverManifests"></div>
 </div>
 <div data-library="servers">
 <div class="panel library-actions-card">
@@ -257,7 +257,7 @@
 </div>
 <div data-library="music">
 <div class="panel">
-<div class="panel-kicker">MUSIC ACTIONS</div>
+<div class="panel-kicker">NEW MUSIC</div>
 <div class="button-row"><a class="btn-primary-custom" href="#generate">New music ↗</a></div>
 <div id="musicStatus" class="inline-status" role="status"></div>
 <audio id="musicPlayer" class="audio-player" controls hidden></audio>
