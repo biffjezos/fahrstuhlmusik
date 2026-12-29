@@ -54,15 +54,6 @@ function showLibrary(name) {
   for (const choice of document.querySelectorAll("[data-show-library]")) {
     choice.setAttribute("aria-pressed", String(choice.dataset.showLibrary === name));
   }
-  const actionTitles = {
-    models: "NEW MODEL",
-    recordings: "NEW COLLECTION",
-    manifests: "NEW TRAINING MANIFEST",
-    music: "NEW MUSIC",
-    servers: "NEW SERVER",
-  };
-  const actionHeading = document.querySelector(`[data-library="${name}"] > .panel .panel-kicker`);
-  if (actionHeading && actionTitles[name]) actionHeading.textContent = actionTitles[name];
 }
 for (const choice of document.querySelectorAll("[data-show-library]")) {
   choice.addEventListener("click", () => showLibrary(choice.dataset.showLibrary));

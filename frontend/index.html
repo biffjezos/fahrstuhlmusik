@@ -134,7 +134,7 @@
 <div class="button-row library-switch" role="group" aria-label="Library contexts"><button type="button" class="btn-outline-custom library-context-button" data-show-library="models" title="Models" aria-label="Models"><i class="bi bi-cpu" aria-hidden="true"></i><span class="context-label">Models</span></button><button type="button" class="btn-outline-custom library-context-button" data-show-library="recordings" title="Recordings" aria-label="Recordings"><i class="bi bi-music-note-list" aria-hidden="true"></i><span class="context-label">Recordings</span></button><button type="button" class="btn-outline-custom library-context-button" data-show-library="manifests" title="Training Manifests" aria-label="Training Manifests"><i class="bi bi-file-earmark-text" aria-hidden="true"></i><span class="context-label">Training Manifests</span></button><button type="button" class="btn-outline-custom library-context-button" data-show-library="music" title="Generated Music" aria-label="Generated Music"><i class="bi bi-music-note-beamed" aria-hidden="true"></i><span class="context-label">Generated Music</span></button><button type="button" class="btn-outline-custom library-context-button" data-show-library="servers" title="Servers" aria-label="Servers"><i class="bi bi-hdd-network" aria-hidden="true"></i><span class="context-label">Servers</span></button></div>
 <div data-library="models">
 <div class="panel new-card">
-<div class="panel-kicker">NEW MODEL</div>
+<div class="panel-kicker">NEW..</div>
 <div id="newModelSettings" hidden>
 <label class="field-label" for="trainerChoice">Model type</label><select id="trainerChoice" class="trainer-choice form-select dark-input"></select>
 <label class="field-label" for="newModelName">Model name</label><input type="text" id="newModelName" class="form-control dark-input" maxlength="95" pattern="[A-Za-z0-9_\-]{1,95}" required>
@@ -166,20 +166,18 @@
 <div id="localModelList" class="model-list" aria-live="polite"></div>
 </div>
 <div class="panel mt-3">
-<div class="panel-kicker">ON THE SERVER</div>
+<div class="panel-kicker">ON THE SERVERS</div>
 <div id="libraryServerChoice" hidden><label class="field-label" for="libraryServer">Server</label><select id="libraryServer" class="form-select dark-input"></select></div>
 <div id="libraryStatus" class="inline-status" role="status"></div>
 <div id="modelLibraryList" class="model-list" aria-live="polite"></div>
-</div>
-<div class="panel mt-3">
-<div class="panel-kicker">PUBLISHED MODELS</div>
+<div class="panel-kicker mt-3">PUBLISHED MODELS</div>
 <div id="publishedStatus" class="inline-status" role="status"></div>
 <div id="publishedList"></div>
 </div>
 </div>
 <div data-library="recordings">
 <div class="panel library-actions-card new-card">
-<div class="panel-kicker">NEW LIBRARY</div>
+<div class="panel-kicker">NEW..</div>
 <div class="button-row"><button id="newLibrary" class="btn-primary-custom" type="button">New Library</button><button id="loadLibrary" class="btn-primary-custom" type="button">Load from file</button></div>
 <div id="newLibraryForm" class="inline-form" hidden><label class="field-label" for="newLibraryName">Library name</label><input id="newLibraryName" type="text" class="form-control dark-input" maxlength="95"><div class="button-row"><button id="createLibrary" class="btn-primary-custom" type="button">Create</button><button id="cancelNewLibrary" class="btn-outline-custom" type="button">Cancel</button></div></div>
 <input type="file" id="loadLibraryFile" accept=".hmlib" aria-label="Library file to load" hidden>
@@ -188,8 +186,7 @@
 <div class="panel library-list-card">
 <div class="panel-kicker">IN THIS BROWSER</div>
 <div id="recordingLibraries" class="model-list"></div>
-</div>
-<div id="serverRecordings"></div>
+
 <div class="panel" id="activeCollectionCard">
 <div class="panel-kicker">ACTIVE COLLECTION</div>
 <div id="activeCollectionContent" hidden>
@@ -221,22 +218,15 @@
 </div>
 </div>
 </div>
+<div class="panel mt-3"><div class="panel-kicker">ON THE SERVERS</div><div id="serverRecordings"></div></div>
+
+</div>
 <div data-library="manifests">
 <div class="panel library-actions-card new-card">
-<div class="panel-kicker">NEW MANIFEST</div>
+<div class="panel-kicker">NEW..</div>
 <div class="button-row"><button id="newManifest" class="btn-primary-custom" type="button">New</button><button id="loadManifest" class="btn-primary-custom" type="button">Load from file</button></div>
 <input type="file" id="loadManifestFile" accept=".json,application/json" aria-label="Manifest file to load" hidden>
 <div id="manifestStatus" class="inline-status" role="status"></div>
-</div>
-<div class="panel library-list-card">
-<div class="panel-kicker">IN THIS BROWSER</div>
-<div id="localManifests" class="model-list"></div>
-<div id="manifestEdit" hidden>
-<div id="manifestFields" class="manifest-fields"></div>
-<div class="button-row"><button id="saveManifest" class="btn-outline-custom" type="button">Save changes</button><button id="closeManifest" class="btn-quiet" type="button">Close</button></div>
-</div>
-</div>
-<div id="serverManifests"></div>
 <div class="panel manifest-create-card new-card" id="manifestCreateForm" hidden>
 <div class="panel-kicker">NEW MANIFEST</div>
 <label class="field-label" for="manifestName">Name</label><input type="text" id="manifestName" class="form-control dark-input" maxlength="95">
@@ -246,18 +236,29 @@
 <div class="button-row"><button id="createManifest" class="btn-primary-custom" type="button">Create Manifest</button><button id="cancelManifest" class="btn-outline-custom" type="button">Cancel</button></div>
 </div>
 </div>
+<div class="panel library-list-card">
+<div class="panel-kicker">IN THIS BROWSER</div>
+<div id="localManifests" class="model-list"></div>
+<div id="manifestEdit" hidden>
+<div id="manifestFields" class="manifest-fields"></div>
+<div class="button-row"><button id="saveManifest" class="btn-outline-custom" type="button">Save changes</button><button id="closeManifest" class="btn-quiet" type="button">Close</button></div>
+</div>
+</div>
+<div class="panel mt-3"><div class="panel-kicker">ON THE SERVERS</div><div id="serverManifests"></div></div>
+
+</div>
 <div data-library="servers">
-<div class="panel library-actions-card">
-<div class="panel-kicker">SERVER ACTIONS</div>
+<div class="panel library-actions-card new-card">
+<div class="panel-kicker">NEW..</div>
 
 <div class="button-row"><button id="addServer" class="btn-primary-custom" type="button">Add new Server</button></div>
 </div>
-<div class="panel server-empty-card" id="serverListEmpty" role="status"><div class="panel-kicker">YOUR SERVERS</div><div class="empty-state">No server yet.</div></div>
-<div id="serverList" class="server-cards" aria-live="polite"></div>
+<div class="panel mt-3"><div class="panel-kicker">IN THIS BROWSER</div><div class="panel-description">Server addresses and connection settings are saved in this browser.</div></div>
+<div class="panel mt-3"><div class="panel-kicker">ON THE SERVERS</div><div id="serverListEmpty" role="status"><div class="empty-state">No server yet.</div></div><div id="serverList" class="server-cards" aria-live="polite"></div></div>
 </div>
 <div data-library="music">
 <div class="panel new-card">
-<div class="panel-kicker">NEW MUSIC</div>
+<div class="panel-kicker">NEW..</div>
 <div class="button-row"><a class="btn-primary-custom" href="./" data-view-link="generate">New music ↗</a></div>
 <div id="musicStatus" class="inline-status" role="status"></div>
 <audio id="musicPlayer" class="audio-player" controls hidden></audio>
@@ -266,7 +267,7 @@
 <div class="panel-kicker">IN THIS BROWSER</div>
 <div id="localSongs" class="model-list"></div>
 </div>
-<div id="serverSongs"></div>
+<div class="panel mt-3"><div class="panel-kicker">ON THE SERVERS</div><div id="serverSongs"></div></div>
 </div>
 </section>
 
