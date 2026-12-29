@@ -53,7 +53,7 @@ async function refresh() {
     ]);
     return { server, id, node, found };
   });
-  $("serverRecordings").replaceChildren(...(panels.length ? panels.map((panel) => panel.node) : [emptyState("Connect a server to see its recordings here.")]));
+  $("serverRecordings").replaceChildren(...(panels.length ? panels.map((panel) => panel.node) : [element("div", { className: "panel" }, [emptyState("Connect a server to see its recordings here.")])]));
   await Promise.all(panels.map(async ({ server, id, found }) => {
     const say = (message, bad) => status(id, message, bad);
     try {

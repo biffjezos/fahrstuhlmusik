@@ -43,8 +43,10 @@ function play(player, blob) {
 }
 
 function copyToGenerate(name, blob) {
-  $("copiedSong").hidden = false;
-  $("copiedSongName").textContent = name;
+  const panel = $("copiedSong");
+  if (panel) panel.hidden = false;
+  const label = $("copiedSongName");
+  if (label) label.textContent = name;
   play($("copiedSongPlayer"), blob);
   location.hash = "#generate";
 }

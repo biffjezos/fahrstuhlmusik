@@ -57,11 +57,16 @@ function show() {
   const judged = servers.map((server) => [server, ...judge(server)]);
   const colour = WORST.find((name) => judged.some((entry) => entry[1] === name)) || "red";
   const light = $("linkStatus");
-  light.dataset.link = colour;
-  light.title = judged.map(([server, , why]) => (servers.length > 1 ? `${named(server)}: ${why}` : why)).join("\n")
-    || "Not connected: no server is in use.";
-  $("linkLabel").textContent = LABELS[colour];
-  $("linkDetails").replaceChildren(...judged.map(([server, , why]) => {
+  if (light) {
+    light.dataset.link = colour;
+    light.title = judged.map(([server, , why]) => (servers.length > 1 ? `${named(server)}: ${why}` : why)).join("\n")
+      || "Not connected: no server is in use.";
+  }
+  const label = $("linkLabel");
+  if (label) label.textContent = LABELS[colour];
+  const details = $("linkDetails");
+  if (!details) return;
+  details.replaceChildren(...judged.map(([server, , why]) => {
     const state = links[server];
     const lines = [why];
     if (typeof state?.ping === "number" && !state.misses) lines.push(`Ping ${Math.round(state.ping)} ms.`);

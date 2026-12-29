@@ -140,8 +140,10 @@ async function refresh() {
 // The settings of a new model are folded away until New model opens them; the
 // button then saves, and they fold away again once the model is made.
 function fold(open) {
-  $("newModelSettings").hidden = !open;
-  $("newModel").textContent = open ? "Save" : "New model";
+  const settings = $("newModelSettings");
+  const action = $("newModel");
+  if (settings) settings.hidden = !open;
+  if (action) action.textContent = open ? "Save" : "New model";
 }
 
 // An untrained model, made on the listed server with the fastest it has; in
