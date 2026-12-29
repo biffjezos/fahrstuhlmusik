@@ -654,7 +654,7 @@ async function read(job) {
         }
         const { payload, sha256, facts } = sent ? {} : await decode(context, item, name, job);
         // Removed or stopped while it was decoded: nothing more is done with it.
-        if (!items.includes(item) || stop.signal.aborted || job.abortController.signal.aborted) continue;
+        if (!items.includes(item) || jobStopped(job)) continue;
         if (sent) {
           // Nothing left to do here.
         } else if (inBrowser(backend) && fft) {
@@ -863,7 +863,7 @@ function readPending(job) {
   // handle for page-level operations that must wait for the active run.
   job.reading = Promise.resolve().then(() => read(job)).catch((error) => {
     const wasStopped = jobStopped(job);
-    report(wasStopped ? "Stopped. What is done is kept." : `Processing ended: ${error.message}`, !wasStopped);
+    if (library_ === job.library) report(wasStopped ? "Stopped. What is done is kept." : `Processing ended: ${error.message}`, !wasStopped);
     return error;
   });
   reading = job.reading;
