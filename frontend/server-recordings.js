@@ -2,7 +2,7 @@
 import { connectedTo, request } from "./http.js?v=dev";
 import { list, nameOf } from "./servers.js?v=dev";
 import { forgetServerAudio, nameOfAudio } from "./datasets.js?v=dev";
-import { $, button, element, on, status } from "./ui.js?v=dev";
+import { $, button, element, emptyState, on, status } from "./ui.js?v=dev";
 
 const size = (bytes) => `${(bytes / 1e6).toFixed(1)} MB`;
 
@@ -59,7 +59,9 @@ async function refresh() {
     try {
       const recordings = await request("/recordings", { server: server.id });
       if (question !== asked) return;
-      found.replaceChildren(...recordings.map((recording) => row(server, recording, say)));
+      found.replaceChildren(...(recordings.length
+        ? recordings.map((recording) => row(server, recording, say))
+        : [emptyState("No recordings kept on this server yet.")]));
       say(recordings.length ? `${recordings.length} recording(s).` : "No recordings on this server.");
     } catch (error) {
       say(error.status === 404 ? "This server is an earlier build and cannot list its recordings." : error.message, true);
