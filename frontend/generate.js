@@ -60,17 +60,12 @@ function buttons() {
   $("generate").disabled = busy || unchosen;
   $("generateStop").disabled = !(transformer ? running : spectralBusy && stopHere);
   $("generateSave").disabled = transformer ? !segments.length : !spectralAudio;
-  // A file has its own player; a song made in pieces is played from here.
-  $("generatePlay").hidden = !transformer;
-  $("generatePlay").disabled = !segments.length;
-  $("generatePlay").textContent = audio?.state === "running" ? "Pause" : "Play";
 }
 
 // Length and temperature are kept per trainer.
 const key = (field) => `generate.${trainer()}.${field.id}`;
 
 function showLocation() {
-  $("localModel").hidden = !here();
   // A song in the browser is made to the end before the page can pace it.
   if (here()) $("generateContinuous").checked = false;
   $("generateContinuous").disabled = here();
@@ -245,14 +240,14 @@ async function newSong() {
   running = true;
   buttons();
   $("transformerGenerateMetrics").replaceChildren();
-  await audio?.close();
+  const previousAudio = audio;
   newAudio();
+  await previousAudio?.close();
 }
 
-// Silent until Play: the pieces are lined up as they come.
+// Segments play as they arrive; the Generate click starts the audio context.
 function newAudio() {
   audio = new AudioContext({ sampleRate: 48000 });
-  audio.suspend();
   playAt = 0;
 }
 
@@ -350,23 +345,6 @@ async function localModel(model, stopped) {
   })).arrayBuffer();
   return { bytes, name: model };
 }
-
-// A file chosen here is loaded like any other and selected.
-$("chooseModelFile").addEventListener("click", () => $("generateModelFile").click());
-$("generateModelFile").addEventListener("change", async (event) => {
-  const file = event.target.files[0];
-  event.target.value = "";
-  if (!file) return;
-  try {
-    const { name, problem } = await kept.keepModel(file, (known) => confirm(`Replace the model "${known}" kept in this browser?`));
-    if (!name) return;
-    await loadModels();
-    $("generateModel").value = name;
-    if (problem) status(`${trainer()}GenerateStatus`, `${name} is loaded until this page is closed; the browser could not store it: ${problem}`, true);
-  } catch (error) {
-    status(`${trainer()}GenerateStatus`, error.message, true);
-  }
-});
 
 async function generateHere(model, seconds, temperature) {
   continuous = false;
@@ -480,27 +458,8 @@ $("generate").addEventListener("click", () => {
   return start(model, Number($("generateSeconds").value), Number($("generateTemperature").value));
 });
 
-$("generatePlay").addEventListener("click", async () => {
-  try {
-    // A finished song that was heard to its end starts over.
-    if (!running && audio.currentTime >= playAt) {
-      await audio.close();
-      newAudio();
-      for (const segment of segments) await play(segment);
-    }
-    await (audio.state === "running" ? audio.suspend() : audio.resume());
-  } catch (error) {
-    status("transformerGenerateStatus", `Could not play: ${error.message}`, true);
-  }
-  buttons();
-});
-
 $("generateStop").addEventListener("click", async () => {
   try {
-    if (trainer() === "transformer") {
-      await audio?.suspend();
-      buttons();
-    }
     if (stopHere) return stopHere();
     // A song made here has no job on a server.
     if (!job) return;
