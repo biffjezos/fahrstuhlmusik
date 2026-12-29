@@ -134,3 +134,9 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 #serverRecordings .model-list{height:320px;max-height:320px}
 #serverRecordings .model-row{padding-right:10px}
 #recordingLibraries .model-row{padding-right:10px}
+
+.settings-card .panel-heading-row{margin-bottom:16px}
+.settings-card .panel-heading-row>h2,
+.settings-card .panel-heading-row>h3{font:600 19px var(--display);letter-spacing:-.7px;margin:0}
+.settings-card .panel-body[hidden]{display:none!important}
+.settings-card.is-collapsed .panel-heading-row{margin-bottom:0}
