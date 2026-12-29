@@ -10,7 +10,7 @@ import { $, button, element, emit, on, status } from "./ui.js?v=dev";
 import { decodeRecording, inBackground, sendable } from "./recording-decode.js?v=dev";
 import { backendOf, chosen as computeChosen } from "./places.js?v=dev";
 import { FIRST_LIBRARY, itemKey, libraryOf, stateKey } from "./recording-identity.js?v=dev";
-import { createProcessingJob, ProcessingJobRegistry } from "./processing-jobs.js?v=dev";
+import { createProcessingJob, ProcessingJobRegistry, persistedJob, restorePersistedJob } from "./processing-jobs.js?v=dev";
 
 const DATABASE = "fahrstuhlmusik-dataset-workspace";
 const STORE = "workspace";
@@ -58,6 +58,7 @@ function chosen() {
 let current = null;
 const processingJobs = new ProcessingJobRegistry();
 let activeJob = null;
+let recoveredJobs = [];
 // What is being done with a recording and how far it is, for its row.
 const progress = new Map();
 
@@ -134,6 +135,7 @@ async function write() {
   await restored;
   await transact("readwrite", (store) => [
     store.put({ libraries, discarded, stopped: stop.signal.aborted }, "shelf"),
+    ...(activeJob ? [store.put(persistedJob(activeJob), "job:" + activeJob.id)] : []),
     store.put({
       uploadComplete,
       resume,
@@ -175,10 +177,12 @@ function showDataset(state) {
 const stored = async (key) => (await transact("readonly", (store) => [store.get(key)]))[0];
 
 async function restore() {
-  const [shelf, recordings] = await transact("readonly", (store) => [
+  const [shelf, recordings, savedJobs] = await transact("readonly", (store) => [
     store.get("shelf"),
-    store.getAll(IDBKeyRange.bound("item:", "item:\uffff")),
+    store.getAll(IDBKeyRange.bound("item:", "item:\\uffff")),
+    store.getAll(IDBKeyRange.bound("job:", "job:\\uffff")),
   ]);
+  recoveredJobs = savedJobs.map(restorePersistedJob);
   const all = recordings.sort((a, b) => a.added - b.added).map((item) => ({ ...item, state: "ADDED" }));
   // Decoded audio an earlier build kept is dropped: it is written over once.
   for (const item of all.filter((entry) => entry.payload)) {
@@ -861,6 +865,7 @@ async function processRecordings() {
   })) : null;
   if (activeJob) activeJob.status = "running";
   runAsked = true;
+  if (activeJob) await persist();
   emit("busy", { source: "upload", running: true });
   showControls();
   try {
@@ -882,7 +887,10 @@ async function processRecordings() {
     report(`Processing ended: ${error.message}`, true);
   } finally {
     if (activeJob && activeJob.status === "running") activeJob.status = stop.signal.aborted ? "cancelled" : "completed";
-    if (activeJob) processingJobs.remove(activeJob.id);
+    if (activeJob) {
+      await persist();
+      processingJobs.remove(activeJob.id);
+    }
     activeJob = null;
     emit("busy", { source: "upload", running: false });
     runAsked = false;
