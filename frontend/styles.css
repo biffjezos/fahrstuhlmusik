@@ -142,3 +142,7 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 .model-row{display:flex;flex-wrap:wrap;flex-direction:row;align-items:center;gap:0}
 .model-row .row-actions{min-width:0}
 .form-grid{min-width:0}
+
+.page-card-menu{margin-top:0;margin-bottom:4px}
+.page-card-menu [aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#171a12}
+.page-card-menu [aria-pressed="true"]:hover{color:#171a12}

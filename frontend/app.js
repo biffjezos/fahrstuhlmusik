@@ -89,6 +89,42 @@ on("datasetschanged", ({ library, total, processed, seconds, size, artists }) =>
 });
 
 
+const FOCUS_VIEWS = new Set(["dashboard", "train", "generate", "settings"]);
+
+function pageCards(view) {
+  return [...view.querySelectorAll(".panel, .settings-card")]
+    .filter((panel) => panel.closest("[data-view]") === view);
+}
+
+function syncFocusButtons(view) {
+  const open = new Set(pageCards(view).filter((panel) => {
+    const body = panel.querySelector(".panel-body");
+    return body && !body.hidden;
+  }).map((panel) => panel.dataset.focusCard));
+  for (const button of view.querySelectorAll(".page-card-menu [data-focus-card]")) {
+    button.setAttribute("aria-pressed", String(open.has(button.dataset.focusCard)));
+  }
+}
+
+function setPanelOpen(panel, open, sync = true) {
+  const body = panel.querySelector(".panel-body");
+  const toggle = panel.querySelector(".panel-collapse-toggle");
+  if (!body || !toggle) return;
+  const view = panel.closest("[data-view]");
+  if (open && view && FOCUS_VIEWS.has(view.dataset.view)) {
+    for (const other of pageCards(view)) {
+      if (other !== panel) setPanelOpen(other, false, false);
+    }
+  }
+  body.hidden = !open;
+  const icon = toggle.querySelector("i");
+  icon.className = open ? "bi bi-chevron-down" : "bi bi-chevron-right";
+  toggle.setAttribute("aria-expanded", String(open));
+  toggle.setAttribute("aria-label", open ? "Collapse card" : "Expand card");
+  panel.classList.toggle("is-collapsed", !open);
+  if (sync && view && FOCUS_VIEWS.has(view.dataset.view)) syncFocusButtons(view);
+}
+
 function enhancePanel(panel) {
   if (panel.dataset.enhanced === "true") return;
   const heading = [...panel.children].find((node) =>
@@ -100,38 +136,90 @@ function enhancePanel(panel) {
   const toggle = document.createElement("button");
   toggle.type = "button";
   toggle.className = "panel-collapse-toggle";
-  toggle.setAttribute("aria-label", "Collapse card");
-  toggle.setAttribute("aria-expanded", "true");
+  toggle.setAttribute("aria-label", "Expand card");
+  toggle.setAttribute("aria-expanded", "false");
   const icon = document.createElement("i");
-  icon.className = "bi bi-chevron-down";
+  icon.className = "bi bi-chevron-right";
   icon.setAttribute("aria-hidden", "true");
   toggle.append(icon);
   const body = document.createElement("div");
   body.className = "panel-body";
+  body.hidden = true;
   for (const child of [...panel.children]) {
     if (child === heading) head.append(child);
     else body.append(child);
   }
   head.append(toggle);
   panel.append(head, body);
-  toggle.addEventListener("click", () => {
-    const collapsed = !body.hidden;
-    body.hidden = collapsed;
-    icon.className = collapsed ? "bi bi-chevron-right" : "bi bi-chevron-down";
-    toggle.setAttribute("aria-expanded", String(!collapsed));
-    toggle.setAttribute("aria-label", collapsed ? "Expand card" : "Collapse card");
-    panel.classList.toggle("is-collapsed", collapsed);
-  });
+  panel.classList.add("is-collapsed");
+  toggle.addEventListener("click", () => setPanelOpen(panel, body.hidden));
 }
+
 function enhancePanels(root = document) {
   if (root.matches?.(".panel, .settings-card")) enhancePanel(root);
   root.querySelectorAll?.(".panel, .settings-card").forEach(enhancePanel);
 }
-enhancePanels();
-new MutationObserver((records) => {
-  for (const record of records) for (const node of record.addedNodes) {
-    if (node.nodeType === Node.ELEMENT_NODE) enhancePanels(node);
+
+function focusLabel(panel) {
+  const heading = panel.querySelector(
+    ".panel-heading-row > .panel-kicker, .panel-heading-row > h2, .panel-heading-row > h3, .panel-heading-row > .panel-top",
+  );
+  const label = heading?.textContent.replace(/\\s+/g, " ").trim();
+  return label ? label.toLocaleLowerCase().replace(/(^|[\\s([{/-])([a-z])/g, (_, before, letter) =>
+    before + letter.toLocaleUpperCase()) : "Card";
+}
+
+function updateFocusMenus() {
+  for (const name of FOCUS_VIEWS) {
+    const view = views.find((node) => node.dataset.view === name);
+    if (!view) continue;
+    let menu = view.querySelector(".page-card-menu");
+    if (!menu) {
+      menu = document.createElement("div");
+      menu.className = "col-12 button-row page-card-menu";
+      menu.setAttribute("role", "group");
+      menu.setAttribute("aria-label", `${view.dataset.title} card focus`);
+      view.prepend(menu);
+    }
+    const cards = pageCards(view).filter((panel) => !panel.hidden);
+    menu.replaceChildren(...cards.map((panel, index) => {
+      const id = `${name}-card-${index}`;
+      panel.dataset.focusCard = id;
+      const body = panel.querySelector(".panel-body");
+      if (!body) return null;
+      if (!body.id) body.id = `${id}-body`;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn-outline-custom";
+      button.textContent = focusLabel(panel);
+      button.dataset.focusCard = id;
+      button.setAttribute("aria-controls", body.id);
+      button.setAttribute("aria-pressed", "false");
+      button.addEventListener("click", () => setPanelOpen(panel, true));
+      return button;
+    }).filter(Boolean));
+    menu.hidden = cards.length === 0;
+    syncFocusButtons(view);
   }
+}
+
+enhancePanels();
+updateFocusMenus();
+on("trainerchange", () => {
+  const settingsView = views.find((node) => node.dataset.view === "settings");
+  if (settingsView) for (const panel of pageCards(settingsView)) setPanelOpen(panel, false, false);
+  updateFocusMenus();
+});
+new MutationObserver((records) => {
+  let focusCardsChanged = false;
+  for (const record of records) for (const node of record.addedNodes) {
+    if (node.nodeType !== Node.ELEMENT_NODE) continue;
+    if (node.matches?.(".panel, .settings-card") || node.querySelector?.(".panel, .settings-card")) {
+      focusCardsChanged = true;
+    }
+    enhancePanels(node);
+  }
+  if (focusCardsChanged) updateFocusMenus();
 }).observe(document.querySelector(".main-content"), { childList: true, subtree: true });
 
 showView();
