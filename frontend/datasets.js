@@ -210,7 +210,10 @@ async function restore() {
   showDataset(library_ === FIRST_LIBRARY ? state : await stored(stateKey(library_)) || {});
   showLibraries();
   renderFiles();
-  if (items.length) report(`${items.length} recording(s) kept from an earlier visit.`);
+  const interrupted = recoveredJobs.filter((job) => job.status === "interrupted");
+  if (interrupted.length) {
+    report(`${interrupted.length} processing job(s) were interrupted by an earlier page close. Their recordings and completed work were kept; press Process to continue.`);
+  } else if (items.length) report(`${items.length} recording(s) kept from an earlier visit.`);
 }
 
 const sizeOf = (item) => [item.sourceFile, item.tokens, ...Object.values(item.frames || {})]
