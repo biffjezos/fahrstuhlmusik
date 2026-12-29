@@ -82,7 +82,7 @@ async function showLocal() {
       if (!confirm(`Delete "${name}" from this browser?`)) return;
       await transact("readwrite", (store) => store.delete(name));
       await showLocal();
-    }), "btn-danger-quiet"),
+    }), "btn-delete-quiet"),
   ])));
   if (!songs.length) $("localSongs").replaceChildren(element("div", { className: "small-muted", textContent: "No music kept here yet." }));
 }
@@ -127,7 +127,7 @@ async function showServers() {
           if (!confirm(`Delete "${name}" from ${nameOf(server)}?`)) return;
           await request(path(name), { server: server.id, method: "DELETE" });
           await showServers();
-        }), "btn-danger-quiet"),
+        }), "btn-delete-quiet"),
       ])));
       tell(songs.length ? `${songs.length} song(s).` : "No music on this server.");
     } catch (error) {
