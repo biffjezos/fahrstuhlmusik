@@ -220,7 +220,7 @@ const sizeOf = (item) => [item.sourceFile, item.tokens, ...Object.values(item.fr
 // Every library as a row, each with what can be done with it.
 function showLibraries() {
   const all = [...items, ...shelved];
-  $("recordingLibraries").replaceChildren(...libraries.map((name) => {
+  $("recordingLibraries").replaceChildren(...libraries.filter((name) => name !== FIRST_LIBRARY || all.some((item) => libraryOf(item) === name)).map((name) => {
     const own = all.filter((item) => libraryOf(item) === name);
     const shown = name === library_;
     const act = (label, work, style) => {
@@ -232,7 +232,7 @@ function showLibraries() {
     if (shown) open.disabled = true;
     return element("div", { className: "button-row model-row" }, [
       element("div", {}, [
-        element("strong", { textContent: name }),
+        element("strong", { textContent: name === FIRST_LIBRARY ? "My recordings" : name }),
         element("div", { className: "small-muted", textContent: `${own.length} recording(s) · ${formatBytes(own.reduce((sum, item) => sum + sizeOf(item), 0))}` }),
       ]),
       element("div", { className: "row-actions" }, [
@@ -242,7 +242,7 @@ function showLibraries() {
       ]),
     ]);
   }));
-  $("shownLibrary").textContent = `LIBRARY: ${library_.toUpperCase()}`;
+  $("shownLibrary").textContent = library_ === FIRST_LIBRARY ? "ACTIVE COLLECTION" : `ACTIVE COLLECTION: ${library_.toUpperCase()}`;
 }
 
 // Work on the recordings belongs to the library it started in.
@@ -270,10 +270,12 @@ async function openLibrary(name) {
 }
 
 async function newLibrary() {
-  const name = prompt("Name of the new library:")?.trim();
-  if (!name) return;
+  const name = $("newLibraryName").value.trim();
+  if (!name) throw new Error("Enter a name for the library.");
   if (libraries.includes(name)) throw new Error(`There is a library “${name}” already.`);
   await openLibrary(name);
+  $("newLibraryName").value = "";
+  $("newLibraryForm").hidden = true;
 }
 
 async function deleteLibrary() {
@@ -443,20 +445,32 @@ function holdings(item) {
 }
 
 // Artist and title go into the manifest and the library file.
-async function rename(item) {
-  const artist = prompt("Artist:", item.metadata?.artist_name || "");
-  if (artist === null) return;
-  const title = prompt("Track name:", item.metadata?.track_name || item.original_filename);
-  if (title === null) return;
-  const slug = artist.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-  item.metadata = { ...item.metadata, artist_name: artist.trim(), track_name: title.trim(), artist_id: slug || "unknown-artist" };
-  await persistItem(item);
-  changed();
-  if ($("datasetManifestEditor").value) renderManifest();
-  renderFiles();
-  await persist();
+function editRecording(item, host) {
+  if (!host.hidden) { host.hidden = true; host.replaceChildren(); return; }
+  host.hidden = false;
+  const fields = [
+    ["Artist", "artist_name"], ["Title", "track_name"], ["Album", "album"],
+    ["Genre", "genre"], ["Year", "year"], ["Composer", "composer"],
+    ["Rights / license basis", "rights_basis"],
+  ];
+  const controls = fields.map(([label, key]) => {
+    const value = key === "rights_basis" ? (item.rights_basis || rightsBasis(item)) : (item.metadata?.[key] || "");
+    const input = element("input", { className: "form-control dark-input", value, type: "text", "aria-label": label });
+    input.addEventListener("change", async () => {
+      if (key === "rights_basis") item.rights_basis = input.value.trim();
+      else item.metadata = { ...item.metadata, [key]: input.value.trim() };
+      if (key === "artist_name") item.metadata.artist_id = input.value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "unknown-artist";
+      await persistItem(item);
+      changed();
+      if ($("datasetManifestEditor").value) renderManifest();
+      host.closest(".dataset-file-row")?.querySelector(".recording-file-description>strong")?.replaceChildren(document.createTextNode(named(item)));
+      await persist();
+    });
+    return element("label", { className: "recording-edit-field", textContent: label }, [input]);
+  });
+  const close = button("Close", () => { host.hidden = true; host.replaceChildren(); }, "btn-outline-custom");
+  host.replaceChildren(element("div", { className: "recording-edit-grid" }, controls), element("div", { className: "button-row" }, [close]));
 }
-
 function renderFiles() {
   const backend = chosen();
   rows.clear();
@@ -465,25 +479,29 @@ function renderFiles() {
     const audio = facts
       ? `${(facts.duration_ms / 1000).toFixed(1)} s · ${facts.sample_rate} Hz · ${facts.channels} ch`
       : "";
-    const remove = button("Remove", () => removeItem(item.item_id));
-    const edit = button("Edit", () => rename(item));
+    const remove = button("Remove", () => removeItem(item.item_id), "btn-delete-quiet");
+    const editForm = element("div", { className: "recording-edit-form", hidden: true });
+    const edit = button("Edit", () => editRecording(item, editForm), "btn-outline-custom");
     remove.disabled = edit.disabled = uploading;
     const line = (text) => element("div", { className: "small-muted", textContent: text });
     const row = { step: line(""), bar: element("progress", { className: "row-progress" }) };
     rows.set(item.item_id, row);
     showProgress(row, item.item_id);
+    const actions = element("div", { className: "row-actions recording-row-actions" }, [edit, remove]);
+    if (item.error) actions.append(button("Retry", () => retry(item)));
     return element("div", { className: "dataset-file-row" }, [
-      element("div", {}, [
+      element("div", { className: "recording-file-description" }, [
         element("strong", { textContent: named(item) }),
         line([item.original_filename, audio].filter(Boolean).join(" · ")),
         line(holdings(item)),
         ...(item.note ? [line(`Note: ${item.note}`)] : []),
-        ...(item.error ? [line(`Failed: ${item.error}`), button("Retry", () => retry(item))] : []),
+        ...(item.error ? [line(`Failed: ${item.error}`)] : []),
         row.step,
         row.bar,
+        actions,
       ]),
       element("span", { className: "tag-muted", textContent: stateOf(item, backend) }),
-      element("div", { className: "row-actions" }, [edit, remove]),
+      editForm,
     ]);
   }));
   emit("recordingschanged");
@@ -1439,7 +1457,9 @@ async function loadLibrary(file) {
 }
 
 const libraryFailed = (error) => libraryReport(error.message, true);
-$("newLibrary").addEventListener("click", () => newLibrary().catch(libraryFailed));
+$("newLibrary").addEventListener("click", () => { $("newLibraryForm").hidden = false; $("newLibraryName").focus(); });
+$("createLibrary").addEventListener("click", () => newLibrary().catch(libraryFailed));
+$("cancelNewLibrary").addEventListener("click", () => { $("newLibraryForm").hidden = true; $("newLibraryName").value = ""; });
 $("loadLibrary").addEventListener("click", () => $("loadLibraryFile").click());
 $("loadLibraryFile").addEventListener("change", (event) => {
   const [file] = event.target.files;
