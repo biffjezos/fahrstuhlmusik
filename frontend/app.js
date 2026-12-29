@@ -100,7 +100,13 @@ function enhancePanels(root = document) {
   if (root.matches?.(".panel, .settings-card")) enhancePanel(root);
   root.querySelectorAll?.(".panel, .settings-card").forEach(enhancePanel);
 }
+function selectSettingsContext() {
+  enhancePanels($("#settingsContextSwitch"));
+  $("#settingsContextSwitch").querySelector("button")?.click();
+}
+on("settingscontextsrendered", selectSettingsContext);
 enhancePanels();
+selectSettingsContext();
 new MutationObserver((records) => {
   for (const record of records) for (const node of record.addedNodes) {
     if (node.nodeType === Node.ELEMENT_NODE) enhancePanels(node);
