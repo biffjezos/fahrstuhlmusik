@@ -137,5 +137,18 @@ on("trainerchange", showActiveBackends);
 on("herechanged", showActiveBackends);
 showActiveBackends();
 
+// Each page's toolbar selects one of its first-level cards, just like the library contexts.
+for (const button of document.querySelectorAll("[data-card-target]")) {
+  button.addEventListener("click", () => {
+    const section = button.closest("[data-view]");
+    for (const card of section.querySelectorAll("[data-first-card]")) {
+      card.hidden = card.dataset.firstCard !== button.dataset.cardTarget;
+    }
+    for (const choice of section.querySelectorAll("[data-card-target]")) {
+      choice.setAttribute("aria-pressed", String(choice === button));
+    }
+  });
+}
+
 showView();
 startServers();
