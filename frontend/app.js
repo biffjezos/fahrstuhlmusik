@@ -51,6 +51,7 @@ for (const choice of document.querySelectorAll("[data-show-library]")) {
   choice.addEventListener("click", () => showLibrary(choice.dataset.showLibrary));
 }
 showLibrary(localStorage.getItem("library") || "models");
+on("nocollections", () => showLibrary("recordings"));
 
 on("datasetschanged", ({ library, total, processed, seconds, size, artists }) => {
   const figures = [
@@ -102,7 +103,7 @@ function enhancePanels(root = document) {
 }
 function selectSettingsContext() {
   enhancePanels();
-  $("#settingsContextSwitch").querySelector("button")?.click();
+  $("settingsContextSwitch")?.querySelector("button")?.click();
 }
 on("settingscontextsrendered", selectSettingsContext);
 enhancePanels();
