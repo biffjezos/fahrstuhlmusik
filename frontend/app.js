@@ -101,7 +101,7 @@ function enhancePanels(root = document) {
   root.querySelectorAll?.(".panel, .settings-card").forEach(enhancePanel);
 }
 function selectSettingsContext() {
-  enhancePanels($("#settingsContextSwitch"));
+  enhancePanels();
   $("#settingsContextSwitch").querySelector("button")?.click();
 }
 on("settingscontextsrendered", selectSettingsContext);
