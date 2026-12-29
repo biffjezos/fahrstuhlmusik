@@ -48,7 +48,8 @@
 
 
 <section data-view="train" data-title="Train" class="section-block">
-<div class="panel train-settings-card">
+<div class="button-row library-switch" role="group" aria-label="Training cards"><button type="button" class="btn-outline-custom library-context-button" data-card-target="train-setup" aria-pressed="true" title="Training setup" aria-label="Training setup"><i class="bi bi-sliders" aria-hidden="true"></i><span class="context-label">Training setup</span></button><button type="button" class="btn-outline-custom library-context-button" data-card-target="train-run" aria-pressed="false" title="Training run" aria-label="Training run"><i class="bi bi-activity" aria-hidden="true"></i><span class="context-label">Training run</span></button></div>
+<div class="panel train-settings-card" data-first-card="train-setup">
 <div class="panel-kicker">TRAINING SETUP</div>
 <div data-trainer="transformer">
 <label class="field-label" for="transformerModelId">Model name</label><input type="text" id="transformerModelId" class="form-control dark-input" maxlength="95" pattern="[A-Za-z0-9_\-]{1,95}" required data-save>
@@ -73,7 +74,7 @@
 <div id="transformerSize" class="inline-status" role="status" data-trainer="transformer"></div>
 <div id="transformerFit" class="inline-status" role="status" data-trainer="transformer"></div>
 </div>
-<div class="panel train-run-card">
+<div class="panel train-run-card" data-first-card="train-run" hidden>
 <div class="panel-kicker">TRAINING RUN</div>
 <div class="button-row train-run-actions">
 <button id="startTraining" class="btn-primary-custom" type="button">Train</button>
@@ -89,7 +90,8 @@
 </section>
 
 <section data-view="generate" data-title="Generate" class="section-block">
-<div class="panel">
+<div class="button-row library-switch" role="group" aria-label="Generation cards"><button type="button" class="btn-outline-custom library-context-button" data-card-target="generate-settings" aria-pressed="true" title="Generation settings" aria-label="Generation settings"><i class="bi bi-sliders" aria-hidden="true"></i><span class="context-label">Generation settings</span></button><button type="button" class="btn-outline-custom library-context-button" data-card-target="generate-output" aria-pressed="false" title="Generated output" aria-label="Generated output"><i class="bi bi-soundwave" aria-hidden="true"></i><span class="context-label">Generated output</span></button></div>
+<div class="panel" data-first-card="generate-settings">
 <div class="panel-kicker">GENERATION SETTINGS</div>
 <div data-place="generate"></div>
 <div class="form-grid">
@@ -106,6 +108,9 @@
 </div>
 <div class="inline-status" data-cardhint="generate"></div>
 <div id="generateFit" class="inline-status" role="status"></div>
+</div>
+<div class="panel" data-first-card="generate-output" hidden>
+<div class="panel-kicker">GENERATED OUTPUT</div>
 <div data-trainer="transformer">
 <div id="transformerGenerateStatus" class="inline-status" role="status"></div>
 <div class="job-metrics" id="transformerGenerateMetrics"></div>
@@ -266,7 +271,7 @@
 <div id="trainerSettings"></div>
 <div class="settings-actions" data-trainer="spectral"><button id="resetSettings" class="btn-outline-custom" type="button">Restore defaults</button></div>
 <div id="settingsStatus" class="inline-status" role="status"></div>
-<div class="settings-card" id="publishedModelsSettings" data-settings-context="published-models"><h3>Published models</h3>
+<div class="settings-card" id="publishedModelsSettings" data-settings-context="published-models"><div class="panel-kicker">PUBLISHED MODELS</div>
 <div><label class="field-label" for="modelLibraryUrl">Library index URL (index.json)</label><input id="modelLibraryUrl" class="form-control dark-input" type="text" placeholder="https://…/index.json"></div>
 </div>
 </section>
