@@ -426,7 +426,8 @@ for (const id of liveFields("transformer")) {
 function showMachine({ backends, note }) {
   const size = (card) => (card.memory_total_bytes ? ` ${(card.memory_total_bytes / 1e9).toFixed(1)} GB` : "");
   const found = backends.flatMap((backend) => backend.cards.map((card) => `${backend.name} ${card.name}${size(card)}`));
-  $("machineStatus").textContent = `${found.join(", ")} · ${note}`;
+  const machineStatus = $("machineStatus");
+  if (machineStatus) machineStatus.textContent = `${found.join(", ")} · ${note}`;
 }
 
 on("connected", ({ capabilities }) => {
