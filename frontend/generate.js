@@ -214,6 +214,7 @@ async function song(parts = [...segments]) {
 
 function finished() {
   running = false;
+  $("generateJobsActive").hidden = true;
   buttons();
 }
 
@@ -233,6 +234,7 @@ function showReport(report, load = []) {
 
 // What both ways of making a song start from.
 async function newSong() {
+  $("generateJobsActive").hidden = false;
   clearTimeout(timer);
   job = null;
   segments = [];
@@ -430,6 +432,7 @@ async function fromHere(model, seconds, temperature) {
 }
 
 async function generateFile(model, seconds, temperature) {
+  $("generateJobsActive").hidden = false;
   spectralBusy = true;
   buttons();
   $("spectralGenerateMetrics").replaceChildren();
@@ -443,6 +446,7 @@ async function generateFile(model, seconds, temperature) {
     status("spectralGenerateStatus", `Generation failed: ${error.message}`, true);
   } finally {
     spectralBusy = false;
+    $("generateJobsActive").hidden = true;
     buttons();
   }
 }
