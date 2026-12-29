@@ -75,9 +75,6 @@ let resume = null;
 // Audio sent for recordings that are gone, not yet deleted on its server.
 let discarded = [];
 // What the upload run in this page is asked to leave out.
-let halted = false;
-const dropped = new Set();
-const halt = { stopped: () => halted, dropped: (id) => dropped.has(id) };
 const loaded = init();
 // The person stopped the work: nothing goes on until they ask for it.
 let stop = new AbortController();
@@ -993,7 +990,8 @@ async function sendRecordings(recordings, from) {
   };
   // Noted before it is sent, so that it can be deleted however this ends.
   for (const { id, sha256 } of recordings) {
-    const item = items.find((entry) => entry.item_id === id);
+    const item = [...items, ...shelved].find((entry) =>
+      libraryOf(entry) === owner?.library && entry.item_id === id);
     if (!item || item.uploads?.some((known) => known.base === base && known.sha === sha256)) continue;
     item.uploads = [...(item.uploads || []), { base, sha: sha256 }];
     await persistItem(item);
@@ -1003,7 +1001,7 @@ async function sendRecordings(recordings, from) {
     else await self.uploadRecordings(job, heard, uploadHalt);
   } catch (error) {
     // The upload does not go through request(); the status light hears it here.
-    if (stop.signal.aborted) throw stopped();
+    if (stop.signal.aborted || owner?.abortController.signal.aborted) throw stopped();
     emit("serverfailure", { server, error: Object.assign(error, { status: error.status || 500 }) });
     throw Object.assign(error, { server: true });
   } finally {
