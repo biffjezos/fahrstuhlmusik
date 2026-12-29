@@ -661,7 +661,7 @@ async function read(job) {
         tokenizer?.close();
         tokenizer = null;
         // Stopped or removed: nothing is wrong with the recording.
-        if (stop.signal.aborted || !items.includes(item)) continue;
+        if (stop.signal.aborted || job.abortController.signal.aborted || !items.includes(item)) continue;
         // The server or the connection failing is not this file's fault.
         if (error.server) throw error;
         await fail(item, error.message || "no reason given");
@@ -919,7 +919,8 @@ async function uploadEvent(event, from, base, job) {
   if (event.message) report(event.message);
   if (event.progress) {
     const { id, done, total } = event.progress;
-    const sending = items.find((entry) => entry.item_id === id);
+    const sending = [...items, ...shelved].find((entry) =>
+      libraryOf(entry) === job.library && entry.item_id === id);
     if (sending) track(sending, `Uploading ${formatBytes(done)} of ${formatBytes(total)}`, done, total);
   }
   if (event.resume) {
