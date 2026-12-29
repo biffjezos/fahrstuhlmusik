@@ -196,8 +196,7 @@
 <div id="datasetStatus" class="inline-status" role="status">No recordings yet.</div>
 <div id="datasetFileList" class="file-list" aria-live="polite"></div>
 
-<details class="advanced" hidden>
-<summary>Advanced</summary>
+<div hidden>
 <div class="form-grid">
 <div><label class="field-label" for="transformerDatasetId">Dataset ID</label><input type="text" id="transformerDatasetId" class="form-control dark-input" placeholder="chosen for you"></div>
 <div><label class="field-label" for="datasetDescription">Dataset description</label><input type="text" id="datasetDescription" class="form-control dark-input" value="User-imported music training dataset"></div>
@@ -205,7 +204,10 @@
 </div>
 <label class="check-line"><input id="datasetAutoSplits" type="checkbox" checked> Assign train / validation / test splits by artist group</label>
 <textarea id="datasetManifestEditor" aria-label="Manifest of this library" hidden></textarea>
-</details>
+
+
+<textarea id="datasetManifestEditor" aria-label="Manifest of this library" hidden></textarea>
+</div>
 </div>
 <div id="serverRecordings"></div>
 </div>
