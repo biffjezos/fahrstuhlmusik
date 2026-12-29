@@ -639,14 +639,14 @@ async function read(job) {
         // A file the server reads itself is not decoded here.
         if (backend === "original") {
           job.readingNow = `Processing ${name} · extracting audio from ${formatOf(item) || "the file"}…`;
-          if (library_ === job.library) { readingNow = job.readingNow; report(job.readingNow); }
+          reportJob(job, job.readingNow);
           track(item, "Extracting audio…", undefined, undefined, job);
           const found = await sendable(item.sourceFile);
           // Removed or stopped meanwhile: nothing more is done with it.
           if (!items.includes(item) || jobStopped(job)) continue;
           if (found) {
             const sha256 = await inBackground({ digest: found.blob });
-            if (!items.includes(item) || stop.signal.aborted || job.abortController.signal.aborted) continue;
+            if (!items.includes(item) || jobStopped(job)) continue;
             // Sent at once, not after the others have been looked at.
             await sendRecordings([{ id: item.item_id, name: item.original_filename, position: name, format: `${found.copied ? "AAC" : formatOf(item)} audio`.trim(), blob: found.blob, sha256 }], "file", job);
           }
@@ -711,7 +711,7 @@ async function processOnServer(pending, backend, fft, job) {
   const ask = (path, options) => retried(() => request(path, { server: "process", ...options }));
   const settle = async (item, state) => {
     if (state.state === "done") {
-      report(`Downloading the ${fft ? "frames" : "tokens"} of ${item.original_filename}…`);
+      reportJob(job, `Downloading the ${fft ? "frames" : "tokens"} of ${item.original_filename}…`);
       track(item, `Downloading the ${fft ? "frames" : "tokens"}…`, undefined, undefined, job);
       const path = fft ? `${url(item)}/data` : `${url(item)}/${version}`;
       // The body is read inside the retry: a download can drop halfway.
@@ -761,7 +761,7 @@ async function processOnServer(pending, backend, fft, job) {
       }
       await new Promise((resolve) => setTimeout(resolve, 1000));
       for (const waitingItem of [...open.keys()]) {
-        if (stop.signal.aborted || job.abortController.signal.aborted) throw stopped();
+        if (jobStopped(job)) throw stopped();
         // Removed meanwhile: deleting its audio ended its tokenizing.
         if (!items.includes(waitingItem)) open.delete(waitingItem);
         else await settle(waitingItem, await ask(url(waitingItem)));
@@ -777,7 +777,7 @@ async function processOnServer(pending, backend, fft, job) {
 async function fail(item, reason) {
   item.error = reason;
   item.state = "UNREADABLE";
-  report(`Could not process ${item.original_filename}: ${reason}`, true);
+  if (!activeJob || activeJob.library === libraryOf(item)) report(`Could not process ${item.original_filename}: ${reason}`, true);
   await persistItem(item);
 }
 
