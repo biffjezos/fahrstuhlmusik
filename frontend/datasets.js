@@ -220,6 +220,8 @@ const sizeOf = (item) => [item.sourceFile, item.tokens, ...Object.values(item.fr
 // Every library as a row, each with what can be done with it.
 function showLibraries() {
   const all = [...items, ...shelved];
+  const hasCollection = libraries.some((name) => name !== FIRST_LIBRARY) || all.length > 0;
+  $("activeCollectionContent").hidden = !hasCollection;
   $("recordingLibraries").replaceChildren(...libraries.filter((name) => name !== FIRST_LIBRARY || all.some((item) => libraryOf(item) === name)).map((name) => {
     const own = all.filter((item) => libraryOf(item) === name);
     const shown = name === library_;
