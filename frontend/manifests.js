@@ -120,7 +120,7 @@ async function showServers() {
     ]);
     return { server, id, node, found };
   });
-  $("serverManifests").replaceChildren(...panels.map((panel) => panel.node));
+  $("serverManifests").replaceChildren(...(panels.length ? panels.map((panel) => panel.node) : [emptyState("Connect a server to see its manifests here.")]));
   await Promise.all(panels.map(async ({ server, id, found }) => {
     const tell = (message, bad) => status(id, message, bad);
     const dataset = (entry) => `/datasets/${encodeURIComponent(entry.dataset_id)}`;
