@@ -451,13 +451,19 @@ function editRecording(item, host) {
   const fields = [
     ["Artist", "artist_name"], ["Title", "track_name"], ["Album", "album"],
     ["Genre", "genre"], ["Year", "year"], ["Composer", "composer"],
-    ["Rights / license basis", "rights_basis"],
+    ["Provenance", "provenance"], ["Split", "split"], ["Rights / license basis", "rights_basis"],
   ];
   const controls = fields.map(([label, key]) => {
-    const value = key === "rights_basis" ? (item.rights_basis || rightsBasis(item)) : (item.metadata?.[key] || "");
-    const input = element("input", { className: "form-control dark-input", value, type: "text", "aria-label": label });
+    const value = key === "rights_basis" ? (item.rights_basis || rightsBasis(item))
+      : key === "provenance" ? provenance(item) : key === "split" ? (item.split || "train") : (item.metadata?.[key] || "");
+    const input = key === "split"
+      ? element("select", { className: "form-select dark-input", "aria-label": label }, [new Option("Train", "train"), new Option("Validation", "validation"), new Option("Test", "test")])
+      : element("input", { className: "form-control dark-input", value, type: "text", "aria-label": label });
+    input.value = value;
     input.addEventListener("change", async () => {
       if (key === "rights_basis") item.rights_basis = input.value.trim();
+      else if (key === "provenance") item.provenance = input.value.trim();
+      else if (key === "split") item.split = input.value;
       else item.metadata = { ...item.metadata, [key]: input.value.trim() };
       if (key === "artist_name") item.metadata.artist_id = input.value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "unknown-artist";
       await persistItem(item);
