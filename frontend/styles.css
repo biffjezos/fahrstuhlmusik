@@ -169,7 +169,7 @@ button:disabled,.btn-primary-custom:disabled,.btn-outline-custom:disabled,.btn-q
 @media(max-width:600px){.active-backend-lines{grid-template-columns:1fr;gap:14px}}
 
 /* Stable page heading and toolbar rhythm, including views without actions. */
-.page-title{font-family:var(--display);font-size:30px;font-weight:600;letter-spacing:-1.3px;line-height:1.1}
+.page-title{font-family:var(--display);font-size:30px;font-weight:300;letter-spacing:-1.3px;line-height:1.1}
 .section-block{padding-top:24px}
 .section-block>.button-row:first-child{min-height:40px;margin-top:0;margin-bottom:16px}
 .section-block>.panel:first-child{margin-top:0}
