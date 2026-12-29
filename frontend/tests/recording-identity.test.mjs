@@ -21,3 +21,82 @@ test("each library has independent dataset settings", () => {
   assert.equal(stateKey("A"), "current:A");
   assert.notEqual(stateKey("A"), stateKey("B"));
 });
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createProcessingJob, ProcessingJobRegistry } from "../processing-jobs.js";
+
+const backend = (id, url) => ({ id, url, token: `secret-${id}` });
+
+test("job snapshots retain library, backend, settings and recording inputs", () => {
+  const metadata = { artist_name: "Original" };
+  const recording = {
+    item_id: "same-id",
+    original_filename: "song.wav",
+    sourceFile: new Blob(["audio"]),
+    metadata,
+    split: "train",
+  };
+  const settings = { fftSize: 1024, nested: { enabled: true } };
+  const job = createProcessingJob({
+    id: "job-a",
+    library: "Library A",
+    recordings: [recording],
+    backend: backend("server-a", "https://a.example"),
+    settings,
+  });
+
+  metadata.artist_name = "Changed";
+  settings.nested.enabled = false;
+  recording.original_filename = "renamed.wav";
+
+  assert.equal(job.library, "Library A");
+  assert.equal(job.inputs[0].metadata.artist_name, "Original");
+  assert.equal(job.inputs[0].original_filename, "song.wav");
+  assert.equal(job.inputs[0].sourceFile.size, 5);
+  assert.equal(job.backend.id, "server-a");
+  assert.equal(job.backend.url, "https://a.example");
+  assert.equal(job.settings.nested.enabled, true);
+});
+
+test("jobs with duplicate recording IDs in different libraries stay distinct", () => {
+  const a = createProcessingJob({
+    id: "job-a", library: "A", recordings: [{ item_id: "same-id" }],
+    backend: backend("server-a", "https://a.example"),
+  });
+  const b = createProcessingJob({
+    id: "job-b", library: "B", recordings: [{ item_id: "same-id" }],
+    backend: backend("server-b", "https://b.example"),
+  });
+
+  assert.equal(a.inputs[0].item_id, b.inputs[0].item_id);
+  assert.equal(a.inputs[0].library, "A");
+  assert.equal(b.inputs[0].library, "B");
+  assert.notEqual(a.id, b.id);
+});
+
+test("cancelling one job never aborts another", () => {
+  const registry = new ProcessingJobRegistry();
+  const a = registry.add(createProcessingJob({
+    id: "job-a", library: "A", recordings: [{ item_id: "a" }],
+    backend: backend("server-a", "https://a.example"),
+  }));
+  const b = registry.add(createProcessingJob({
+    id: "job-b", library: "B", recordings: [{ item_id: "b" }],
+    backend: backend("server-b", "https://b.example"),
+  }));
+
+  assert.equal(registry.cancel(a.id), true);
+  assert.equal(a.abortController.signal.aborted, true);
+  assert.equal(b.abortController.signal.aborted, false);
+  assert.equal(registry.get(b.id), b);
+  assert.deepEqual(registry.list().map((job) => job.id), ["job-a", "job-b"]);
+});
+
+test("job creation rejects duplicate IDs within one library snapshot", () => {
+  assert.throws(() => createProcessingJob({
+    id: "bad", library: "A",
+    recordings: [{ item_id: "same" }, { item_id: "same" }],
+    backend: backend("server-a", "https://a.example"),
+  }), /same recording ID twice/);
+});

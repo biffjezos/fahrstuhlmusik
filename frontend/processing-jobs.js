@@ -1,0 +1,98 @@
+// In-memory processing contexts. A context owns the inputs and controls for
+// one run; callers must not consult the currently displayed library after
+// creating it.
+const RECORDING_FIELDS = [
+  "item_id",
+  "sourceFile",
+  "original_filename",
+  "source_sha256",
+  "metadata",
+  "split",
+  "provenance",
+  "rights_basis",
+  "token_version",
+];
+
+function snapshotRecording(recording, library) {
+  if (!recording || typeof recording.item_id !== "string" || !recording.item_id) {
+    throw new TypeError("Every processing input must have a recording ID.");
+  }
+  const snapshot = { library };
+  for (const field of RECORDING_FIELDS) {
+    if (recording[field] !== undefined) {
+      snapshot[field] = field === "metadata" ? structuredClone(recording[field]) : recording[field];
+    }
+  }
+  return Object.freeze(snapshot);
+}
+
+function freezeCopy(value) {
+  const copy = structuredClone(value);
+  const freeze = (entry) => {
+    if (entry && typeof entry === "object" && !Object.isFrozen(entry)) {
+      Object.values(entry).forEach(freeze);
+      Object.freeze(entry);
+    }
+    return entry;
+  };
+  return freeze(copy);
+}
+
+// Backend credentials are deliberately retained only in this live context.
+// Persistence code must serialize an explicit allow-list, never this object.
+export function createProcessingJob({ id = globalThis.crypto?.randomUUID?.(), library, recordings, backend, settings }) {
+  if (!id) throw new Error("A stable processing job ID is required.");
+  if (typeof library !== "string" || !library) throw new TypeError("A library name is required.");
+  if (!Array.isArray(recordings) || !recordings.length) throw new TypeError("A processing job needs at least one recording.");
+  if (!backend || typeof backend !== "object" || !backend.id || !backend.url) {
+    throw new TypeError("A processing backend snapshot with an ID and URL is required.");
+  }
+
+  const inputs = recordings.map((recording) => snapshotRecording(recording, library));
+  const ids = inputs.map((recording) => recording.item_id);
+  if (new Set(ids).size !== ids.length) throw new Error("A job cannot contain the same recording ID twice.");
+
+  return {
+    id,
+    library,
+    recordingIds: Object.freeze([...ids]),
+    inputs: Object.freeze(inputs),
+    backend: freezeCopy(backend),
+    settings: freezeCopy(settings || {}),
+    abortController: new AbortController(),
+    status: "queued",
+    currentRecordingId: null,
+    progress: new Map(),
+    createdAt: Date.now(),
+  };
+}
+
+export class ProcessingJobRegistry {
+  #jobs = new Map();
+
+  add(job) {
+    if (this.#jobs.has(job.id)) throw new Error(`Processing job ${job.id} already exists.`);
+    this.#jobs.set(job.id, job);
+    return job;
+  }
+
+  get(id) {
+    return this.#jobs.get(id);
+  }
+
+  list() {
+    return [...this.#jobs.values()];
+  }
+
+  cancel(id, reason = "Stopped by user") {
+    const job = this.#jobs.get(id);
+    if (!job || job.abortController.signal.aborted) return false;
+    job.abortController.abort(reason);
+    job.status = "stopping";
+    return true;
+  }
+
+  remove(id) {
+    return this.#jobs.delete(id);
+  }
+}
