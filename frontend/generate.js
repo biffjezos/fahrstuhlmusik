@@ -264,7 +264,6 @@ async function follow(id) {
       if (continuous && segments.length > KEPT_SEGMENTS) segments.shift();
       buttons();
       if (fetched % SAVE_EVERY === 0 && localStorage.getItem("keptSong") !== id) keepSoFar();
-      await play(blob);
     }
     const load = report.state === "running" ? await gpuTiles("generate", report.backend === "cuda" ? [report.card] : []) : [];
     if (id !== job) return;
@@ -365,7 +364,6 @@ async function generateHere(model, seconds, temperature) {
     const backend = backendOf("generate");
     const seed = Number($("generateSeed").value.trim() || crypto.getRandomValues(new Uint32Array(1))[0]);
     songName = `${name}-${seed}`;
-    let playing = Promise.resolve();
     let report = { state: "running", seed, frames: 0, seconds: 0 };
     showReport(report);
     stopHere = browserSong(bytes, { trainer: "transformer", backend, seconds, temperature, seed }, (wav, made) => {
@@ -375,7 +373,6 @@ async function generateHere(model, seconds, temperature) {
       status("transformerGenerateStatus", `Generating here… ${duration(report.seconds)} ready. Seed ${seed}.`);
       buttons();
       if (segments.length % SAVE_EVERY === 0) keepSoFar();
-      playing = playing.then(() => play(wav)).catch((error) => status("transformerGenerateStatus", `Could not play: ${error.message}`, true));
     }, (error, stopped) => {
       stopHere = null;
       showReport({ ...report, state: error ? "failed" : stopped ? "cancelled" : "completed" });
