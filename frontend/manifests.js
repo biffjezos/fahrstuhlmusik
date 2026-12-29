@@ -113,14 +113,14 @@ async function showServers() {
     const id = `manifestsOn-${server.id}`;
     const line = element("div", { id, className: "inline-status", role: "status", textContent: "Asking the server…" });
     const found = element("div", { className: "model-list" });
-    const node = element("details", { className: "panel mt-3 server-collection-card" }, [
-      element("summary", { className: "panel-kicker", textContent: `ON ${nameOf(server).toUpperCase()}` }),
+    const node = element("div", { className: "panel mt-3" }, [
+      element("div", { className: "panel-kicker", textContent: `ON ${nameOf(server).toUpperCase()}` }),
       line,
       found,
     ]);
     return { server, id, node, found };
   });
-  $("serverManifests").replaceChildren(...(panels.length ? panels.map((panel) => panel.node) : [element("details", { className: "panel server-collection-card" }, [element("summary", { className: "panel-kicker", textContent: "ON THE SERVER(S)" }), emptyState("Connect a server to see its manifests here.")])]));
+  $("serverManifests").replaceChildren(...(panels.length ? panels.map((panel) => panel.node) : [emptyState("Connect a server to see its manifests here.")]));
   await Promise.all(panels.map(async ({ server, id, found }) => {
     const tell = (message, bad) => status(id, message, bad);
     const dataset = (entry) => `/datasets/${encodeURIComponent(entry.dataset_id)}`;
