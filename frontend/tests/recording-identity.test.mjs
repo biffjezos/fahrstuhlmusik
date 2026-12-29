@@ -147,3 +147,17 @@ test("each processing job owns independent upload resume and drop state", () => 
   assert.equal(b.uploadState.resume, null);
   assert.equal(b.uploadState.halted, false);
 });
+
+
+test("each processing job starts with an independent read lifecycle", () => {
+  const make = (id, library) => createProcessingJob({
+    id, library, recordings: [{ item_id: id }],
+    backend: backend("server", "https://server.example"),
+  });
+  const a = make("read-a", "A");
+  const b = make("read-b", "B");
+
+  assert.notEqual(a.reading, b.reading);
+  assert.equal(typeof a.reading.then, "function");
+  assert.equal(typeof b.reading.then, "function");
+});
