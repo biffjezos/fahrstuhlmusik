@@ -19,11 +19,6 @@ const views = [...document.querySelectorAll("[data-view]")];
 
 function showView() {
   let name = location.hash.slice(1);
-  // Keep old bookmarks working while using the Libraries route going forward.
-  if (name === "models") {
-    name = "libraries";
-    history.replaceState(null, "", "#libraries");
-  }
   // The recordings are one of the libraries.
   if (name === "recordings") {
     showLibrary(name);
