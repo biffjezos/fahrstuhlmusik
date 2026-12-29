@@ -85,7 +85,7 @@ function enhancePanel(panel) {
   toggle.className = "panel-collapse-toggle";
   toggle.setAttribute("aria-label", "Collapse card");
   toggle.setAttribute("aria-expanded", "true");
-  toggle.textContent = "⌄";
+  toggle.innerHTML = '<i class="bi bi-chevron-down" aria-hidden="true"></i>';
   const body = document.createElement("div");
   body.className = "panel-body";
   for (const child of [...panel.children]) {
@@ -97,7 +97,7 @@ function enhancePanel(panel) {
   toggle.addEventListener("click", () => {
     const collapsed = !body.hidden;
     body.hidden = collapsed;
-    toggle.textContent = collapsed ? "›" : "⌄";
+    toggle.innerHTML = collapsed ? '<i class="bi bi-chevron-right" aria-hidden="true"></i>' : '<i class="bi bi-chevron-down" aria-hidden="true"></i>';
     toggle.setAttribute("aria-expanded", String(!collapsed));
     toggle.setAttribute("aria-label", collapsed ? "Expand card" : "Collapse card");
     panel.classList.toggle("is-collapsed", collapsed);

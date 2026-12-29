@@ -7,6 +7,7 @@
 <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=dev">
 <title>Fahrstuhlmusik — Music generation</title>
 <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css" rel="stylesheet" crossorigin="anonymous">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css" rel="stylesheet" crossorigin="anonymous">
 <link href="./styles.css?v=dev" rel="stylesheet">
 </head>
 <body>
@@ -97,12 +98,10 @@
 <div><label class="field-label" for="generateTemperature">Temperature</label><input type="number" id="generateTemperature" class="form-control dark-input" step="any" required></div>
 <div data-trainer="transformer"><label class="field-label" for="generateSeed">Seed (optional)</label><input type="number" id="generateSeed" class="form-control dark-input" min="0" data-save></div>
 </div>
-<div id="localModel" hidden><div class="button-row"><button id="chooseModelFile" class="btn-outline-custom" type="button">Use a model file on this computer</button></div><input type="file" id="generateModelFile" accept=".safetensors" aria-label="Model file to use" hidden></div>
 <label class="check-line" data-trainer="transformer"><input id="generateContinuous" type="checkbox" data-save> Continuous (until you stop it)</label>
 <div class="button-row">
 <button id="generate" class="btn-primary-custom" type="button">Generate ↗</button>
 <button id="generateStop" class="btn-danger-quiet" type="button" disabled>Stop</button>
-<button id="generatePlay" class="btn-outline-custom" type="button" disabled>Play</button>
 <button id="generateSave" class="btn-outline-custom" type="button" disabled>Save audio</button>
 </div>
 <div class="inline-status" data-cardhint="generate"></div>
@@ -146,7 +145,7 @@
 </details>
 </div>
 </div>
-<div class="button-row"><button id="newModel" class="btn-primary-custom" type="button">New model</button><button id="loadModel" class="btn-outline-custom" type="button">Load from file</button></div>
+<div class="button-row"><button id="newModel" class="btn-primary-custom" type="button">New model</button><button id="loadModel" class="btn-primary-custom" type="button">Load from file</button></div>
 <input type="file" id="libraryModelFile" accept=".safetensors" aria-label="Model file to load" hidden>
 <div id="newModelStatus" class="inline-status" role="status"></div>
 </div>
@@ -170,7 +169,7 @@
 <div data-library="recordings">
 <div class="panel library-actions-card">
 <div class="panel-kicker">LIBRARY ACTIONS</div>
-<div class="button-row"><button id="newLibrary" class="btn-outline-custom" type="button">New library</button><button id="loadLibrary" class="btn-outline-custom" type="button">Load from file</button></div>
+<div class="button-row"><button id="newLibrary" class="btn-primary-custom" type="button">New library</button><button id="loadLibrary" class="btn-primary-custom" type="button">Load from file</button></div>
 <input type="file" id="loadLibraryFile" accept=".hmlib" aria-label="Library file to load" hidden>
 <div id="recordingLibraryStatus" class="inline-status" role="status"></div>
 </div>
@@ -191,7 +190,7 @@
 <div id="datasetAdapter" class="inline-status" hidden></div>
 </fieldset>
 
-<div class="recording-process-actions"><div class="button-row"><button id="addAudioFiles" class="btn-outline-custom" type="button">Add audio or video file</button><button id="processRecordings" class="btn-primary-custom" type="button">Process</button><button id="stopProcessing" class="btn-danger-quiet" type="button" hidden>Stop</button></div></div>
+<div class="recording-process-actions"><div class="button-row"><button id="addAudioFiles" class="btn-primary-custom" type="button">Add audio or video file</button><button id="processRecordings" class="btn-primary-custom" type="button">Process</button><button id="stopProcessing" class="btn-danger-quiet" type="button" hidden>Stop</button></div></div>
 <input id="datasetAudioFiles" hidden aria-label="Audio or video files to add" type="file" accept=".mp3,.aac,.m4a,.wav,.flac,.ogg,.mp4,.m4v,.mp4v,audio/*,video/mp4,video/x-m4v" multiple>
 
 <div id="datasetStatus" class="inline-status" role="status">No recordings yet.</div>
@@ -213,7 +212,7 @@
 <div data-library="manifests">
 <div class="panel library-actions-card">
 <div class="panel-kicker">MANIFEST ACTIONS</div>
-<div class="button-row"><button id="newManifest" class="btn-primary-custom" type="button">New Manifest</button><button id="loadManifest" class="btn-outline-custom" type="button">Load from file</button></div>
+<div class="button-row"><button id="newManifest" class="btn-primary-custom" type="button">New Manifest</button><button id="loadManifest" class="btn-primary-custom" type="button">Load from file</button></div>
 <input type="file" id="loadManifestFile" accept=".json,application/json" aria-label="Manifest file to load" hidden>
 <div id="manifestStatus" class="inline-status" role="status"></div>
 </div>
@@ -222,7 +221,7 @@
 <div id="localManifests" class="model-list"></div>
 <div id="manifestEdit" hidden>
 <div id="manifestFields" class="manifest-fields"></div>
-<div class="button-row"><button id="saveManifest" class="btn-primary-custom" type="button">Save changes</button><button id="closeManifest" class="btn-quiet" type="button">Close</button></div>
+<div class="button-row"><button id="saveManifest" class="btn-outline-custom" type="button">Save changes</button><button id="closeManifest" class="btn-quiet" type="button">Close</button></div>
 </div>
 </div>
 <div class="panel manifest-create-card">
@@ -246,7 +245,7 @@
 <div data-library="music">
 <div class="panel">
 <div class="panel-kicker">MUSIC ACTIONS</div>
-<div class="button-row"><a class="btn-primary-custom" href="#generate">New music ↗</a><button id="loadSong" class="btn-outline-custom" type="button">Load from file</button></div>
+<div class="button-row"><a class="btn-primary-custom" href="#generate">New music ↗</a><button id="loadSong" class="btn-primary-custom" type="button">Load from file</button></div>
 <input type="file" id="loadSongFile" accept="audio/*" aria-label="Audio file to load" hidden>
 <div id="musicStatus" class="inline-status" role="status"></div>
 <audio id="musicPlayer" class="audio-player" controls hidden></audio>
@@ -262,10 +261,11 @@
 <section data-view="settings" data-title="Settings" class="section-block">
 
 
+<div id="settingsContextSwitch" class="button-row settings-context-switch" role="group" aria-label="Settings contexts"></div>
 <div id="trainerSettings"></div>
 <div class="settings-actions" data-trainer="spectral"><button id="resetSettings" class="btn-outline-custom" type="button">Restore defaults</button></div>
 <div id="settingsStatus" class="inline-status" role="status"></div>
-<div class="settings-card"><h3>Published models</h3>
+<div class="settings-card" id="publishedModelsSettings" data-settings-context="published-models"><h3>Published models</h3>
 <div><label class="field-label" for="modelLibraryUrl">Library index URL (index.json)</label><input id="modelLibraryUrl" class="form-control dark-input" type="text" placeholder="https://…/index.json"></div>
 </div>
 </section>
