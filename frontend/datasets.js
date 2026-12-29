@@ -85,7 +85,7 @@ const halt = { stopped: () => halted, dropped: (id) => dropped.has(id) };
 const loaded = init();
 // The person stopped the work: nothing goes on until they ask for it.
 let stop = new AbortController();
-const stopped = () => new Error("Stopped. What is done is kept.");
+const stopped = () => new Error("Paused. Completed work is kept; press Process to continue.");
 const checkStop = () => { if (stop.signal.aborted) throw stopped(); };
 // A run the person started, from the first decode to the last upload.
 let runAsked = false;
@@ -260,7 +260,7 @@ async function openLibrary(name) {
   await restored;
   await reading;
   if (name === library_) return;
-  if (atWork()) throw new Error("Wait until the recordings are done with, or press Stop.");
+  if (atWork()) throw new Error("Wait until the recordings are done with, or press Pause.");
   await persist();
   const all = [...items, ...shelved];
   if (!libraries.includes(name)) libraries.push(name);
@@ -344,6 +344,8 @@ function showControls() {
   $("processPlace").disabled = busy;
   $("newLibrary").disabled = busy;
   showLibraries();
+  $("stopProcessing").textContent = "Pause";
+  $("stopProcessing").className = "btn-outline-custom";
   $("stopProcessing").hidden = !busy;
   $("stopProcessing").disabled = stop.signal.aborted;
 }
