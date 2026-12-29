@@ -142,15 +142,16 @@ function show(current, load = []) {
   if (state === "failed" && before && before !== "failed") {
     emit("serverfailure", { server: chosenServer("train")?.id, error: Object.assign(new Error(current.error || "The training job failed."), { status: 500 }) });
   }
-  showButtons(current?.checkpoint_step);
   if (!current) {
     latest = null;
+    showButtons();
     $("transformerJobMetrics").replaceChildren();
     $("lossChart").replaceChildren();
     return;
   }
   // The final status holds less than the running ones.
   latest = latest?.job_id === current.job_id ? { ...latest, ...current } : current;
+  showButtons(current?.checkpoint_step);
   metrics(latest, load);
   lossChart($("lossChart"), history(latest));
   report(`Training ${job().modelId}: ${state}${detail(current)}`, state === "failed");
