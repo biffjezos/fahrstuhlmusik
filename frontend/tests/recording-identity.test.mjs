@@ -128,3 +128,22 @@ test("restored active jobs are marked interrupted, not running", () => {
   assert.equal(restored.currentRecordingId, null);
   assert.equal(restored.progress.get("track-1").done, 2);
 });
+
+
+test("each processing job owns independent upload resume and drop state", () => {
+  const make = (id, library) => createProcessingJob({
+    id, library, recordings: [{ item_id: "same-id" }],
+    backend: backend("server", "https://server.example"),
+  });
+  const a = make("upload-a", "A");
+  const b = make("upload-b", "B");
+
+  a.uploadState.dropped.add("same-id");
+  a.uploadState.resume = { sha256: "abc", upload_id: "session-a" };
+  a.uploadState.halted = true;
+
+  assert.equal(a.uploadState.dropped.has("same-id"), true);
+  assert.equal(b.uploadState.dropped.has("same-id"), false);
+  assert.equal(b.uploadState.resume, null);
+  assert.equal(b.uploadState.halted, false);
+});
