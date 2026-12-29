@@ -178,7 +178,7 @@
 <div id="recordingLibraries" class="model-list"></div>
 
 </div>
-<div class="panel mt-3">
+<div class="panel">
 <div class="panel-kicker" id="shownLibrary">LIBRARY</div>
 <div class="job-metrics" id="libraryRecordings"></div>
 <fieldset id="processPlace" class="plain">
@@ -188,9 +188,9 @@
 <select id="processDecode" class="form-select dark-input"><option value="">Select</option><option value="browser">In this browser: a server gets only the audio or the result</option><option value="server">On that server: uploads your original files (of a video only its audio track)</option></select>
 </fieldset>
 
-<div class="recording-process-actions"><div class="button-row"><button id="addAudioFiles" class="btn-outline-custom" type="button">Add audio or video file</button></div></div>
+<div class="recording-process-actions"><div class="button-row"><button id="addAudioFiles" class="btn-outline-custom" type="button">Add audio or video file</button><button id="processRecordings" class="btn-primary-custom" type="button">Process</button><button id="stopProcessing" class="btn-danger-quiet" type="button" hidden>Stop</button></div></div>
 <input id="datasetAudioFiles" hidden aria-label="Audio or video files to add" type="file" accept=".mp3,.aac,.m4a,.wav,.flac,.ogg,.mp4,.m4v,.mp4v,audio/*,video/mp4,video/x-m4v" multiple>
-<div class="button-row"><button id="processRecordings" class="btn-primary-custom" type="button">Process</button><button id="stopProcessing" class="btn-danger-quiet" type="button" hidden>Stop</button></div>
+
 <div id="datasetStatus" class="inline-status" role="status">No recordings yet.</div>
 <div id="datasetFileList" class="file-list" aria-live="polite"></div>
 <label class="check-line"><input id="datasetRightsConfirmed" type="checkbox"> I have the rights or permission to train on these recordings.</label>
