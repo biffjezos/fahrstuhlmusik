@@ -341,13 +341,13 @@ function showControls() {
 // The upload may be running in the service worker.
 function stopUpload() {
   halted = true;
-  navigator.serviceWorker?.controller?.postMessage({ type: "STOP" });
+  navigator.serviceWorker?.controller?.postMessage({ type: "STOP", jobId: activeJob?.id });
 }
 
 // A removed recording is left out of an upload that runs.
 function dropUpload(id) {
   dropped.add(id);
-  navigator.serviceWorker?.controller?.postMessage({ type: "DROP", id });
+  navigator.serviceWorker?.controller?.postMessage({ type: "DROP", jobId: activeJob?.id, id });
 }
 
 function stopWork() {
@@ -941,7 +941,7 @@ function inWorker(active, job, tell) {
       if (error) reject(new Error(error));
       else resolve();
     };
-    const start = () => post({ type: "UPLOAD", job }, (event) => {
+    const start = () => post({ type: "UPLOAD", jobId: job.jobId, job }, (event) => {
       if (event.done) end();
       else if (event.error) end(event.error);
       else {
@@ -950,7 +950,7 @@ function inWorker(active, job, tell) {
       }
     });
     start();
-    watch = setInterval(() => post({ type: "ALIVE" }, ({ running }) => {
+    watch = setInterval(() => post({ type: "ALIVE", jobId: job.jobId }, ({ running }) => {
       if (!running) start();
     }), 15000);
   });
@@ -960,7 +960,7 @@ function inWorker(active, job, tell) {
 // service worker, which goes on when the page is left, or to the upload run here.
 async function sendRecordings(recordings, from) {
   const { base, token, id: server } = connection("process");
-  const job = { backend: base, token, recordings, resume: resume?.base === base ? resume : null };
+  const job = { jobId: activeJob?.id || crypto.randomUUID(), backend: base, token, recordings, resume: resume?.base === base ? resume : null };
   const events = [];
   const heard = (event) => events.push(uploadEvent(event, from, base));
   const active = await worker && (await navigator.serviceWorker.ready).active;
