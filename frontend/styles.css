@@ -110,7 +110,7 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 #serverRecordings .model-list,
 #serverManifests .model-list{max-height:360px;overflow-y:auto;padding-right:10px;scrollbar-gutter:stable}
 .server-cards{display:grid;gap:var(--page-content-gap);margin-top:var(--page-content-gap)}
-.server-entry{margin:0;padding:22px}
+.server-entry,.new-card{margin:0;padding:22px}
 .server-entry .panel-heading-row{margin-bottom:16px}
 .server-entry .gpu-check{margin-top:14px}
 #serverListEmpty{padding:16px 20px;margin:0 0 16px}
@@ -130,7 +130,7 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
   .model-list{max-height:320px}
   .recording-process-actions{align-items:stretch}
   .recording-process-actions .button-row:last-child{margin-left:0}
-  .server-entry{padding:17px}
+  .server-entry,.new-card{padding:17px}
 }
 
 /* Equal-height recording collections and file queues */

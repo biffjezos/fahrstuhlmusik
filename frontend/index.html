@@ -133,7 +133,7 @@
 <section data-view="models" data-title="Libraries" class="section-block">
 <div class="button-row library-switch" role="group" aria-label="Library contexts"><button type="button" class="btn-outline-custom library-context-button" data-show-library="models" title="Models" aria-label="Models"><i class="bi bi-cpu" aria-hidden="true"></i><span class="context-label">Models</span></button><button type="button" class="btn-outline-custom library-context-button" data-show-library="recordings" title="Recordings" aria-label="Recordings"><i class="bi bi-music-note-list" aria-hidden="true"></i><span class="context-label">Recordings</span></button><button type="button" class="btn-outline-custom library-context-button" data-show-library="manifests" title="Training Manifests" aria-label="Training Manifests"><i class="bi bi-file-earmark-text" aria-hidden="true"></i><span class="context-label">Training Manifests</span></button><button type="button" class="btn-outline-custom library-context-button" data-show-library="music" title="Generated Music" aria-label="Generated Music"><i class="bi bi-music-note-beamed" aria-hidden="true"></i><span class="context-label">Generated Music</span></button><button type="button" class="btn-outline-custom library-context-button" data-show-library="servers" title="Servers" aria-label="Servers"><i class="bi bi-hdd-network" aria-hidden="true"></i><span class="context-label">Servers</span></button></div>
 <div data-library="models">
-<div class="panel">
+<div class="panel new-card">
 <div class="panel-kicker">NEW MODEL</div>
 <div id="newModelSettings" hidden>
 <label class="field-label" for="trainerChoice">Model type</label><select id="trainerChoice" class="trainer-choice form-select dark-input"></select>
@@ -178,7 +178,7 @@
 </div>
 </div>
 <div data-library="recordings">
-<div class="panel library-actions-card">
+<div class="panel library-actions-card new-card">
 <div class="panel-kicker">NEW LIBRARY</div>
 <div class="button-row"><button id="newLibrary" class="btn-primary-custom" type="button">New Library</button><button id="loadLibrary" class="btn-primary-custom" type="button">Load from file</button></div>
 <div id="newLibraryForm" class="inline-form" hidden><label class="field-label" for="newLibraryName">Library name</label><input id="newLibraryName" type="text" class="form-control dark-input" maxlength="95"><div class="button-row"><button id="createLibrary" class="btn-primary-custom" type="button">Create</button><button id="cancelNewLibrary" class="btn-outline-custom" type="button">Cancel</button></div></div>
@@ -222,7 +222,7 @@
 </div>
 </div>
 <div data-library="manifests">
-<div class="panel library-actions-card">
+<div class="panel library-actions-card new-card">
 <div class="panel-kicker">NEW MANIFEST</div>
 <div class="button-row"><button id="newManifest" class="btn-primary-custom" type="button">New</button><button id="loadManifest" class="btn-primary-custom" type="button">Load from file</button></div>
 <input type="file" id="loadManifestFile" accept=".json,application/json" aria-label="Manifest file to load" hidden>
@@ -237,7 +237,7 @@
 </div>
 </div>
 <div id="serverManifests"></div>
-<div class="panel manifest-create-card" id="manifestCreateForm" hidden>
+<div class="panel manifest-create-card new-card" id="manifestCreateForm" hidden>
 <div class="panel-kicker">NEW MANIFEST</div>
 <label class="field-label" for="manifestName">Name</label><input type="text" id="manifestName" class="form-control dark-input" maxlength="95">
 <fieldset class="plain"><legend class="field-label">Recording libraries</legend><div id="manifestSources"></div></fieldset>
@@ -256,7 +256,7 @@
 <div id="serverList" class="server-cards" aria-live="polite"></div>
 </div>
 <div data-library="music">
-<div class="panel">
+<div class="panel new-card">
 <div class="panel-kicker">NEW MUSIC</div>
 <div class="button-row"><a class="btn-primary-custom" href="#generate">New music ↗</a></div>
 <div id="musicStatus" class="inline-status" role="status"></div>
