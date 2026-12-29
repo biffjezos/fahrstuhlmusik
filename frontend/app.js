@@ -112,6 +112,7 @@ function showActiveBackends() {
   $("dashboardGenerationBackend").textContent = activeBackend("generate");
 }
 on("placeschanged", showActiveBackends);
+on("cardschanged", showActiveBackends);
 on("serverschanged", showActiveBackends);
 on("trainerchange", showActiveBackends);
 on("herechanged", showActiveBackends);
