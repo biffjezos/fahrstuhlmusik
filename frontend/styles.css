@@ -72,7 +72,8 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 .section-block>[data-library]> .panel,
 .section-block>[data-library]>#serverRecordings>.panel,
 #serverRecordings>.panel,
-#serverManifests>.panel
+#serverManifests>.panel,
+#trainerSettings>.panel,
 [data-library]> .panel+.panel,
 #serverRecordings>.panel+.panel,
 #serverManifests>.panel+.panel{margin-top:var(--page-content-gap)}
