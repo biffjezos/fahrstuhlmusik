@@ -28,7 +28,6 @@ const HEADER_BYTES = 44;
 // A continuous song is fetched this many seconds ahead of what plays, and
 // "Save audio" holds its last hour (a segment is 0.99 s); a fixed length is
 // held whole.
-const LEAD_SECONDS = 30;
 const KEPT_SEGMENTS = 3637;
 
 const trainer = () => window.Trainers.selected().id;
@@ -37,8 +36,6 @@ let job = null;
 let segments = [];
 let fetched = 0;
 let continuous = false;
-let audio = null;
-let playAt = 0;
 let timer = null;
 let running = false;
 let spectralAudio = null;
@@ -166,16 +163,6 @@ on("viewshown", (view) => {
   if (view === "generate") loadModels();
 });
 
-async function play(blob) {
-  const buffer = await audio.decodeAudioData(await blob.arrayBuffer());
-  const source = audio.createBufferSource();
-  source.buffer = buffer;
-  source.connect(audio.destination);
-  playAt = Math.max(playAt, audio.currentTime + 0.1);
-  source.start(playAt);
-  playAt += buffer.duration;
-}
-
 // Music goes into the library by itself, a long song also while it is made, so
 // that a reload does not lose it. One save after the other, so that a part
 // never replaces the whole.
@@ -240,23 +227,13 @@ async function newSong() {
   running = true;
   buttons();
   $("transformerGenerateMetrics").replaceChildren();
-  const previousAudio = audio;
-  newAudio();
-  await previousAudio?.close();
-}
-
-// Segments play as they arrive; the Generate click starts the audio context.
-function newAudio() {
-  audio = new AudioContext({ sampleRate: 48000 });
-  playAt = 0;
 }
 
 async function follow(id) {
   if (id !== job) return;
   try {
     const report = await api(`/models/transformer/generation-jobs/${id}`);
-    const due = () => !continuous || report.state !== "running" || playAt - audio.currentTime < LEAD_SECONDS;
-    while (fetched < report.segments && id === job && due()) {
+    while (fetched < report.segments && id === job) {
       const blob = await blobRequest(`/models/transformer/generation-jobs/${id}/segments/${fetched}`, { server: "generate" });
       if (id !== job) return;
       fetched += 1;
@@ -264,7 +241,6 @@ async function follow(id) {
       if (continuous && segments.length > KEPT_SEGMENTS) segments.shift();
       buttons();
       if (fetched % SAVE_EVERY === 0 && localStorage.getItem("keptSong") !== id) keepSoFar();
-      await play(blob);
     }
     const load = report.state === "running" ? await gpuTiles("generate", report.backend === "cuda" ? [report.card] : []) : [];
     if (id !== job) return;
@@ -365,7 +341,6 @@ async function generateHere(model, seconds, temperature) {
     const backend = backendOf("generate");
     const seed = Number($("generateSeed").value.trim() || crypto.getRandomValues(new Uint32Array(1))[0]);
     songName = `${name}-${seed}`;
-    let playing = Promise.resolve();
     let report = { state: "running", seed, frames: 0, seconds: 0 };
     showReport(report);
     stopHere = browserSong(bytes, { trainer: "transformer", backend, seconds, temperature, seed }, (wav, made) => {
@@ -375,7 +350,6 @@ async function generateHere(model, seconds, temperature) {
       status("transformerGenerateStatus", `Generating here… ${duration(report.seconds)} ready. Seed ${seed}.`);
       buttons();
       if (segments.length % SAVE_EVERY === 0) keepSoFar();
-      playing = playing.then(() => play(wav)).catch((error) => status("transformerGenerateStatus", `Could not play: ${error.message}`, true));
     }, (error, stopped) => {
       stopHere = null;
       showReport({ ...report, state: error ? "failed" : stopped ? "cancelled" : "completed" });
