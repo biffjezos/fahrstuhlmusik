@@ -109,7 +109,7 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 #processPlace .form-grid{margin-bottom:10px}
 #serverRecordings .model-list,
 #serverManifests .model-list{max-height:360px;overflow-y:auto;padding-right:10px;scrollbar-gutter:stable}
-.server-cards{display:grid;gap:16px}
+.server-cards{display:grid;gap:var(--page-content-gap);margin-top:var(--page-content-gap)}
 .server-entry{margin:0;padding:22px}
 .server-entry .panel-heading-row{margin-bottom:16px}
 .server-entry .gpu-check{margin-top:14px}
@@ -226,7 +226,7 @@ button:disabled,.btn-primary-custom:disabled,.btn-outline-custom:disabled,.btn-q
 
 /* Shared collection empty state: one component, one visual treatment. */
 .empty-state{padding:10px 0;color:var(--muted);font-size:11px;line-height:1.6}
-.server-empty-card{margin:0 0 var(--page-content-gap);padding:20px}
+.server-empty-card{margin:var(--page-content-gap) 0 0;padding:20px}
 .server-empty-card .panel-kicker{margin-bottom:14px}
 .empty-state+.empty-state{margin-top:8px}
 
