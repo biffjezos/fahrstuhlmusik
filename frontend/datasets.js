@@ -179,8 +179,8 @@ const stored = async (key) => (await transact("readonly", (store) => [store.get(
 async function restore() {
   const [shelf, recordings, savedJobs] = await transact("readonly", (store) => [
     store.get("shelf"),
-    store.getAll(IDBKeyRange.bound("item:", "item:\\uffff")),
-    store.getAll(IDBKeyRange.bound("job:", "job:\\uffff")),
+    store.getAll(IDBKeyRange.bound("item:", "item:\uffff")),
+    store.getAll(IDBKeyRange.bound("job:", "job:\uffff")),
   ]);
   recoveredJobs = savedJobs.map(restorePersistedJob);
   const all = recordings.sort((a, b) => a.added - b.added).map((item) => ({ ...item, state: "ADDED" }));
