@@ -390,7 +390,12 @@ async function working(work) {
 
 // A removed recording is not worked on or sent again.
 function removeItem(id) {
-  dropUpload(id);
+  const removed = items.find((item) => item.item_id === id);
+  for (const job of processingJobs.list()) {
+    if (job.library !== libraryOf(removed || { item_id: id }) || !job.recordingIds.includes(id)) continue;
+    dropUpload(id, job);
+    if (job.current?.id === id) job.current.abort.abort();
+  }
   if (current?.id === id) current.abort.abort();
   const gone = items.filter((item) => item.item_id === id);
   items = items.filter((item) => item.item_id !== id);
@@ -426,17 +431,20 @@ function showProgress(row, id) {
 }
 
 // Say what is being done with a recording; `done` of `total` where it is known.
-function track(item, text, done, total) {
-  const value = text ? { text, done, total } : null;
-  if (value) progress.set(item.item_id, value);
-  else progress.delete(item.item_id);
-  if (activeJob && activeJob.library === libraryOf(item) && activeJob.recordingIds.includes(item.item_id)) {
-    if (value) activeJob.progress.set(item.item_id, { ...value, updatedAt: Date.now() });
-    else activeJob.progress.delete(item.item_id);
-    activeJob.currentRecordingId = value ? item.item_id : null;
+function track(item, text, done, total, job = null) {
+  const value = text ? { text, done, total, updatedAt: Date.now() } : null;
+  if (job && job.library === libraryOf(item) && job.recordingIds.includes(item.item_id)) {
+    if (value) job.progress.set(item.item_id, value);
+    else job.progress.delete(item.item_id);
+    job.currentRecordingId = value ? item.item_id : null;
   }
-  const row = rows.get(item.item_id);
-  if (row) showProgress(row, item.item_id);
+  // The page cache is presentation-only; another library's job cannot overwrite it.
+  if (libraryOf(item) === library_) {
+    if (value) progress.set(item.item_id, value);
+    else progress.delete(item.item_id);
+    const row = rows.get(item.item_id);
+    if (row) showProgress(row, item.item_id);
+  }
 }
 
 // The names a person knows a recording by.
@@ -617,7 +625,7 @@ async function read(job) {
     for (const [index, item] of pending.entries()) {
       if (stop.signal.aborted || job.abortController.signal.aborted) break;
       if (!items.includes(item)) continue;
-      current = { id: item.item_id, abort: new AbortController() };
+      job.current = current = { id: item.item_id, abort: new AbortController(), jobId: job.id };
       const name = `${index + 1} of ${pending.length}: ${item.original_filename}`;
       try {
         let sent = false;
@@ -627,7 +635,7 @@ async function read(job) {
         if (backend === "original") {
           readingNow = `Processing ${name} · extracting audio from ${formatOf(item) || "the file"}…`;
           report(readingNow);
-          track(item, "Extracting audio…");
+          track(item, "Extracting audio…", undefined, undefined, job);
           const found = await sendable(item.sourceFile);
           // Removed or stopped meanwhile: nothing more is done with it.
           if (!items.includes(item) || stop.signal.aborted || job.abortController.signal.aborted) continue;
@@ -639,7 +647,7 @@ async function read(job) {
           }
           sent = !!found;
         }
-        const { payload, sha256, facts } = sent ? {} : await decode(context, item, name);
+        const { payload, sha256, facts } = sent ? {} : await decode(context, item, name, job);
         // Removed or stopped while it was decoded: nothing more is done with it.
         if (!items.includes(item) || stop.signal.aborted || job.abortController.signal.aborted) continue;
         if (sent) {
@@ -663,7 +671,7 @@ async function read(job) {
         if (error.server) throw error;
         await fail(item, error.message || "no reason given");
       } finally {
-        track(item);
+        track(item, undefined, undefined, undefined, job);
         if (item.state === "READING" || item.state === "UPLOADING") item.state = "ADDED";
       }
       // Kept at once: a later run goes on with the ones still to do.
@@ -673,8 +681,10 @@ async function read(job) {
     if (!inBrowser(backend) && !stop.signal.aborted && !job.abortController.signal.aborted) await processOnServer(pending, backend, fft, job);
   } finally {
     tokenizer?.close();
-    current = null;
-    readingNow = "";
+    job.current = null;
+    job.readingNow = "";
+    if (current?.jobId === job.id) current = null;
+    if (library_ === job.library) readingNow = "";
     await context.close();
     renderFiles();
   }
@@ -697,7 +707,7 @@ async function processOnServer(pending, backend, fft, job) {
   const settle = async (item, state) => {
     if (state.state === "done") {
       report(`Downloading the ${fft ? "frames" : "tokens"} of ${item.original_filename}…`);
-      track(item, `Downloading the ${fft ? "frames" : "tokens"}…`);
+      track(item, `Downloading the ${fft ? "frames" : "tokens"}…`, undefined, undefined, job);
       const path = fft ? `${url(item)}/data` : `${url(item)}/${version}`;
       // The body is read inside the retry: a download can drop halfway.
       const made = await retried(async () => (await request(path, { server: "process" })).blob());
@@ -717,7 +727,7 @@ async function processOnServer(pending, backend, fft, job) {
       open.set(item, state);
       return;
     }
-    track(item);
+    track(item, undefined, undefined, undefined, job);
     open.delete(item);
     renderFiles();
   };
@@ -769,12 +779,12 @@ async function fail(item, reason) {
 // The file's format by its name, as "MP3"; "" if the name says none.
 const formatOf = (item) => (item.original_filename.includes(".") ? item.original_filename.split(".").pop().toUpperCase() : "");
 
-async function decode(context, item, name) {
-  readingNow = `Processing ${name} · extracting audio from ${formatOf(item) || "the file"}…`;
-  report(readingNow);
+async function decode(context, item, name, job) {
+  job.readingNow = `Processing ${name} · extracting audio from ${formatOf(item) || "the file"}…`;
+  if (library_ === job.library) { readingNow = job.readingNow; report(job.readingNow); }
   item.state = "READING";
   renderFiles();
-  track(item, "Extracting audio…");
+  track(item, "Extracting audio…", undefined, undefined, job);
   const audio = await decodeRecording(context, item.sourceFile);
   item.note = audio.note;
   const frames = audio.planar.length / audio.channels;
@@ -887,7 +897,7 @@ async function processRecordings() {
     await deleteDiscarded();
     for (const item of items.filter((entry) => entry.error)) await forget(item);
     renderFiles();
-    const ended = await readPending(activeJob);
+    const ended = activeJob ? await readPending(activeJob) : null;
     await assignSplits();
     renderFiles();
     await persist();
@@ -922,14 +932,14 @@ async function uploadEvent(event, from, base, job) {
     const { id, done, total } = event.progress;
     const sending = [...items, ...shelved].find((entry) =>
       libraryOf(entry) === job.library && entry.item_id === id);
-    if (sending) track(sending, `Uploading ${formatBytes(done)} of ${formatBytes(total)}`, done, total);
+    if (sending) track(sending, `Uploading ${formatBytes(done)} of ${formatBytes(total)}`, done, total, job);
   }
   if (event.resume) {
     job.uploadState.resume = { base, ...event.resume };
     persist();
   }
   if (!item) return;
-  if (event.facts || event.failed) track(item);
+  if (event.facts || event.failed) track(item, undefined, undefined, undefined, job);
   if (event.facts) {
     item.sent = { base, from, ...declared(event.facts) };
     item.state = "ADDED";
