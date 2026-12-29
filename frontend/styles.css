@@ -155,3 +155,6 @@ button:disabled,.btn-primary-custom:disabled,.btn-outline-custom:disabled,.btn-q
 .settings-context-switch{margin:0 0 14px}
 .panel-collapse-toggle{font-size:15px}
 .panel-collapse-toggle .bi{display:block;font-size:14px;line-height:1}
+
+.library-switch [aria-pressed=false],.settings-context-switch button:not([aria-pressed=true]){border-color:#50564b;color:#9a9f94}
+.library-switch [aria-pressed=false]:hover,.settings-context-switch button:not([aria-pressed=true]):hover{background:var(--accent);border-color:var(--accent);color:#171a12}
