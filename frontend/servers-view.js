@@ -12,15 +12,9 @@ const CONNECTED = { train: "connected", generate: "generationconnected" };
 // Each entry's row and the outcome of its last test.
 const rows = new Map();
 
-function showDashboard() {
-  const server = chosenServer("train");
-  const row = server && rows.get(server.id);
-}
-
 // The list or a choice changed.
 function changed() {
   $("serverListEmpty").hidden = list().length > 0;
-  showDashboard();
   emit("serverschanged");
 }
 
