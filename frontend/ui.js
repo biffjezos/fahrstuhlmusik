@@ -4,11 +4,16 @@ export const $ = (id) => document.getElementById(id);
 
 export function element(tag, properties = {}, children = []) {
   const node = Object.assign(document.createElement(tag), properties);
+  if (tag === "button" && properties.textContent) {
+    const label = properties.textContent.trim();
+    if (label === "Delete" || label === "Remove") node.className = "btn-delete-quiet";
+    else if (/^(Load|New |Add |Generate|Train$|Process$|Copy to |Send to )/i.test(label)) node.className = "btn-primary-custom";
+  }
   node.append(...children);
   return node;
 }
 
-export function button(text, onClick, className = "btn-quiet") {
+export function button(text, onClick, className = "btn-primary-custom") {
   const node = element("button", { type: "button", className, textContent: text });
   node.addEventListener("click", async () => {
     node.disabled = true;
