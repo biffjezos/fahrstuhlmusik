@@ -114,4 +114,27 @@ export function on(name, handler) {
   document.addEventListener(name, (event) => handler(event.detail));
 }
 
+// Surface every uncaught browser exception, failed resource load, and rejected promise
+// through the same notification UI used by explicit actions.
+function errorText(reason) {
+  if (reason instanceof Error) return reason.stack || `${reason.name}: ${reason.message}`;
+  if (typeof reason === "string") return reason;
+  try { return JSON.stringify(reason) ?? String(reason); }
+  catch { return String(reason); }
+}
+
+window.addEventListener("error", (event) => {
+  const target = event.target;
+  const message = event.error
+    ? errorText(event.error)
+    : event.message || (target && target !== window
+      ? `Failed to load ${target.src || target.href || target.tagName || "a page resource"}.`
+      : "Unexpected browser error.");
+  notify(message);
+}, true);
+
+window.addEventListener("unhandledrejection", (event) => {
+  notify(errorText(event.reason));
+});
+
 remember();
