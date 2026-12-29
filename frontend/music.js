@@ -138,17 +138,6 @@ async function showServers() {
   }));
 }
 
-$("loadSong").addEventListener("click", () => $("loadSongFile").click());
-$("loadSongFile").addEventListener("change", async (event) => {
-  const [file] = event.target.files;
-  event.target.value = "";
-  if (!file) return;
-  await attempt(say, async () => {
-    await keepSong(file.name, file);
-    say(`Loaded ${file.name}.`);
-  })();
-});
-
 function show() {
   if ($("serverSongs").closest("[data-view]").hidden) return;
   showLocal();
