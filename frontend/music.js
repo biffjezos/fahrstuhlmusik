@@ -1,7 +1,7 @@
 // Generated music: the songs kept in this browser and those on each server.
 import { blobRequest, connectedTo, request, save } from "./http.js?v=dev";
 import { list, nameOf } from "./servers.js?v=dev";
-import { $, button, element, on, status } from "./ui.js?v=dev";
+import { $, button, element, emptyState, on, status } from "./ui.js?v=dev";
 
 const DATABASE = "fahrstuhlmusik-songs";
 const STORE = "songs";
@@ -84,7 +84,7 @@ async function showLocal() {
       await showLocal();
     }), "btn-danger-quiet"),
   ])));
-  if (!songs.length) $("localSongs").replaceChildren(element("div", { className: "small-muted", textContent: "No music kept here yet." }));
+  if (!songs.length) $("localSongs").replaceChildren(emptyState("No music kept here yet."));
 }
 
 // Only the newest listing is shown.
@@ -103,7 +103,7 @@ async function showServers() {
     ]);
     return { server, id, node, found };
   });
-  $("serverSongs").replaceChildren(...panels.map((panel) => panel.node));
+  $("serverSongs").replaceChildren(...(panels.length ? panels.map((panel) => panel.node) : [emptyState("No connected server has music to show yet.")]));
   await Promise.all(panels.map(async ({ server, id, found }) => {
     const tell = (message, bad) => status(id, message, bad);
     const path = (name) => `/songs/${encodeURIComponent(name)}`;

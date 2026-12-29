@@ -3,7 +3,7 @@
 import { connectedTo, request, save } from "./http.js?v=dev";
 import { chosenServer, list, nameOf } from "./servers.js?v=dev";
 import { dropManifest, keepManifest, manifestOf, processedRecordings, savedManifests } from "./datasets.js?v=dev";
-import { $, button, element, on, status } from "./ui.js?v=dev";
+import { $, button, element, emptyState, on, status } from "./ui.js?v=dev";
 
 const say = (message, bad) => status("manifestStatus", message, bad);
 const TRAIN = "trainData";
@@ -99,7 +99,7 @@ function showLocal() {
       }, "btn-danger-quiet"),
     ],
   )));
-  if (!all.length) $("localManifests").replaceChildren(element("div", { className: "small-muted", textContent: "No manifest kept here yet." }));
+  if (!all.length) $("localManifests").replaceChildren(emptyState("No manifest kept here yet."));
 }
 
 const connected = () => list().filter((server) => connectedTo(server.id));
@@ -120,7 +120,7 @@ async function showServers() {
     ]);
     return { server, id, node, found };
   });
-  $("serverManifests").replaceChildren(...panels.map((panel) => panel.node));
+  $("serverManifests").replaceChildren(...(panels.length ? panels.map((panel) => panel.node) : [emptyState("Connect a server to see its manifests here.")]));
   await Promise.all(panels.map(async ({ server, id, found }) => {
     const tell = (message, bad) => status(id, message, bad);
     const dataset = (entry) => `/datasets/${encodeURIComponent(entry.dataset_id)}`;
@@ -155,6 +155,7 @@ async function showServers() {
           }), "btn-danger-quiet"),
         ],
       )));
+      if (!all.length) found.replaceChildren(emptyState("No manifests kept on this server yet."));
       tell(all.length ? `${all.length} manifest(s).` : "No manifests on this server.");
     } catch (error) {
       tell(error.status === 404 || error.status === 405 ? "This server is an earlier build and cannot list its manifests." : error.message, true);

@@ -32,7 +32,8 @@ function showView() {
   for (const link of document.querySelectorAll(".side-nav a")) {
     link.classList.toggle("active", link.hash === `#${view.dataset.view}`);
   }
-  $("pageTitle").textContent = view.dataset.title;
+  const pageTitle = $("pageTitle");
+  if (pageTitle) pageTitle.textContent = view.dataset.title;
   window.scrollTo(0, 0);
   emit("viewshown", view.dataset.view);
 }
@@ -62,7 +63,8 @@ on("datasetschanged", ({ library, total, processed, seconds, size, artists }) =>
     ["ARTISTS", artists],
   ];
   tiles($("libraryRecordings"), figures);
-  $("trainRecordings").textContent = `Library “${library}”: ${total ? `${processed} of ${total} recording(s) processed.` : "no recordings yet."}`;
+  const trainRecordings = $("trainRecordings");
+  if (trainRecordings) trainRecordings.textContent = `Library “${library}”: ${total ? `${processed} of ${total} recording(s) processed.` : "no recordings yet."}`;
 });
 
 
@@ -115,8 +117,10 @@ new MutationObserver((records) => {
 }).observe(document.querySelector(".main-content"), { childList: true, subtree: true });
 
 function showActiveBackends() {
-  $("dashboardTrainingBackend").textContent = activeBackend("train");
-  $("dashboardGenerationBackend").textContent = activeBackend("generate");
+  const training = $("dashboardTrainingBackend");
+  const generation = $("dashboardGenerationBackend");
+  if (training) training.textContent = activeBackend("train");
+  if (generation) generation.textContent = activeBackend("generate");
 }
 on("placeschanged", showActiveBackends);
 on("cardschanged", showActiveBackends);
