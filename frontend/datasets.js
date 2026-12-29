@@ -220,7 +220,7 @@ const sizeOf = (item) => [item.sourceFile, item.tokens, ...Object.values(item.fr
 // Every library as a row, each with what can be done with it.
 function showLibraries() {
   const all = [...items, ...shelved];
-  $("recordingLibraries").replaceChildren(...libraries.map((name) => {
+  $("recordingLibraries").replaceChildren(...libraries.filter((name) => name !== FIRST_LIBRARY || all.some((item) => libraryOf(item) === name)).map((name) => {
     const own = all.filter((item) => libraryOf(item) === name);
     const shown = name === library_;
     const act = (label, work, style) => {
@@ -232,7 +232,7 @@ function showLibraries() {
     if (shown) open.disabled = true;
     return element("div", { className: "button-row model-row" }, [
       element("div", {}, [
-        element("strong", { textContent: name }),
+        element("strong", { textContent: name === FIRST_LIBRARY ? "My recordings" : name }),
         element("div", { className: "small-muted", textContent: `${own.length} recording(s) · ${formatBytes(own.reduce((sum, item) => sum + sizeOf(item), 0))}` }),
       ]),
       element("div", { className: "row-actions" }, [
@@ -242,7 +242,7 @@ function showLibraries() {
       ]),
     ]);
   }));
-  $("shownLibrary").textContent = `LIBRARY: ${library_.toUpperCase()}`;
+  $("shownLibrary").textContent = library_ === FIRST_LIBRARY ? "ACTIVE COLLECTION" : `ACTIVE COLLECTION: ${library_.toUpperCase()}`;
 }
 
 // Work on the recordings belongs to the library it started in.
