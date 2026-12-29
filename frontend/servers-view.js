@@ -46,7 +46,6 @@ async function test(id) {
     row.capabilities = capabilities;
     show(`Connected. Server build ${health.build}.`);
     setCards(id, capabilities.backends);
-    showDashboard();
     announce(id);
   } catch (error) {
     if (attempt !== row.attempt) return;
@@ -54,7 +53,6 @@ async function test(id) {
       ? `the server cannot be reached (${error.message}). Check the address, that it is running and its allowed origin.`
       : error.message;
     show(`Not connected: ${reason}`, true);
-    showDashboard();
   }
 }
 
@@ -119,7 +117,6 @@ function addRow(server) {
 // Another server chosen for a step is as good as a newly connected one.
 on("placeschanged", (step) => {
   const server = chosenServer(step);
-  showDashboard();
   emit("serverschanged");
   if (server && rows.has(server.id)) announce(server.id);
 });
