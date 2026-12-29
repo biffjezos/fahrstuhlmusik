@@ -66,12 +66,14 @@ function render() {
   }
   $("trainerSettings").replaceChildren(...cards);
   const buttons = contexts.map(({ id, label, trainer }) => {
-    const choice = element("button", { type: "button", className: "btn-outline-custom", textContent: label });
+    const icons = { "Model": "cpu", "Transformer": "cpu", "Training": "sliders", "Generation": "soundwave", "Audio": "music-note", "Processing": "gear", "Published models": "cloud-arrow-down" };
+    const icon = icons[label] || "sliders";
+    const choice = element("button", { type: "button", className: "btn-outline-custom settings-context-button", innerHTML: `<i class="bi bi-${icon}" aria-hidden="true"></i><span class="context-label">${label}</span>`, title: label, "aria-label": label });
     choice.dataset.settingsTarget = id;
     choice.hidden = trainer !== window.Trainers.selected().id;
     return choice;
   });
-  const publishedChoice = element("button", { type: "button", className: "btn-outline-custom", textContent: "Published models" });
+  const publishedChoice = element("button", { type: "button", className: "btn-outline-custom settings-context-button", innerHTML: '<i class="bi bi-cloud-arrow-down" aria-hidden="true"></i><span class="context-label">Published models</span>', title: "Published models", "aria-label": "Published models" });
   publishedChoice.dataset.settingsTarget = "published-models";
   buttons.push(publishedChoice);
   $("settingsContextSwitch").replaceChildren(...buttons);
