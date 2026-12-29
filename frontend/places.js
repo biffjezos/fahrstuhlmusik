@@ -212,7 +212,7 @@ function unknown(step) {
 function note(step) {
   if (unknown(step)) return unknown(step);
   // What a machine lacks, and why.
-  return backends(step).filter((backend) => backend.missing).map((backend) => `${backend.name}: ${backend.missing}`).join(" ");
+  return backends(step).filter((backend) => backend.missing && !(backend.id === "cpu" && /ENABLE_CPU=1/.test(backend.missing))).map((backend) => `${backend.name}: ${backend.missing}`).join(" ");
 }
 
 

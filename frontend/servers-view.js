@@ -3,7 +3,7 @@
 import { request } from "./http.js?v=dev";
 import { setCards } from "./places.js?v=dev";
 import { gpuCheck } from "./gpu-check.js?v=dev";
-import { addServer, byId, changeServer, chosenServer, list, removeServer, setToken, tokenOf } from "./servers.js?v=dev";
+import { addServer, byId, changeServer, chosenServer, list, nameOf, removeServer, setToken, tokenOf } from "./servers.js?v=dev";
 import { $, element, emit, invalid, on, status } from "./ui.js?v=dev";
 
 // What a successful test of the server chosen for a step sets off.
@@ -81,7 +81,8 @@ function addRow(server) {
   const remove = element("button", { type: "button", className: "btn-danger-quiet", textContent: "Remove" });
   const line = element("div", { className: "inline-status", id: `server-status-${id}` });
   line.setAttribute("role", "status");
-  const node = element("li", { className: "server-entry" }, [
+  const node = element("div", { className: "panel server-entry" }, [
+    element("div", { className: "panel-kicker", textContent: `SERVER · ${nameOf(server).toUpperCase()}` }),
     element("div", { className: "form-grid" }, [name.node, url.node, token.node]),
     line,
     element("div", { className: "button-row" }, [again, remove]),
@@ -92,6 +93,7 @@ function addRow(server) {
 
   name.input.addEventListener("change", () => {
     changeServer(id, { name: name.input.value.trim() });
+    node.querySelector(".panel-kicker").textContent = `SERVER · ${nameOf(byId(id)).toUpperCase()}`;
     changed();
   });
   url.input.addEventListener("change", () => {
@@ -99,6 +101,7 @@ function addRow(server) {
     invalid(url.input, url.input.checkValidity() ? "" : url.input.validationMessage);
     if (!url.input.checkValidity()) return;
     const moved = changeServer(id, { url: url.input.value });
+    node.querySelector(".panel-kicker").textContent = `SERVER · ${nameOf(byId(id)).toUpperCase()}`;
     if (moved) token.input.value = "";
     test(id).then(() => {
       if (moved) status(line.id, "This is another server. Enter its API token.", true);
