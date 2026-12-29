@@ -231,7 +231,16 @@ $("trainData").addEventListener("change", () => {
   showTrainData();
 });
 
-$("newManifest").addEventListener("click", async () => {
+$("newManifest").addEventListener("click", () => {
+  $("manifestCreateForm").hidden = false;
+  $("manifestName").focus();
+  showSources();
+});
+$("cancelManifest").addEventListener("click", () => {
+  $("manifestCreateForm").hidden = true;
+  $("manifestName").value = "";
+});
+$("createManifest").addEventListener("click", async () => {
   try {
     const name = $("manifestName").value.trim();
     if (!name) throw new Error("Enter a name for the manifest.");
