@@ -46,14 +46,14 @@ async function refresh() {
     const id = `recordingsOn-${server.id}`;
     const line = element("div", { id, className: "inline-status", role: "status", textContent: "Asking the server…" });
     const found = element("div", { className: "model-list" });
-    const node = element("div", { className: "panel mt-3" }, [
-      element("div", { className: "panel-kicker", textContent: `ON ${nameOf(server).toUpperCase()}` }),
+    const node = element("details", { className: "panel mt-3 server-collection-card" }, [
+      element("summary", { className: "panel-kicker", textContent: `ON ${nameOf(server).toUpperCase()}` }),
       line,
       found,
     ]);
     return { server, id, node, found };
   });
-  $("serverRecordings").replaceChildren(...(panels.length ? panels.map((panel) => panel.node) : [element("div", { className: "panel" }, [emptyState("Connect a server to see its recordings here.")])]));
+  $("serverRecordings").replaceChildren(...(panels.length ? panels.map((panel) => panel.node) : [element("details", { className: "panel server-collection-card" }, [element("summary", { className: "panel-kicker", textContent: "ON THE SERVER(S)" }), emptyState("Connect a server to see its recordings here.")])]));
   await Promise.all(panels.map(async ({ server, id, found }) => {
     const say = (message, bad) => status(id, message, bad);
     try {
